@@ -99,7 +99,7 @@ Of the copy's sessions, 1,122 moved to files (41 MB; the state went from 270 MB 
 
 ## Permanent deletion
 
-`erase_session` deletes one ended session for good, hidden or not, by any of its ids (spec #1521, #1540). It refuses an id plotkeeper has no session of, a session that has not ended, one whose only copy is a file that can't be read, and any session until the start has read the log to its end. The page doesn't call it yet (#1542).
+`erase_session` deletes one ended session for good, hidden or not, by any of its ids (spec #1521, #1540, #1541). It refuses an id plotkeeper has no session of, a session that has not ended, one whose only copy is a file that can't be read, and any session until the start has read the log to its end. The page doesn't call it yet (#1542).
 
 **In what order.** Each step is synced before the next begins:
 
@@ -107,11 +107,14 @@ Of the copy's sessions, 1,122 moved to files (41 MB; the state went from 270 MB 
 2. A `StudioErase` line goes to the log, with the ids as `studio_ids` and the time as `studio_received_ms`.
 3. The stores forget the session and its subagents.
 4. It is erased from every other place in the table below.
-5. The file in `deleting/` goes once no git ref of its turns is left. Until #1541 deletes the refs, the file stays for each session whose turns ran in a worktree, and `unfinished_deletions` names those worktrees.
+5. The file in `deleting/` shrinks to the git refs of its turns, and git deletes those ("The git refs" below).
+6. The file goes once none of them is left.
 
-**When a step fails or plotkeeper stops.** A write that fails is the call's error, though the session is gone from the page by then. `unfinished_deletions` lists each deletion with its `id`, its time and what is `left`. The rest is tried again when the UTC day changes and at each start, before the start takes the saved state, moves a session to its file or writes the index.
+**When a step fails or plotkeeper stops.** A write that fails is the call's error, though the session is gone from the page by then. `unfinished_deletions` lists each deletion with its `id`, its time, what is `left`, and whether it `can_forget`. The rest is tried again when the UTC day changes and at each start, before the start takes the saved state, moves a session to its file or writes the index. The refs come after that, once the start has read the whole log. Git refs that are left are no error of the call.
 
-**The file in `deleting/`** is one line of JSON, then a gzipped list of the session's copies (two when its file held an earlier part that memory never had). The line has the format's `version` (1), `ids`, `agents` (its subagents, but for those another session has too, as a fork does), `at`, `step` (`moved`, `logged`, `stores` or `data`: the last one done), `project` and `repos`, each with its `repo` and the `refs` to delete, empty until someone looks them up. One that can't be read, or that a newer plotkeeper wrote, stays as it is and is listed, and its session stays away.
+**Retry and Forget.** `retry_deletion {id, at}` tries one again at once, and its error says what is still left. `forget_deletion {id, at}` deletes the file in `deleting/` when only git refs are left, and touches no repository: the refs stay there. It refuses any other: the session's data could bring it back, and of a file that can't be read nobody knows what is left. Both succeed when the deletion is no longer there.
+
+**The file in `deleting/`** is one line of JSON, then a gzipped list of the session's copies (two when its file held an earlier part that memory never had). The line has the format's `version` (1), `ids`, `agents` (its subagents, but for those another session has too, as a fork does), `at`, `step` (`moved`, `logged`, `stores` or `data`: the last one done), `project` and `repos`, each with its `repo` and the `refs` to delete, each with its tree. After `data` the refs are filled in from the copies and the list of copies becomes empty, so no prompt, reply or file name is left in it. Once git has looked, `repo` is the repository's main checkout when the worktree is gone, and `project` is empty unless a repository may still be found from there. Both forms are version 1, which the build of #1540 reads. One that can't be read, or that a newer plotkeeper wrote, stays as it is and is listed, and its session stays away.
 
 **What is erased, and what is new.** The agent can resume the session at any time. What came up to the deletion goes, also in a later try, and what came after it stays:
 
@@ -128,6 +131,16 @@ Of the copy's sessions, 1,122 moved to files (41 MB; the state went from 270 MB 
 | `turns/<id>.json` and its lock, under that lock; `asks/<id>/`; `blocked/<id>/` and `passes/<id>/` of an early build | deleted | a file written after it |
 | temporary files a crash left in the data folder, `sessions/` and `deleting/` | deleted when they name it | none is anyone's data |
 
+**The git refs.** The copies say which refs `anchor` made for the session's turns: `refs/plotkeeper/turns/<id>/<turn>/<hash of the worktree's root>-<start or end>`, with the tree the turn recorded. Only those go, in one `git update-ref` transaction for each repository, which checks each tree again.
+
+- **What stays:** a ref that points to another tree, a symbolic ref, and one under the session's name that no turn of the copies explains, as when a start read the turns from a shorter log and numbered them anew. None of them is an error or keeps the file.
+- **A session that was resumed** keeps each ref that one of its turns records with the same name and tree. A turn can record one while git deletes it, so its turns are read again after the delete, and such a ref is made again.
+- **A diff that began before the deletion** makes no ref after it: it looks in the core right before it makes them, and the deletion waits for refs that are being made.
+- **Where they are looked for:** in the worktree when it is there, else in the main checkout when its path tells that (`<main>/.claude/worktrees/<task>`), else in the session's project, which counts only when it has one of the refs.
+- **When a repository is done, and when it is left:** one that answers and has none of the refs is done, also another repository that took its place. A folder that is missing, or that holds no repository, as an empty mount point, is left. So is a worktree elsewhere that is gone and whose refs the project does not have, since it may have been a repository of its own.
+- **On which thread:** `erase_session` and `retry_deletion` run git on their request's thread, a start and a change of day on one of its own, one at a time, and with no lock held that the read loop or the page needs. git has 30 seconds for each call. A start that could not read the whole log leaves the refs to the next one.
+- **`plotkeeper uninstall`** looks in the repositories that `deleting/` names too.
+
 The stores don't say when an entry came. So while they still hold a deleted session, a new line of one of its ids is not read: the deletion is tried again first, and if a store still can't be written the line waits for the next start, which reads it again from the log. Once `step` says the stores are done, no later try touches them.
 
 **What brings it back.** Only a line received after the deletion, which makes a new session of the id. The lines from before it are passed over, by the file in `deleting/` or by the `StudioErase` line, also when a start reads the whole log. A start collects those lines before it reads the others.
@@ -138,7 +151,7 @@ The stores don't say when an entry came. So while they still hold a deleted sess
 - Files that plotkeeper can't read, whole: a set-aside state that does not read as one, a store moved aside or a cache that does not parse, another session's damaged file. `erase_facts` names those that hold one of the ids.
 - The log's own lines, until their days are pruned.
 - What another session holds in its own words, such as a prompt that quotes the id.
-- Commits, branches, the agent's transcripts, and what was already sent to a provider or GitHub.
+- Commits, branches, the agent's transcripts, and what was already sent to a provider or GitHub. The trees of the deleted refs stay in the repository until git prunes them.
 
 **An older plotkeeper** passes over `deleting/` and counts a `StudioErase` line as one line it can't read; it makes no session of it. If it takes the saved state, the session stays away. If it reads the whole log again, the session shows again from the lines the log still has, until it is deleted again. An older build that runs before the stores forgot the session, and reads a resume of it, puts new entries under the old ids, which the next start of this build then erases with the old ones.
 

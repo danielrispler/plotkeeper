@@ -465,6 +465,7 @@ impl Follower {
         self.sent.cards(app);
         self.sent.settings(app);
         self.live = true;
+        erase::refs_later(&shared);
         // Also when the log did not open, so its replay block never ran.
         app.events.replayed();
     }
@@ -590,6 +591,7 @@ impl Follower {
         let app: &App = &shared;
         self.again = None;
         app.replayed.store(true, Ordering::Release);
+        app.refs.all_read.store(self.saves, Ordering::Release);
         // The final files a run before kept, so this pass diffs only the turns whose trees changed since (#1082).
         let kept = kept_file(&self.log);
         let lines = read_kept(&kept);

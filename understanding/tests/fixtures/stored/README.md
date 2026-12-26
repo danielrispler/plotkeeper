@@ -167,3 +167,7 @@ with no `resumed`, read as not resumed, and an older build passes over the field
 `deletion-v1/` holds one file of `deleting/` at version 1, a deletion for good that is not finished (#1540): `sample.1796180400000`, whose
 first line has the session's two ids, its worker, the step the deletion came to (`logged`), its project and two repositories, one whose git
 refs were looked up; then, gzipped, a list of the session's copies, here the one of `session-v1/`. `server/tests/erase.rs` loads it.
+
+`deletion-v1-2/` holds one that waits for its git refs alone (#1541), also at version 1: its step is `data`, its project is empty, its
+one repository has the two refs of a turn, and the list of copies is empty. The build before #1541 reads it too, with the same
+fields. `server/tests/erase.rs` loads it.

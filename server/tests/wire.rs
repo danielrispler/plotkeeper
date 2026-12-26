@@ -674,6 +674,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
             id: "s1".into(),
             at: 1_793_265_004_210,
             left: vec!["the git refs of its turns in /w/app".into()],
+            can_forget: true,
         }),
     ));
     samples.push((

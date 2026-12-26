@@ -1,5 +1,6 @@
 //! Daniel deletes an ended session for good (spec #1521, #1540), over data folders made for the test: no file names it after, what
 //! other sessions have stays, whatever stops the deletion the next start finishes it, and only new activity brings its id back.
+//! The git refs of its turns go too (#1541), in repositories made for the test.
 
 mod data_folder;
 mod isolated_home;
@@ -10,6 +11,7 @@ use std::{
     path::Path,
     time::{Duration, UNIX_EPOCH},
 };
+use studio_test_support::git;
 use studio_understanding::{CardStore, Risk, RiskLevel, RiskNotes, SESSION_STORES};
 
 /// The session that is deleted, the id a `/clear` gave it, and its subagent.
@@ -872,22 +874,30 @@ fn a_deleted_session_has_nothing_to_come_from_the_writer() {
 }
 
 /// The frozen file of a deletion at version 1, which stopped after its line was logged: a start reads it, erases what is left of the
-/// session and keeps it for its git refs. One of a newer plotkeeper, or one that can't be read, stays as it is and is listed, and
+/// session and keeps it for its git refs. One that waits for those alone stays as it is, as its repository is away. One of a newer plotkeeper, or one that can't be read, stays as it is and is listed, and
 /// its session stays away.
 // @law: old-stored-files-load
 #[test]
 fn the_frozen_deletion_of_version_1_loads() {
-    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../understanding/tests/fixtures/stored/deletion-v1/sample.1796180400000");
-    let sample = std::fs::read(sample).unwrap();
+    let frozen = |folder: &str| {
+        let stored =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../understanding/tests/fixtures/stored");
+        std::fs::read(stored.join(folder).join("sample.1796180400000")).unwrap()
+    };
+    let sample = frozen("deletion-v1");
     let newer = String::from_utf8_lossy(&sample[..13])
         .replace(":1", ":2")
         .into_bytes();
     let newer = [&newer, &sample[13..]].concat();
-    let rows: [(&str, Vec<u8>, &str); 3] = [
+    let rows: [(&str, Vec<u8>, &str); 4] = [
         (
             "version 1",
             sample.clone(),
+            "the git refs of its turns in /w/app",
+        ),
+        (
+            "only refs left",
+            frozen("deletion-v1-2"),
             "the git refs of its turns in /w/app",
         ),
         ("newer", newer, "can't be read: a newer plotkeeper wrote it"),
@@ -914,7 +924,7 @@ fn the_frozen_deletion_of_version_1_loads() {
         assert_eq!(
             is == bytes,
             case != "version 1",
-            "{case}: only its step moves on"
+            "{case}: what is left of it alone stays"
         );
         let forgot = running.app.cards().rounds("sample").is_empty();
         assert_eq!(forgot, case == "version 1", "{case}");
@@ -933,4 +943,745 @@ fn a_store_that_does_not_parse_is_named_before_the_deletion() {
         facts,
         json!({ "retired_cards": false, "unreadable": ["risk-notes.json"] })
     );
+}
+
+/// A repository in a folder of the test's own, with refs that are of no session and one under the deleted session's name that no
+/// turn of it explains.
+struct Repository {
+    base: tempfile::TempDir,
+    /// Its checkout, as git spells it.
+    root: String,
+}
+
+/// The trees the sessions' turns recorded, each of another text of `a.rs`.
+const TEXTS: [&str; 5] = ["zero", "one", "two", "three", "four"];
+
+/// A ref under the deleted session's name that no turn of its explains.
+const ODD: &str = "refs/plotkeeper/turns/5b1e0c7a-2d94-4f63-a8e1-9c3f6d20b417/99/deadbeef-start";
+
+impl Repository {
+    fn new() -> Self {
+        let base = tempfile::tempdir().unwrap();
+        let root = studio_test_support::repo_in(base.path(), "app");
+        std::fs::write(root.join("a.rs"), "base").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-qm", "base"]);
+        for name in ["refs/plotkeeper/turns-other/x", "refs/other/keep", ODD] {
+            git(&root, &["update-ref", name, "HEAD^{tree}"]);
+        }
+        git(&root, &["branch", "keep"]);
+        git(&root, &["tag", "v1"]);
+        let root = git(&root, &["rev-parse", "--show-toplevel"]);
+        Repository { base, root }
+    }
+
+    fn path(&self) -> &Path {
+        Path::new(&self.root)
+    }
+
+    /// The tree of `a.rs` with the text `TEXTS[n]`.
+    fn tree(&self, n: usize) -> String {
+        std::fs::write(self.path().join("a.rs"), TEXTS[n]).unwrap();
+        git(self.path(), &["add", "a.rs"]);
+        let tree = git(self.path(), &["write-tree"]);
+        git(self.path(), &["checkout", "-q", "HEAD", "--", "a.rs"]);
+        tree
+    }
+
+    /// A linked worktree at `path`, and its root as git spells it.
+    fn worktree(&self, path: &str) -> String {
+        let at = self.path().join(path);
+        git(
+            self.path(),
+            &["worktree", "add", "-q", "--detach", at.to_str().unwrap()],
+        );
+        git(&at, &["rev-parse", "--show-toplevel"])
+    }
+
+    /// Each ref, with what it points to.
+    fn refs(&self) -> Vec<String> {
+        let format = "--format=%(refname) [%(symref)] %(objectname)";
+        let refs = git(self.path(), &["for-each-ref", format]);
+        refs.lines().map(str::to_owned).collect()
+    }
+
+    /// Where `HEAD` is, and what is changed in the checkout.
+    fn work(&self) -> [String; 3] {
+        [
+            &["symbolic-ref", "HEAD"][..],
+            &["rev-parse", "HEAD"],
+            &["status", "--porcelain"],
+        ]
+        .map(|args| git(self.path(), args))
+    }
+
+    fn away(&self) -> std::path::PathBuf {
+        self.base.path().join("app-moved")
+    }
+
+    fn move_away(&self) {
+        std::fs::rename(self.path(), self.away()).unwrap();
+    }
+
+    fn move_back(&self) {
+        std::fs::rename(self.away(), self.path()).unwrap();
+    }
+}
+
+/// `turn` in the worktree `root`, with the trees it recorded.
+fn turn_in(id: &str, prompt: &str, at: u64, root: &str, trees: [&str; 2]) -> Vec<Value> {
+    let mut lines = turn(id, prompt, at);
+    for line in &mut lines {
+        line["cwd"] = root.into();
+        if line["tool_input"].get("file_path").is_some() {
+            line["tool_input"]["file_path"] = format!("{root}/a.rs").into();
+        }
+        for (field, tree) in [
+            ("studio_turn_start", trees[0]),
+            ("studio_turn_end", trees[1]),
+        ] {
+            if line.get(field).is_some() {
+                line[field] = json!({ root: tree });
+            }
+        }
+    }
+    lines
+}
+
+fn end_in(id: &str, at: u64, root: &str) -> Value {
+    let mut end = end(id, at);
+    end["cwd"] = root.into();
+    end
+}
+
+/// `GONE` with a turn in each of `roots`, and `KEPT` with one in the checkout that has a tree of the first. Both ended, and a
+/// start has made their refs.
+fn with_refs(repository: &Repository, roots: [&str; 2]) -> (Folder, Running) {
+    let folder = Folder::new();
+    let trees: Vec<String> = (0..3).map(|n| repository.tree(n)).collect();
+    let trees: Vec<&str> = trees.iter().map(String::as_str).collect();
+    for (n, root) in roots.into_iter().enumerate() {
+        let at = MIDNIGHT + n as u64 * HOUR;
+        let prompt = format!("A secret prompt {n}");
+        folder.write(&turn_in(GONE, &prompt, at, root, [trees[n], trees[n + 1]]));
+    }
+    folder.write(&[end_in(GONE, MIDNIGHT + 2 * HOUR, roots[1])]);
+    folder.write(&turn_in(
+        KEPT,
+        "k1",
+        MIDNIGHT + 3 * HOUR,
+        &repository.root,
+        [trees[0], trees[2]],
+    ));
+    folder.write(&[end_in(KEPT, MIDNIGHT + 4 * HOUR, &repository.root)]);
+    let running = folder.start(MIDNIGHT + DAY);
+    assert_eq!(
+        of(GONE, &repository.refs()).len(),
+        5,
+        "two a turn, and the odd one"
+    );
+    assert_eq!(of(KEPT, &repository.refs()).len(), 2);
+    (folder, running)
+}
+
+/// Those of `refs` under session `id`'s name.
+fn of(id: &str, refs: &[String]) -> Vec<String> {
+    let start = format!("refs/plotkeeper/turns/{id}/");
+    refs.iter()
+        .filter(|r| r.starts_with(&start))
+        .cloned()
+        .collect()
+}
+
+/// `refs` once the turns of `GONE` lost theirs.
+fn without_its_own(refs: &[String]) -> Vec<String> {
+    let its_own = |r: &&String| {
+        r.starts_with(&format!("refs/plotkeeper/turns/{GONE}/")) && !r.starts_with(ODD)
+    };
+    refs.iter().filter(|r| !its_own(r)).cloned().collect()
+}
+
+fn wait_until_done(running: &Running) {
+    wait_for("the deletion is done", || unfinished(running).is_empty());
+}
+
+/// Wherever its turns ran, and whether that worktree is still there: the session's refs go, and every other ref, `HEAD` and the
+/// checkout stay as they were.
+#[test]
+fn a_deleted_session_leaves_no_ref_and_every_other_one_stays() {
+    type Change = fn(&Repository, &str);
+    let nothing: Change = |_, _| {};
+    let remove: Change =
+        |r, worktree| drop(git(r.path(), &["worktree", "remove", "--force", worktree]));
+    let task = Some(".claude/worktrees/task");
+    let rows: [(&str, Option<&str>, Change); 7] = [
+        ("in the checkout", None, nothing),
+        ("in two worktrees", task, nothing),
+        ("in a worktree that was removed", task, remove),
+        (
+            "in a worktree whose folder was deleted",
+            task,
+            |_, worktree| {
+                std::fs::remove_dir_all(worktree).unwrap();
+            },
+        ),
+        (
+            "in a worktree whose folder is a plain one now",
+            task,
+            |r, worktree| {
+                git(r.path(), &["worktree", "remove", "--force", worktree]);
+                std::fs::create_dir(worktree).unwrap();
+            },
+        ),
+        (
+            "in a worktree elsewhere that was removed",
+            Some("../beside"),
+            remove,
+        ),
+        (
+            "one was moved to another tree, one is a symbolic ref",
+            None,
+            |r, _| {
+                let its_own = of(GONE, &r.refs());
+                let name = |n: usize| its_own[n].split(' ').next().unwrap();
+                git(r.path(), &["update-ref", name(0), "HEAD^{tree}"]);
+                git(r.path(), &["symbolic-ref", name(3), "refs/heads/keep"]);
+            },
+        ),
+    ];
+    for (case, worktree, change) in rows {
+        for stored in [false, true] {
+            let at = format!("{case}, stored: {stored}");
+            let repository = Repository::new();
+            let worktree = worktree.map_or(repository.root.clone(), |w| repository.worktree(w));
+            let (folder, mut running) = with_refs(&repository, [&repository.root, &worktree]);
+            if stored {
+                drop(running);
+                running = folder.start(MIDNIGHT + 12 * DAY);
+                assert_eq!(folder.stored(), [GONE, KEPT], "{at}");
+            }
+            let made = repository.refs();
+            change(&repository, &worktree);
+            let (before, work) = (repository.refs(), repository.work());
+            let changed = |r: &&String| !made.contains(r);
+            let mut expected = without_its_own(&before);
+            expected.extend(before.iter().filter(changed).cloned());
+            expected.sort();
+
+            erase(&running, GONE).unwrap();
+
+            let mut after = repository.refs();
+            after.sort();
+            assert_eq!(after, expected, "{at}");
+            assert_eq!(repository.work(), work, "{at}");
+            assert_eq!(unfinished(&running), Vec::<Value>::new(), "{at}");
+            assert_eq!(deleting(&by_name(&folder)), Vec::<String>::new(), "{at}");
+        }
+    }
+}
+
+/// The deletion's file: its first line, and the copies after it.
+fn deletion_in(folder: &Folder) -> (Value, String) {
+    let files = by_name(folder);
+    let [name] = &deleting(&files)[..] else {
+        panic!("one file: {:?}", deleting(&files));
+    };
+    let bytes = &files[name];
+    let end = bytes.iter().position(|b| *b == b'\n').unwrap();
+    let mut copies = String::new();
+    let mut gzip = flate2::read::GzDecoder::new(&bytes[end + 1..]);
+    std::io::Read::read_to_string(&mut gzip, &mut copies).unwrap();
+    (serde_json::from_slice(&bytes[..end]).unwrap(), copies)
+}
+
+/// The repository is moved away: what waits for it holds its path and the session's refs, and nothing else of the session. Once it
+/// is back the deletion finishes, whether that is 40 days later, at a start, at a change of day or when the page asks.
+#[test]
+fn a_deletion_waits_for_a_repository_that_is_away() {
+    for back in ["a start", "a change of day", "the page"] {
+        let repository = Repository::new();
+        let worktree = repository.worktree(".claude/worktrees/task");
+        let (folder, mut running) = with_refs(&repository, [&repository.root, &worktree]);
+        let (before, work) = (repository.refs(), repository.work());
+        repository.move_away();
+
+        erase(&running, GONE).unwrap();
+
+        let list = unfinished(&running);
+        let at = &list[0]["at"];
+        let left = json!([format!("the git refs of its turns in {}", repository.root)]);
+        let expected = json!({ "id": GONE, "at": at, "left": left, "can_forget": true });
+        assert_eq!(list, [expected], "{back}");
+        let refs: serde_json::Map<String, Value> = (of(GONE, &before).iter())
+            .filter(|r| !r.starts_with(ODD))
+            .map(|r| r.split_once(" [] ").unwrap())
+            .map(|(name, tree)| (name.to_owned(), tree.into()))
+            .collect();
+        let said = json!({
+            "version": 1, "ids": [GONE], "agents": [], "at": at, "step": "data", "project": "",
+            "repos": [{ "repo": repository.root, "refs": refs }],
+        });
+        assert_eq!(deletion_in(&folder), (said, "[]".to_owned()), "{back}");
+        assert_eq!(naming(&folder), deleting(&by_name(&folder)), "{back}");
+
+        // Away at each of these too.
+        let args = json!({ "id": GONE, "at": at });
+        let failed = running.call("retry_deletion", args.clone()).unwrap_err();
+        assert!(failed.contains(&repository.root), "{failed}");
+        running.pass_at(MIDNIGHT + 40 * DAY);
+        drop(running);
+        running = folder.start(MIDNIGHT + 41 * DAY);
+        assert_eq!(unfinished(&running), list, "{back}");
+
+        repository.move_back();
+        match back {
+            "a start" => {
+                drop(running);
+                running = folder.start(MIDNIGHT + 42 * DAY);
+            }
+            "a change of day" => running.pass_at(MIDNIGHT + 42 * DAY),
+            _ => {
+                running.call("retry_deletion", args.clone()).unwrap();
+                assert_eq!(unfinished(&running), Vec::<Value>::new(), "at once");
+                // Another page's click comes after it.
+                running.call("retry_deletion", args.clone()).unwrap();
+            }
+        }
+        wait_until_done(&running);
+        assert_eq!(repository.refs(), without_its_own(&before), "{back}");
+        assert_eq!(repository.work(), work, "{back}");
+        assert_eq!(deleting(&by_name(&folder)), Vec::<String>::new(), "{back}");
+    }
+}
+
+/// The session worked in two repositories, and only the one that isn't its project's is away: the refs in the other go now, and
+/// that repository is not taken for the one that is away.
+#[test]
+fn the_refs_of_a_repository_that_is_there_go_while_another_is_away() {
+    let (project, other) = (Repository::new(), Repository::new());
+    // `with_refs` counts the refs of one repository.
+    let folder = Folder::new();
+    let trees = [project.tree(0), other.tree(1)];
+    folder.write(&turn_in(
+        GONE,
+        "p1",
+        MIDNIGHT,
+        &project.root,
+        [&trees[0], &trees[0]],
+    ));
+    folder.write(&turn_in(
+        GONE,
+        "p2",
+        MIDNIGHT + HOUR,
+        &other.root,
+        [&trees[1], &trees[1]],
+    ));
+    folder.write(&[end_in(GONE, MIDNIGHT + 2 * HOUR, &project.root)]);
+    let running = folder.start(MIDNIGHT + DAY);
+    let (here, there) = (project.refs(), other.refs());
+    assert_eq!((of(GONE, &here).len(), of(GONE, &there).len()), (3, 3));
+    other.move_away();
+
+    erase(&running, GONE).unwrap();
+
+    assert_eq!(project.refs(), without_its_own(&here));
+    let left = json!([format!("the git refs of its turns in {}", other.root)]);
+    assert_eq!(unfinished(&running)[0]["left"], left);
+    let said = deletion_in(&folder).0.to_string();
+    assert!(!said.contains(&project.root), "{said}");
+
+    other.move_back();
+    drop(running);
+    let running = folder.start(MIDNIGHT + 2 * DAY);
+    wait_until_done(&running);
+    assert_eq!(other.refs(), without_its_own(&there));
+    assert_eq!(project.refs(), without_its_own(&here));
+}
+
+/// What stands where the repository was has none of the session's refs: nothing is deleted there, and only a repository's answer
+/// ends the deletion.
+#[test]
+fn a_folder_in_the_place_of_the_repository_loses_nothing() {
+    for another in [false, true] {
+        let repository = Repository::new();
+        let (_folder, running) = with_refs(&repository, [&repository.root; 2]);
+        let before = repository.refs();
+        repository.move_away();
+        std::fs::create_dir(repository.path()).unwrap();
+        if another {
+            git(repository.path(), &["init", "-q"]);
+            git(
+                repository.path(),
+                &["commit", "-q", "--allow-empty", "-m", "Start"],
+            );
+            let name = of(GONE, &before)[0].split(' ').next().unwrap().to_owned();
+            git(repository.path(), &["update-ref", &name, "HEAD^{tree}"]);
+        }
+        let there = another.then(|| repository.refs());
+
+        erase(&running, GONE).unwrap();
+
+        assert_eq!(unfinished(&running).is_empty(), another);
+        assert_eq!(another.then(|| repository.refs()), there);
+        std::fs::remove_dir_all(repository.path()).unwrap();
+        repository.move_back();
+        assert_eq!(repository.refs(), before, "where it is now nobody looks");
+    }
+}
+
+/// The session was resumed before its refs could go: a ref that a new turn records too, by the same name and tree, stays, also
+/// while that turn runs and once the session is in its file. The old ones go.
+#[test]
+fn a_resumed_session_keeps_its_new_refs() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Resumed {
+        Running,
+        InMemory,
+        Stored,
+    }
+    for resumed in [Resumed::Running, Resumed::InMemory, Resumed::Stored] {
+        for equal in [true, false] {
+            let at = format!("{resumed:?}, an equal tree: {equal}");
+            let repository = Repository::new();
+            let new = [
+                repository.tree(if equal { 0 } else { 3 }),
+                repository.tree(4),
+            ];
+            let (folder, mut running) = with_refs(&repository, [&repository.root; 2]);
+            let before = repository.refs();
+            repository.move_away();
+            erase(&running, GONE).unwrap();
+            repository.move_back();
+            let back = MIDNIGHT + DAY + HOUR;
+            let mut lines = turn_in(GONE, "again", back, &repository.root, [&new[0], &new[1]]);
+            lines.push(end_in(GONE, back + HOUR, &repository.root));
+            if resumed == Resumed::Running {
+                lines.truncate(1);
+            }
+            folder.write(&lines);
+            running.pass_at(back + HOUR);
+            assert_eq!(running.turns(GONE), ["again"], "{at}");
+            let names = [&before, &before].map(|refs| of(GONE, refs));
+            let name = |side: &str| {
+                let of_side = |r: &&String| r.contains("/0/") && r.contains(side);
+                names[0]
+                    .iter()
+                    .find(of_side)
+                    .unwrap()
+                    .split(' ')
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            };
+
+            if resumed == Resumed::Stored {
+                drop(running);
+                running = folder.start(MIDNIGHT + 12 * DAY);
+                assert_eq!(folder.stored(), [GONE, KEPT], "{at}");
+                wait_until_done(&running);
+            } else {
+                let args = json!({ "id": GONE, "at": unfinished(&running)[0]["at"] });
+                running.call("retry_deletion", args).unwrap();
+            }
+
+            let mut expected = without_its_own(&before);
+            // One that is not over has made no ref yet, but has the old one's when their trees are equal.
+            if resumed != Resumed::Running || equal {
+                expected.push(format!("{} [] {}", name("-start"), new[0]));
+            }
+            if resumed != Resumed::Running {
+                expected.push(format!("{} [] {}", name("-end"), new[1]));
+            }
+            expected.sort();
+            let mut after = repository.refs();
+            after.sort();
+            assert_eq!(after, expected, "{at}");
+        }
+    }
+}
+
+/// Git can't delete one of the refs: all stay, the page is told why, and the next start tries again.
+#[test]
+fn refs_that_git_can_not_delete_are_said_and_go_later() {
+    let repository = Repository::new();
+    let (folder, running) = with_refs(&repository, [&repository.root; 2]);
+    let before = repository.refs();
+    let name = of(GONE, &before)[0].split(' ').next().unwrap().to_owned();
+    let lock = repository.path().join(".git").join(format!("{name}.lock"));
+    std::fs::write(&lock, "").unwrap();
+
+    erase(&running, GONE).unwrap();
+
+    let left = unfinished(&running)[0]["left"].to_string();
+    assert!(
+        left.contains(&repository.root) && left.contains(".lock"),
+        "{left}"
+    );
+    assert_eq!(repository.refs(), before);
+    std::fs::remove_file(lock).unwrap();
+    drop(running);
+    let running = folder.start(MIDNIGHT + 2 * DAY);
+    wait_until_done(&running);
+    assert_eq!(repository.refs(), without_its_own(&before));
+}
+
+/// plotkeeper stops once git deleted the refs and before the deletion's file is gone: the next start finds none and is done. Of a
+/// worktree that is gone nothing but the file can say which repository it was of, so it says so before the refs go.
+#[test]
+fn a_stop_after_the_refs_are_gone_is_finished_by_the_next_start() {
+    for beside in [false, true] {
+        let repository = Repository::new();
+        let worktree = if beside {
+            repository.worktree("../beside")
+        } else {
+            repository.root.clone()
+        };
+        let (folder, running) = with_refs(&repository, [&repository.root, &worktree]);
+        if beside {
+            git(
+                repository.path(),
+                &["worktree", "remove", "--force", &worktree],
+            );
+        }
+        let before = repository.refs();
+        // Git waits for this lock before it deletes a ref, so the file is as it is at that moment.
+        git(
+            repository.path(),
+            &["config", "core.packedRefsTimeout", "-1"],
+        );
+        let lock = repository.path().join(".git/packed-refs.lock");
+        std::fs::write(&lock, "").unwrap();
+        // Read by its own name: a temporary file beside it can be gone at once.
+        let file = || {
+            let entries = std::fs::read_dir(folder.path("deleting")).ok()?;
+            let mut names = entries.map(|e| e.unwrap().file_name().into_string().unwrap());
+            let name = format!("deleting/{}", names.find(|n| n.starts_with(GONE))?);
+            Some((std::fs::read(folder.path(&name)).ok()?, name))
+        };
+        let known = |bytes: &[u8]| {
+            let line = bytes.split(|b| *b == b'\n').next().unwrap();
+            let said: Value = serde_json::from_slice(line).unwrap();
+            let repos = said["repos"].as_array().unwrap();
+            said["step"] == "data"
+                && repos
+                    .iter()
+                    .all(|r| r["repo"] == repository.root && r["refs"] != json!({}))
+        };
+        let app = running.app.clone();
+        let (bytes, name) = std::thread::scope(|threads| {
+            let erased = threads.spawn(move || studio_server::erase_session(&app, GONE));
+            wait_for("the file says where the refs are", || {
+                file().is_some_and(|(bytes, _)| known(&bytes))
+            });
+            let at_the_delete = file().unwrap();
+            assert_eq!(repository.refs(), before);
+            std::fs::remove_file(&lock).unwrap();
+            erased.join().unwrap().unwrap();
+            at_the_delete
+        });
+        assert_eq!(repository.refs(), without_its_own(&before));
+        assert_eq!(deleting(&by_name(&folder)), Vec::<String>::new());
+        drop(running);
+        put(&folder, &name, bytes);
+
+        let running = folder.start(MIDNIGHT + 2 * DAY);
+
+        wait_until_done(&running);
+        assert_eq!(deleting(&by_name(&folder)), Vec::<String>::new());
+        assert_eq!(repository.refs(), without_its_own(&before));
+    }
+}
+
+/// Forget drops what is left when that is git refs alone, and touches no repository. While the session's data is there it would
+/// come back, and of a file that can't be read nobody knows, so both stay.
+#[test]
+fn only_a_deletion_with_nothing_but_refs_left_can_be_forgotten() {
+    let repository = Repository::new();
+    let (folder, running) = with_refs(&repository, [&repository.root; 2]);
+    let before = repository.refs();
+    repository.move_away();
+    erase(&running, GONE).unwrap();
+    let args = json!({ "id": GONE, "at": unfinished(&running)[0]["at"] });
+    // Another deletion's time is another deletion.
+    let other = json!({ "id": GONE, "at": 1 });
+    running.call("forget_deletion", other).unwrap();
+    assert_eq!(unfinished(&running).len(), 1);
+
+    running.call("forget_deletion", args.clone()).unwrap();
+
+    assert_eq!(unfinished(&running), Vec::<Value>::new());
+    assert_eq!(naming(&folder), Vec::<String>::new());
+    running.call("forget_deletion", args).unwrap();
+    repository.move_back();
+    drop(running);
+    for lost in [None, Some("studio-state.json")] {
+        if let Some(name) = lost {
+            std::fs::remove_file(folder.path(name)).unwrap();
+        }
+        let running = folder.start(MIDNIGHT + 2 * DAY);
+        assert_eq!(seen(&running), [KEPT.to_owned()].into(), "{lost:?}");
+        assert_eq!(unfinished(&running), Vec::<Value>::new());
+    }
+    assert_eq!(repository.refs(), before);
+
+    let (folder, running) = filled(Kept::InMemory, true);
+    block(&folder, "offers.jsonl");
+    erase(&running, GONE).unwrap_err();
+    put(&folder, &format!("deleting/{KEPT}.5"), "torn");
+    drop(running);
+    let running = folder.start(MIDNIGHT + DAY + HOUR);
+    let list = unfinished(&running);
+    let ids: Vec<&str> = list.iter().map(|d| d["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [KEPT, GONE]);
+    let files = by_name(&folder);
+    for deletion in &list {
+        assert_eq!(deletion["can_forget"], false, "{deletion}");
+        let args = json!({ "id": deletion["id"], "at": deletion["at"] });
+        let refused = running.call("forget_deletion", args.clone()).unwrap_err();
+        assert!(refused.contains("can't be forgotten"), "{refused}");
+        let failed = running.call("retry_deletion", args).unwrap_err();
+        assert!(
+            failed.contains(deletion["left"][0].as_str().unwrap()),
+            "{failed}"
+        );
+    }
+    assert_eq!(unfinished(&running), list);
+    assert!(deleting(&by_name(&folder)) == deleting(&files));
+}
+
+/// Git takes long: neither the read loop nor the page waits for it, and a deletion forgotten meanwhile is not written back.
+// Unix only: a named pipe in the place of the packed refs holds git up.
+#[cfg(unix)]
+#[test]
+fn nothing_waits_while_git_deletes_the_refs() {
+    let repository = Repository::new();
+    let (folder, mut running) = with_refs(&repository, [&repository.root; 2]);
+    repository.move_away();
+    erase(&running, GONE).unwrap();
+    repository.move_back();
+    let pipe = repository.path().join(".git/packed-refs");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+
+    let began = std::time::Instant::now();
+    running.pass_at(MIDNIGHT + 2 * DAY);
+    // It opens once git reads the pipe, and holds it there.
+    let open = || {
+        let mut options = std::fs::File::options();
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+        options.write(true).open(&pipe).ok()
+    };
+    let held = std::cell::OnceCell::new();
+    wait_for("git reads the refs", || {
+        open().is_some_and(|pipe| held.set(pipe).is_ok())
+    });
+    running.pass_at(MIDNIGHT + 2 * DAY + HOUR);
+    assert_eq!(seen(&running), [KEPT.to_owned()].into());
+    let args = json!({ "id": GONE, "at": unfinished(&running)[0]["at"] });
+    running.call("forget_deletion", args).unwrap();
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "git's limit is 30 s"
+    );
+    std::fs::remove_file(&pipe).unwrap();
+    drop(held);
+
+    // The page's next question waits for that work.
+    let other = json!({ "id": GONE, "at": 1 });
+    running.call("retry_deletion", other).unwrap();
+    assert_eq!(unfinished(&running), Vec::<Value>::new());
+    assert_eq!(deleting(&by_name(&folder)), Vec::<String>::new());
+}
+
+/// A worktree beside the checkout is gone, and its session's project, which had it, can't be asked: both are kept until it can.
+#[test]
+fn a_worktree_that_is_gone_is_looked_for_in_the_project_once_that_answers() {
+    for away in [true, false] {
+        let repository = Repository::new();
+        let worktree = repository.worktree("../beside");
+        let (folder, running) = with_refs(&repository, [&repository.root, &worktree]);
+        git(
+            repository.path(),
+            &["worktree", "remove", "--force", &worktree],
+        );
+        let before = repository.refs();
+        let packed = repository.path().join(".git/packed-refs");
+        if away {
+            repository.move_away();
+        } else {
+            std::fs::write(&packed, "not packed refs\n").unwrap();
+        }
+
+        erase(&running, GONE).unwrap();
+
+        let left = unfinished(&running)[0]["left"].to_string();
+        for path in [&repository.root, &worktree] {
+            assert!(left.contains(path.as_str()), "away: {away}: {left}");
+        }
+        let (said, copies) = deletion_in(&folder);
+        assert_eq!(said["project"], repository.root, "away: {away}");
+        assert_eq!(copies, "[]");
+
+        if away {
+            repository.move_back();
+        } else {
+            std::fs::remove_file(packed).unwrap();
+        }
+        drop(running);
+        let running = folder.start(MIDNIGHT + 2 * DAY);
+        wait_until_done(&running);
+        assert_eq!(repository.refs(), without_its_own(&before), "away: {away}");
+    }
+}
+
+/// The build before #1541 left the copies in the file once all but the refs was erased, and no ref. Two copies can have turns of one
+/// number with different trees: whichever the ref points to, it is the session's.
+#[test]
+fn a_file_of_the_build_before_that_waits_for_its_refs_is_finished() {
+    for second in [false, true] {
+        let repository = Repository::new();
+        let (folder, running) = with_refs(&repository, [&repository.root; 2]);
+        let before = repository.refs();
+        put(&folder, "offers.jsonl", "");
+        block(&folder, "offers.jsonl");
+        erase(&running, GONE).unwrap_err();
+        drop(running);
+        mend(&folder, "offers.jsonl");
+        assert_eq!(repository.refs(), before, "they wait for the rest");
+        let (mut said, copies) = deletion_in(&folder);
+        assert_eq!(
+            said["repos"],
+            json!([{ "repo": repository.root, "refs": {} }])
+        );
+        said["step"] = "data".into();
+        let [start, other] = [repository.tree(0), repository.tree(4)];
+        let mut copies: Vec<Value> = serde_json::from_str(&copies).unwrap();
+        let earlier = copies[0].to_string().replace(&start, &other);
+        copies.push(serde_json::from_str(&earlier).unwrap());
+        let name = deleting(&by_name(&folder)).remove(0);
+        let bytes = format!("{said}\n").into_bytes();
+        let mut gzip = flate2::write::GzEncoder::new(bytes, flate2::Compression::default());
+        std::io::Write::write_all(&mut gzip, json!(copies).to_string().as_bytes()).unwrap();
+        put(&folder, &name, gzip.finish().unwrap());
+        if second {
+            let first = of(GONE, &before)
+                .into_iter()
+                .find(|r| r.ends_with(&start))
+                .unwrap();
+            git(
+                repository.path(),
+                &["update-ref", first.split(' ').next().unwrap(), &other],
+            );
+        }
+
+        let running = folder.start(MIDNIGHT + 2 * DAY);
+
+        wait_until_done(&running);
+        assert_eq!(
+            repository.refs(),
+            without_its_own(&before),
+            "second: {second}"
+        );
+        assert_eq!(deleting(&by_name(&folder)), Vec::<String>::new());
+    }
 }

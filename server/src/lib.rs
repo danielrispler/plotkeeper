@@ -83,7 +83,10 @@ pub mod switchboard;
 pub mod web;
 pub mod week;
 
-pub use erase::{erase_facts, erase_session, unfinished_deletions};
+pub use erase::{
+    erase_facts, erase_session, folders_with_refs, forget_deletion, retry_deletion,
+    unfinished_deletions,
+};
 pub use learning::*;
 pub use read_loop::{Follower, Notice, ServerEffects, follow, tell, uptime};
 pub use session_files::SessionFiles;
@@ -157,6 +160,8 @@ pub struct App {
     saved_state: Mutex<()>,
     /// Whether the start's replay read the log to its end: before that, a session may have gone on in lines not read yet.
     replayed: AtomicBool,
+    /// What the deletion of git refs goes by (`erase.rs`, #1541).
+    refs: erase::RefsWork,
     /// The card writer: `claude -p` or `agy`, as `summaries.writer` says, or the fake when `PLOTKEEPER_CARD_WRITER=fake`, for checks that must not run `claude -p`.
     pub writer: Writer,
     pub writing: TurnWriting,
@@ -405,6 +410,7 @@ impl App {
             log: log.to_owned(),
             saved_state: Mutex::new(()),
             replayed: AtomicBool::new(false),
+            refs: erase::RefsWork::default(),
             writer,
             writing,
             notices: Notices::default(),

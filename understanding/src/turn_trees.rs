@@ -7,12 +7,20 @@
 //! - `anchor`: a ref under `refs/plotkeeper/turns/` on each tree of an ended turn. The hook's trees
 //!   are loose, unreferenced objects, which `git gc` prunes after two weeks (at once with
 //!   `--prune=now`); a ref keeps the tree and every blob it holds, so a turn's hunks stay readable.
+//! - `TurnRefs`: deletes the refs of a session deleted for good, each only while it is that session's (#1541).
 
 use crate::fingerprint::{git, is_own, names, reflog};
-use std::{fs, path::Path};
-use std::{path::PathBuf, process::Command, sync::Mutex, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 use studio_core::{
-    Facts, Numstat, RootDiff, Studio, TurnDiff, TurnFiles, TurnFilesSnapshot, compute_turn_files,
+    Facts, Numstat, RootDiff, Session, Studio, TurnDiff, TurnFiles, TurnFilesSnapshot,
+    compute_turn_files,
 };
 use studio_workbench::run::{self, run_until};
 
@@ -172,8 +180,35 @@ pub fn turn_hunk(
 /// Keeps `tree` of the worktree at `root` from `git gc`, under `session`'s turn `turn`; `side` is
 /// `start` or `end`.
 pub fn anchor(root: &Path, session: &str, turn: usize, side: &str, tree: &str) -> Option<()> {
-    let name = format!("{REFS}/{session}/{turn}/{:08x}-{side}", hash(root));
-    git(root, &["update-ref", &name, tree]).map(drop)
+    git(
+        root,
+        &["update-ref", &ref_name(root, session, turn, side), tree],
+    )
+    .map(drop)
+}
+
+fn ref_name(root: &Path, session: &str, turn: usize, side: &str) -> String {
+    format!("{REFS}/{session}/{turn}/{:08x}-{side}", hash(root))
+}
+
+/// A ref `anchor` makes: its name, and the tree it keeps.
+pub type TurnRef = (String, String);
+
+/// The refs that `anchor` makes for the turns of `session`, each with the worktree root its tree is of. They follow from the
+/// trees the session recorded, so one may not have been made yet, or was made with a tree that a later line replaced.
+pub fn turn_refs(session: &Session) -> impl Iterator<Item = (&str, TurnRef)> {
+    let id = &session.agent.id;
+    let safe = studio_hook::answer::is_file_safe(id);
+    let turns = session.turns.iter().enumerate().filter(move |_| safe);
+    turns.flat_map(move |(turn, recorded)| {
+        recorded.trees.iter().flat_map(move |(root, (start, end))| {
+            let sides = [("start", Some(start)), ("end", end.as_ref())];
+            sides.into_iter().filter_map(move |(side, tree)| {
+                let name = ref_name(Path::new(root), id, turn, side);
+                Some((root.as_str(), (name, tree?.clone())))
+            })
+        })
+    })
 }
 
 /// The shared Git directory of a checkout with saved turn diffs. Linked worktrees share one set of refs.
@@ -194,37 +229,53 @@ fn refs_command(dir: &Path) -> Command {
 
 const REFS_LIMIT: Duration = Duration::from_secs(30);
 
+/// The Git directory that the checkout at `root` shares with its repository's other worktrees; `None` when `root` is no checkout.
+fn common_dir(root: &Path) -> Result<Option<PathBuf>, String> {
+    if !root.join(".git").try_exists().map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    let dir = run_until(
+        refs_command(root).args([
+            "--git-dir=.git",
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ]),
+        REFS_LIMIT,
+    )
+    .map_err(|e| e.to_string())?;
+    let dir = String::from_utf8(dir.stdout).map_err(|e| e.to_string())?;
+    Ok(Some(PathBuf::from(dir.trim_end_matches(['\r', '\n']))))
+}
+
+/// The refs that `patterns` name in the Git directory `common`, a line of `format` each.
+fn listed(common: &Path, format: &str, patterns: &[&str]) -> Result<Output, String> {
+    let format = format!("--format={format}");
+    let mut command = refs_command(common);
+    command
+        .args(["--git-dir=.", "for-each-ref", &format])
+        .args(patterns);
+    run_until(&mut command, REFS_LIMIT).map_err(|e| e.to_string())
+}
+
+/// Runs the `git update-ref` commands `input` in the Git directory `common`, all of them or none. It never follows a symbolic ref.
+fn update(common: &Path, input: &[u8]) -> Result<(), String> {
+    run::run_until_with_input(
+        refs_command(common).args(["--git-dir=.", "update-ref", "--no-deref", "-z", "--stdin"]),
+        input,
+        REFS_LIMIT,
+    )
+    .map(drop)
+    .map_err(|e| e.to_string())
+}
+
 impl SavedDiffs {
     /// Look only in this checkout. A plain project folder may have no Git repository.
     pub fn find(root: &Path) -> Result<Option<Self>, String> {
-        if !root.join(".git").try_exists().map_err(|e| e.to_string())? {
+        let Some(common) = common_dir(root)? else {
             return Ok(None);
-        }
-        let dir = run_until(
-            refs_command(root).args([
-                "--git-dir=.git",
-                "rev-parse",
-                "--path-format=absolute",
-                "--git-common-dir",
-            ]),
-            REFS_LIMIT,
-        )
-        .map_err(|e| e.to_string())?;
-        let common = PathBuf::from(
-            String::from_utf8(dir.stdout)
-                .map_err(|e| e.to_string())?
-                .trim_end_matches(['\r', '\n']),
-        );
-        let refs = run_until(
-            refs_command(&common).args([
-                "--git-dir=.",
-                "for-each-ref",
-                "--format=%(refname) %(objectname)",
-                &format!("{REFS}/"),
-            ]),
-            REFS_LIMIT,
-        )
-        .map_err(|e| e.to_string())?;
+        };
+        let refs = listed(&common, "%(refname) %(objectname)", &[&format!("{REFS}/")])?;
         // Git can exit successfully while warning that it skipped a broken ref.
         if !refs.stderr.is_empty() {
             return Err(String::from_utf8_lossy(&refs.stderr).trim().to_owned());
@@ -250,25 +301,167 @@ impl SavedDiffs {
     /// Delete just the refs found before consent, in one transaction. Never follow a symbolic
     /// ref to a branch, and refuse the transaction if a tree has since changed.
     pub fn delete(self) -> Result<(), String> {
-        run::run_until_with_input(
-            refs_command(&self.common).args([
-                "--git-dir=.",
-                "update-ref",
-                "--no-deref",
-                "-z",
-                "--stdin",
-            ]),
-            &self.deletes,
-            REFS_LIMIT,
-        )
-        .map(drop)
-        .map_err(|e| e.to_string())
+        update(&self.common, &self.deletes)
     }
 
     /// The repository identity across worktrees.
     pub fn repository(&self) -> &Path {
         &self.common
     }
+}
+
+/// The repository of a session deleted for good (#1541), whose refs under `REFS` go one by one, each by the tree it was made with.
+pub struct TurnRefs {
+    common: PathBuf,
+}
+
+/// How often a transaction that a ref changed under is tried with what is left.
+const TRIES: usize = 3;
+
+impl TurnRefs {
+    /// The repository of the checkout at `root`; `None` when there is none, or no absolute path, which would be another folder's.
+    pub fn at(root: &Path) -> Result<Option<Self>, String> {
+        if !root.is_absolute() {
+            return Ok(None);
+        }
+        Ok(common_dir(root)?.map(|common| TurnRefs { common }))
+    }
+
+    /// Its identity across worktrees.
+    pub fn repository(&self) -> &Path {
+        &self.common
+    }
+
+    /// Whether it has a ref with the name of one of `refs`, whatever its tree.
+    pub fn has_any(&self, refs: &BTreeSet<TurnRef>) -> Result<bool, String> {
+        let (here, _) = self.read(refs)?;
+        Ok(refs.iter().any(|(name, _)| here.contains_key(name)))
+    }
+
+    /// Deletes each of `refs` that points to its tree, in one transaction, but those that `recorded` holds: the session's agent
+    /// resumed it, and a new turn has the same ref. One that points elsewhere or is a symbolic ref is not the deleted session's:
+    /// it stays, and is no error. An error says why some may be left.
+    ///
+    /// No lock keeps a new turn from recording one of them between the first `recorded` and the delete, so it is asked again
+    /// after it, and what it holds then is made again. A turn is recorded before its refs are made, so one that is not in that
+    /// second answer makes its refs after the delete.
+    pub fn delete(
+        &self,
+        refs: &BTreeSet<TurnRef>,
+        mut recorded: impl FnMut() -> Result<BTreeSet<TurnRef>, String>,
+    ) -> Result<(), String> {
+        let kept = recorded()?;
+        // A damaged file could name any ref.
+        let ours = |name: &str| name.strip_prefix(REFS).is_some_and(|n| n.starts_with('/'));
+        let old: BTreeSet<TurnRef> = (refs.difference(&kept))
+            .filter(|(name, _)| ours(name))
+            .cloned()
+            .collect();
+        let mut tries = 0;
+        let (deleted, unread) = loop {
+            let (here, unread) = self.read(&old)?;
+            let points = |(name, tree): &&TurnRef| here.get(name) == Some(tree);
+            let there: Vec<&TurnRef> = old.iter().filter(points).collect();
+            if there.is_empty() {
+                break (there, unread);
+            }
+            let deletes: String = (there.iter())
+                .map(|(name, tree)| format!("delete {name}\0{tree}\0"))
+                .collect();
+            tries += 1;
+            match update(&self.common, deletes.as_bytes()) {
+                Ok(()) => break (there, unread),
+                Err(why) if tries == TRIES => return Err(why),
+                Err(_) => {}
+            }
+        };
+        if !deleted.is_empty() {
+            let again = recorded();
+            // What nobody can tell is put back.
+            let back = |of: &&&TurnRef| again.as_ref().map_or(true, |again| again.contains(**of));
+            for (name, tree) in deleted.iter().filter(back) {
+                let made = update(&self.common, format!("create {name}\0{tree}\0").as_bytes());
+                // Its turn may have made it by now.
+                if made.is_err() && !self.read(&old)?.0.contains_key(name) {
+                    made?;
+                }
+            }
+            again?;
+        }
+        unread.map_or(Ok(()), Err)
+    }
+
+    /// The refs of the sessions that `refs` are of, by name, each with the object it points to, empty for a symbolic ref; and what
+    /// git said of those it could not read.
+    fn read(
+        &self,
+        refs: &BTreeSet<TurnRef>,
+    ) -> Result<(BTreeMap<String, String>, Option<String>), String> {
+        // `<REFS>/<session>/`, so that no command line grows with the turns.
+        let session = |name: &str| {
+            let end = name.get(REFS.len() + 1..)?.find('/')?;
+            Some(name[..REFS.len() + 1 + end + 1].to_owned())
+        };
+        let sessions: BTreeSet<String> =
+            refs.iter().filter_map(|(name, _)| session(name)).collect();
+        if sessions.is_empty() {
+            return Ok((BTreeMap::new(), None));
+        }
+        let sessions: Vec<&str> = sessions.iter().map(String::as_str).collect();
+        let out = listed(
+            &self.common,
+            "%(refname) %(objectname) %(symref)",
+            &sessions,
+        )?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut here = BTreeMap::new();
+        for line in text.lines() {
+            let mut fields = line.splitn(3, ' ');
+            if let (Some(name), Some(object)) = (fields.next(), fields.next()) {
+                let symbolic = fields.next().is_some_and(|to| !to.is_empty());
+                let object = if symbolic { "" } else { object };
+                here.insert(name.to_owned(), object.to_owned());
+            }
+        }
+        let said = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        Ok((here, Some(said).filter(|said| !said.is_empty())))
+    }
+}
+
+/// The sessions whose turns' refs are being made now, one entry a thread that makes some.
+static ANCHORING: (Mutex<Vec<String>>, Condvar) = (Mutex::new(Vec::new()), Condvar::new());
+
+fn anchoring() -> MutexGuard<'static, Vec<String>> {
+    (ANCHORING.0.lock()).unwrap_or_else(PoisonError::into_inner)
+}
+
+/// That a thread makes refs of a session, until it is dropped.
+struct Anchoring<'a>(&'a str);
+
+impl<'a> Anchoring<'a> {
+    fn of(session: &'a str) -> Self {
+        anchoring().push(session.to_owned());
+        Anchoring(session)
+    }
+}
+
+impl Drop for Anchoring<'_> {
+    fn drop(&mut self) {
+        let mut sessions = anchoring();
+        if let Some(at) = sessions.iter().position(|id| id == self.0) {
+            sessions.swap_remove(at);
+        }
+        drop(sessions);
+        ANCHORING.1.notify_all();
+    }
+}
+
+/// Waits until no ref of `session` is being made. Called with the core unlocked once it has erased the session
+/// (`Studio::erase`): from then on no turn of before the deletion makes one, as each looks there first.
+pub fn anchors_made(session: &str) {
+    let busy = |sessions: &mut Vec<String>| sessions.iter().any(|id| id == session);
+    let done = (ANCHORING.1).wait_while(anchoring(), busy);
+    drop(done.unwrap_or_else(PoisonError::into_inner));
 }
 
 /// FNV-1a of a worktree's root, so that worktrees of one repository, which share its refs, each
@@ -285,6 +478,15 @@ fn hash(root: &Path) -> u32 {
 /// no file's path). A running turn's end is the worktree's tree now. An ended turn's trees are
 /// anchored first, so they outlive `git gc`.
 pub fn turn_diffs(ask: &TurnDiff, warn: &mut dyn FnMut(String)) -> Option<Vec<RootDiff>> {
+    diffs_of(ask, &|| true, warn)
+}
+
+/// `turn_diffs`, whose refs are made only while `anchors` says so.
+fn diffs_of(
+    ask: &TurnDiff,
+    anchors: &dyn Fn() -> bool,
+    warn: &mut dyn FnMut(String),
+) -> Option<Vec<RootDiff>> {
     let safe = studio_hook::answer::is_file_safe(&ask.session_id);
     let diffs: Vec<RootDiff> = ask
         .trees
@@ -296,9 +498,14 @@ pub fn turn_diffs(ask: &TurnDiff, warn: &mut dyn FnMut(String)) -> Option<Vec<Ro
                 None => studio_hook::record_tree(root)?.1,
             };
             if ask.ended && safe {
-                for (side, tree) in [("start", &trees.start), ("end", &end)] {
-                    anchor(root, &ask.session_id, ask.turn, side, tree);
+                // Said before it looks, so a deletion either waits for these refs or is seen here (`anchors_made`).
+                let making = Anchoring::of(&ask.session_id);
+                if anchors() {
+                    for (side, tree) in [("start", &trees.start), ("end", &end)] {
+                        anchor(root, &ask.session_id, ask.turn, side, tree);
+                    }
                 }
+                drop(making);
             }
             let count = changed(root, &trees.start, &end)?;
             if count > MAX_TURN_FILES {
@@ -367,14 +574,20 @@ pub fn add_hunks(ask: &TurnDiff, facts: &mut Facts) {
 }
 
 /// `ask`'s worktrees diffed by `git` with the core unlocked. A turn skipped for holding too many
-/// files is warned of through `warn` and settled, so no pass asks for it again.
+/// files is warned of through `warn` and settled, so no pass asks for it again. A turn of a session that was deleted for good
+/// since makes no ref; one that began after the deletion, of the session resumed, does.
 pub fn diff_turn(
     state: &Mutex<Studio>,
     ask: &TurnDiff,
     warn: &mut dyn FnMut(String),
 ) -> Option<Vec<RootDiff>> {
     let mut skipped = false;
-    let diffs = turn_diffs(ask, &mut |warning| {
+    let began = ask.window.0;
+    let stays = || {
+        let core = state.lock().unwrap();
+        (core.erased().get(&ask.session_id)).is_none_or(|at| began > *at)
+    };
+    let diffs = diffs_of(ask, &stays, &mut |warning| {
         warn(warning);
         skipped = true;
     });

@@ -129,6 +129,16 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "unhide_session" => res(crate::unhide_session(app, arg(a, "id")?)),
         "erase_session" => res(crate::erase_session(app, &arg::<String>(a, "id")?)),
         "unfinished_deletions" => out(crate::unfinished_deletions(app)),
+        "retry_deletion" => res(crate::retry_deletion(
+            app,
+            &arg::<String>(a, "id")?,
+            arg(a, "at")?,
+        )),
+        "forget_deletion" => res(crate::forget_deletion(
+            app,
+            &arg::<String>(a, "id")?,
+            arg(a, "at")?,
+        )),
         "erase_facts" => res(crate::erase_facts(app, &arg::<String>(a, "id")?)),
         "clear_session" => res(crate::clear_session(
             arg(a, "id")?,
