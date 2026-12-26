@@ -442,7 +442,8 @@ export function scanPrompt(skeleton: string): string {
     `proposed from the folders and build manifests. Keep its parts, ${zoned ? "zones, " : ""}paths and import links unless the check asks otherwise. For each part, ` +
     "read its files and write a name, a caption of a few words and a purpose of one or two sentences, saying only what the code shows. " +
     (zoned ? "For each zone, write a caption of a few words and a purpose of one or two sentences from its parts' names and purposes, once theirs are written. " : "") +
-    "Then run `npx plotkeeper map check` and fix what it reports until it passes.\n\n" +
+    "Then run `plotkeeper map check`, or `npx -y plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes. " +
+    "If neither can run in your sandbox, say so and ask the user to run it.\n\n" +
     JSON.stringify(file, null, 2)
   );
 }

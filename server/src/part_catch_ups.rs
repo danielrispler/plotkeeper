@@ -25,7 +25,7 @@ pub enum Offer {
     /// A part catch-up: `ready` when one is stored for the part's current fog list, `writing` while one is written, `failed` when
     /// the last write for this fog list failed. `stage`: which call of the write runs now (#450). `outline`, when `ready`: what the
     /// sheet's catch-up card shows of it (#636). `older`, while none is stored for the current list: the stored one Daniel can read
-    /// meanwhile (#638).
+    /// meanwhile (#638). `muted`: why a press cannot write it, while none is stored for the current list (#1671).
     CatchUp {
         ready: bool,
         writing: bool,
@@ -36,8 +36,14 @@ pub enum Offer {
         outline: Option<Outline>,
         #[serde(skip_serializing_if = "Option::is_none")]
         older: Option<Older>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        muted: Option<&'static str>,
     },
 }
+
+/// Why no catch-up can be written without `claude`, which plotkeeper looks for once, at its start.
+const NO_CLAUDE: &str =
+    "Catch up needs Claude Code, which was not found. Install it, then restart plotkeeper.";
 
 /// A part's stored catch-up written for an earlier fog list whose every entry is still in the part's fog (spec #633, "Opening the
 /// older catch-up"): its outline and the fog entries it covers (`fog`, their commits), which reading it to the end clears.
@@ -106,6 +112,7 @@ pub fn offer(
         stage: None,
         outline: None,
         older: None,
+        muted: None,
     })
 }
 
@@ -384,9 +391,11 @@ fn lit_of(project: &str) -> impl Fn(u64) -> Option<Vec<Vec<String>>> {
     }
 }
 
-/// What each part the map shows misted offers on its sheet, over its unread commits (`unread`, the map state's).
+/// What each part the map shows misted offers on its sheet, over its unread commits (`unread`, the map state's). `writes`: there is
+/// a writer.
 pub fn offers(
     catch_ups: &CatchUps,
+    writes: bool,
     project: &str,
     unread: &BTreeMap<String, Unread>,
 ) -> BTreeMap<String, Offer> {
@@ -398,7 +407,8 @@ pub fn offers(
         .map(|(part, fog)| {
             let offered = match offer(repo, &fog, &part, &lit_of) {
                 Offer::CatchUp { .. } => {
-                    catch_up_offer(store.as_ref(), catch_ups, project, &part, &commits(&fog))
+                    let list = commits(&fog);
+                    catch_up_offer(store.as_ref(), catch_ups, writes, project, &part, &list)
                 }
                 chapter => chapter,
             };
@@ -411,6 +421,7 @@ pub fn offers(
 fn catch_up_offer(
     store: Option<&CatchUpStore>,
     catch_ups: &CatchUps,
+    writes: bool,
     project: &str,
     part: &str,
     list: &[String],
@@ -427,6 +438,7 @@ fn catch_up_offer(
             outline: outline(&o),
             fog: o.fog,
         }),
+        muted: (!writes && stored.is_none()).then_some(NO_CLAUDE),
     }
 }
 
@@ -558,8 +570,7 @@ pub fn ask(
     if let Some(stored) = stored {
         return Ok(Opened::CatchUp(Box::new(stored)));
     }
-    let writer =
-        writer.ok_or("Part catch-ups are written by Claude, which plotkeeper did not find.")?;
+    let writer = writer.ok_or(NO_CLAUDE)?;
     // A click tries a failed write again.
     catch_ups
         .failed

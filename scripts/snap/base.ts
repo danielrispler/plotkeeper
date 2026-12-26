@@ -130,7 +130,7 @@ const scanFile = JSON.stringify({
 
 const setup = {
   tracked: true,
-  agent: { file: "CLAUDE.md", exists: true, present: false, preview: "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n" },
+  agent: { file: "CLAUDE.md", exists: true, present: false, preview: "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y plotkeeper map check` if plotkeeper is not installed, until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n" },
   ci: {
     file: ".github/workflows/map-check.yml",
     exists: false,

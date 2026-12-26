@@ -732,7 +732,8 @@ test("the copy-prompt carries the skeleton, asks for zone text when zoned withou
     const prompt = scanPrompt(skeleton);
     assert.ok(prompt.includes(JSON.stringify(JSON.parse(skeleton), null, 2)), name);
     assert.match(prompt, /system-map\.json at the root of this repository's main checkout/, name);
-    assert.match(prompt, /`npx plotkeeper map check`[^.]*until it passes/, name);
+    assert.ok(prompt.includes("run `plotkeeper map check`, or `npx -y plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes."), name);
+    assert.ok(prompt.includes("If neither can run in your sandbox, say so and ask the user to run it."), name);
     assert.equal(zoneAsk.test(prompt), asks, `${name}: ${prompt}`);
     assert.doesNotMatch(prompt.split("\n\n")[0], /\blaws?\b/i, name);
   }

@@ -701,10 +701,11 @@ export type BackLawStarted = { kind: "run"; id: string } | { kind: "refused"; li
  * A fogged part's offer (#391): a part catch-up, `ready` when one is stored for its current fog list, `writing` while one is written, `failed`
  * when the last write for it failed; or the chapter of the one PR's brief that lights the part. `outline`, with `ready`: what the sheet's
  * catch-up card shows of the stored one (#636), never its gist. `older`, while none is stored for the current list: the stored one written
- * for an earlier list whose every entry is still fogged (#638), its outline and the fog entries it covers (`fog`, their commits).
+ * for an earlier list whose every entry is still fogged (#638), its outline and the fog entries it covers (`fog`, their commits). `muted`:
+ * why a press cannot write one (no `claude`), while none is stored for the current list (#1671).
  */
 export type CatchUpOffer =
-  | { kind: "catch-up"; ready: boolean; writing: boolean; failed: boolean; stage?: CatchUpStage; outline?: CatchUpOutline; older?: { outline: CatchUpOutline; fog: string[] } }
+  | { kind: "catch-up"; ready: boolean; writing: boolean; failed: boolean; stage?: CatchUpStage; outline?: CatchUpOutline; older?: { outline: CatchUpOutline; fog: string[] }; muted?: string }
   | { kind: "chapter"; pr: number; chapter: number };
 /**
  * A stored part catch-up's title and, per step of its one chapter, the step's kind (`k`), headline (`h`) and, on a Must stay true
@@ -1080,7 +1081,7 @@ export type MapEdited = { map: string; from: "checkout" | "default-branch"; crea
 export type MapSetupFile = { file: string; exists: boolean; present: boolean; preview: string };
 /**
  * The agent setup card (`Setup` in `server/src/map_setup.rs`, #1098): the agent file, CLAUDE.md when Claude Code is wired (by plotkeeper install's
- * record) or CLAUDE.md exists, else AGENTS.md when it exists, else CLAUDE.md to be made; the CI workflow, null when `origin` is not on GitHub.
+ * record) or CLAUDE.md exists, else AGENTS.md, to be made when it is not there; the CI workflow, null when `origin` is not on GitHub.
  */
 export type MapSetup = { agent: MapSetupFile; ci: MapSetupFile | null; github: boolean; tracked: boolean };
 /**

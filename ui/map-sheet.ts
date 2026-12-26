@@ -14,7 +14,7 @@
 // The sheet's left edge resizes it (#445), and a click on the empty map closes it and its drawer (`map.ts`'s `pan`).
 
 import { logStop, markMap } from "./stop-rules.js";
-import { age, closeButton, cut, element, failure, hint, invoke, keepsFold, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
+import { age, availability, closeButton, cut, element, failure, hint, invoke, isUnavailable, keepsFold, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
 import { currentMap, lawMark, nameIn, onBuildRead, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
 import { partLawDraft } from "./law-draft.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
@@ -640,20 +640,21 @@ function caughtUp(view: MapView, part: string, sheet: Sheet): HTMLElement {
   return card;
 }
 
-// The card's buttons in a row, and the write's stage or failure under them.
+// The card's buttons in a row, and under them the write's stage or failure, or why Catch up is muted.
 function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof fogActions>): HTMLElement[] {
   const buttons: HTMLElement[] = [];
   if (actions.main) {
-    const { open: opens, label, title } = actions.main;
+    const { open: opens, label, title, why } = actions.main;
     const main = pressable(text("button", label, "btn primary light sheet-catch-up"), null);
-    hint(main, title);
+    availability(main, title, why);
     main.addEventListener("click", () => {
+      if (isUnavailable(main)) return;
       if (opens.kind === "chapter") return deps?.openPrPanel(view.project, opens.pr, opens.chapter, unreadCommits(view.state, part)[0]?.commit);
       void openCatchUpOf(view.project, part);
     });
     buttons.push(main);
     const key = `${view.project}|${part}`;
-    if (opens.kind === "catch-up" && !offered.has(key)) {
+    if (opens.kind === "catch-up" && why === null && !offered.has(key)) {
       offered.add(key);
       logStop("catch-up-offered", view.project);
     }
@@ -669,7 +670,8 @@ function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof 
   }
   const row = text("div", "", "catch-up-actions");
   row.append(...buttons);
-  return [row, ...(actions.main?.note ? [text("p", actions.main.note, "sheet-catch-up-note")] : [])];
+  const note = actions.main?.why ?? actions.main?.note;
+  return [row, ...(note ? [text("p", note, "sheet-catch-up-note")] : [])];
 }
 
 // "Read the one you have" (#638): the stored catch-up of an earlier fog list, played under its own list, so reading it to the end clears only

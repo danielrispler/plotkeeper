@@ -2498,8 +2498,9 @@ check that its name, caption, purpose and held items are still true; rewrite onl
         )
         .ok();
     }
-    prompt += "Change no other part, and keep every id, path, zone, link and law. Then run `npx plotkeeper map check` and fix what it \
-reports until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
+    prompt += "Change no other part, and keep every id, path, zone, link and law. Then run `plotkeeper map check`, or \
+`npx -y plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes. If neither can run in your \
+sandbox, say so and ask the user to run it. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
     prompt
 }
 
@@ -3858,6 +3859,7 @@ mod tests {
         fs::create_dir_all(root.join(".github/workflows")).unwrap();
         for path in [
             "CLAUDE.md",
+            "AGENTS.md",
             ".github/workflows/map-check.yml",
             "system-map.json",
         ] {

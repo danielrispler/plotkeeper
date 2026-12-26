@@ -1031,6 +1031,33 @@ export const mapCatchUpUnwritten = (): Fixture => ({
   }),
   snapDone: "unwritten catch-up ok",
 });
+/** Catch up with no `claude` to write it (#1671): muted, with why under it, and a press asks for nothing. The older story and Mark as caught up stay. */
+export const mapCatchUpMuted = (): Fixture => {
+  const muted = "Catch up needs Claude Code, which was not found. Install it, then restart plotkeeper.";
+  const outline = { title: "Idle sessions", steps: [{ k: "Now", h: "Each line names its agent" }] };
+  return {
+    ...mapOpened(`
+      document.querySelector("#map .plate[data-id=understanding]").click();
+      await wait(300);
+      const card = document.querySelector(".sheet .catch-up-card");
+      if (!card) return log("snap:fail no catch-up card");
+      const buttons = [...card.querySelectorAll("button")];
+      const said = buttons.map((b) => b.textContent + (b.getAttribute("aria-disabled") === "true" ? " (muted)" : "")).join(" | ");
+      if (said !== "Catch up (muted) | Mark as caught up | Read the one you have") log("snap:fail the buttons: " + said);
+      if (card.querySelector(".sheet-catch-up-note")?.textContent !== ${JSON.stringify(muted)}) log("snap:fail the card does not say why Catch up is off");
+      buttons[0].click();
+      await wait(500);
+      if (document.querySelector(".brief-writing") || !document.getElementById("error-toast").hidden) log("snap:fail the muted button did something");
+      log("muted catch-up ok");`, {
+      map_state: mapState({
+        fog: { understanding: "thick" },
+        unread: { understanding: { commits: ["c", "d"].map((c) => ({ commit: c.repeat(40), strength: "thick", pr: null, why: ["paths"], lines: 1 })), lines: 2 } },
+        catch_ups: { understanding: { kind: "catch-up", ready: false, writing: false, failed: false, muted, older: { outline, fog: ["c".repeat(40)] } } },
+      }),
+    }),
+    snapDone: "muted catch-up ok",
+  };
+};
 /** A part catch-up over a long fog list (#396): its first step says it summarises the main shifts, with the full fog list behind it. */
 export const mapCatchUpSummarising = (): Fixture => ({
   ...mapOpened(`

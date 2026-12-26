@@ -3,7 +3,7 @@
 //! - **Setup targets.** The map's menu writes, on the person's opt-in, the agent line and the CI workflow, which the Keep it
 //!   current card shows from the same preview (`ui/map-keep.ts`). The agent file is `CLAUDE.md` when Claude Code is wired, as `plotkeeper install`'s own record
 //!   in the data folder says, never Claude Code's settings (AGENTS.md, Hard rules), or when `CLAUDE.md` exists; else
-//!   `AGENTS.md` when it exists; else `CLAUDE.md`, created. The line is appended only when the file has none. The workflow
+//!   `AGENTS.md`, created when it is not there. The line is appended only when the file has none. The workflow
 //!   goes to [`CI_FILE`], offered only when `origin` is on GitHub, and never over a file there.
 //! - **Map git state.** Whether `HEAD` holds the checkout's map, whether the working tree's differs from it, the branch, and whether
 //!   its upstream holds the map's commit, so the head says "not pushed yet" only when it is not.
@@ -19,7 +19,12 @@ const HOOKS_LIMIT: Duration = Duration::from_secs(300);
 
 /// The line for `AGENTS.md` or `CLAUDE.md`: what the agent box appends, and what the Keep it current card shows (`ui/map-keep.ts`, by
 /// `map_setup`'s preview).
-pub const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. \
+pub const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `plotkeeper map check`, or \
+`npx -y plotkeeper map check` if plotkeeper is not installed, until it passes. \
+Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
+
+/// [`AGENT_LINE`] as plotkeeper wrote it up to 0.12.0. A file that has it is left as it is, and Commit map still takes it.
+const OLD_AGENT_LINE: &str = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. \
 Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
 
 /// Where the CI box writes its workflow.
@@ -130,10 +135,10 @@ pub(crate) fn setup_agents(root: &Path, install: &Path) -> Result<Setup, String>
 }
 
 /// The agent file of the checkout at `root`: `CLAUDE.md` when install's record in `install` says Claude Code is wired or it
-/// exists, else `AGENTS.md` when it exists, else `CLAUDE.md`.
+/// exists, else `AGENTS.md`, which the other agents read.
 fn agent_file(root: &Path, install: &Path) -> &'static str {
     let exists = |name: &str| fs::symlink_metadata(root.join(name)).is_ok();
-    if crate::install::claude_wired(install) || exists("CLAUDE.md") || !exists("AGENTS.md") {
+    if crate::install::claude_wired(install) || exists("CLAUDE.md") {
         "CLAUDE.md"
     } else {
         "AGENTS.md"
@@ -182,7 +187,7 @@ fn plan(root: &Path, ticked: Ticked, found: Setup) -> Result<Vec<Planned>, Strin
         let before = read(root, &found.agent.file)?.unwrap_or_default();
         planned.push(Planned {
             file: found.agent.file,
-            text: appended(&before),
+            text: appended(&before, AGENT_LINE),
         });
     }
     if let Some(ci) = found.ci.filter(|ci| ticked.ci && !ci.present) {
@@ -194,14 +199,14 @@ fn plan(root: &Path, ticked: Ticked, found: Setup) -> Result<Vec<Planned>, Strin
     Ok(planned)
 }
 
-/// What the agent box appends to an agent file that holds `before`: the line, after a blank line when the file has text.
-fn appended(before: &str) -> String {
+/// What the agent box appends to an agent file that holds `before`: `line`, after a blank line when the file has text.
+fn appended(before: &str, line: &str) -> String {
     let gap = match before {
         "" => "",
         text if text.ends_with('\n') => "\n",
         _ => "\n\n",
     };
-    format!("{gap}{AGENT_LINE}\n")
+    format!("{gap}{line}\n")
 }
 
 /// Writes `planned` in `root`: the agent line appended to its file, made when none is there, and the workflow made only where
@@ -337,7 +342,9 @@ fn setup_changes(root: &Path) -> Result<SetupChanges, String> {
         } else {
             let before = lf(&before.unwrap_or_default());
             (
-                lf(&now) == before.clone() + &lf(&appended(&before)),
+                [AGENT_LINE, OLD_AGENT_LINE]
+                    .iter()
+                    .any(|line| lf(&now) == before.clone() + &lf(&appended(&before, line))),
                 "has changes besides the map line",
             )
         };
@@ -462,7 +469,7 @@ mod tests {
             fs::write(root.join("CLAUDE.md"), held).unwrap();
             let planned = Planned {
                 file: "CLAUDE.md".into(),
-                text: appended(held),
+                text: appended(held, AGENT_LINE),
             };
             write(root, &[planned]).unwrap();
             let mut file = fs::OpenOptions::new()

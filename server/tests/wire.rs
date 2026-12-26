@@ -55,8 +55,8 @@ fn outline() -> studio_server::part_catch_ups::Outline {
     }
 }
 
-/// A part catch-up ready with its outline, one being written at its stage with the older one stored to read meanwhile, and a part
-/// whose one PR's chapter opens.
+/// A part catch-up ready with its outline, one being written at its stage with the older one stored to read meanwhile and every other
+/// field set, and a part whose one PR's chapter opens.
 fn catch_ups() -> BTreeMap<String, studio_server::part_catch_ups::Offer> {
     BTreeMap::from([
         (
@@ -68,6 +68,7 @@ fn catch_ups() -> BTreeMap<String, studio_server::part_catch_ups::Offer> {
                 stage: None,
                 outline: Some(outline()),
                 older: None,
+                muted: None,
             },
         ),
         (
@@ -82,6 +83,7 @@ fn catch_ups() -> BTreeMap<String, studio_server::part_catch_ups::Offer> {
                     outline: outline(),
                     fog: vec![COMMIT.into()],
                 }),
+                muted: Some("Catch up needs Claude Code, which was not found."),
             },
         ),
         (

@@ -3041,8 +3041,8 @@ fn a_map_whose_pr_is_still_open_is_not_written_reopened_or_discarded() {
 }
 
 /// The line Finish's agent box appends, which the Keep it current card shows.
-const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. \
-Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
+const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y plotkeeper map check` \
+if plotkeeper is not installed, until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
 
 /// A GitHub address for `origin`, which git fetches and pushes through to the test's own bare `origin`.
 const GITHUB: &str = "https://github.com/someone/app.git";
@@ -3077,7 +3077,7 @@ impl Bench {
 }
 
 #[test]
-fn finish_adds_the_line_to_claude_md_when_claude_code_is_wired_or_claude_md_exists_else_to_agents_md_reading_only_installs_record()
+fn setup_adds_the_line_to_claude_md_when_claude_code_is_wired_or_claude_md_exists_else_to_agents_md_reading_only_installs_record()
  {
     /// A case: its name, the agent files the checkout holds and their texts, whether install's record says Claude Code is wired,
     /// and the file chosen, whether it exists and whether the line is there.
@@ -3087,7 +3087,7 @@ fn finish_adds_the_line_to_claude_md_when_claude_code_is_wired_or_claude_md_exis
         bool,
         (&'static str, bool, bool),
     );
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
         (
             "CLAUDE.md only",
             &[("CLAUDE.md", "# Rules\n")],
@@ -3106,7 +3106,13 @@ fn finish_adds_the_line_to_claude_md_when_claude_code_is_wired_or_claude_md_exis
             false,
             ("CLAUDE.md", true, false),
         ),
-        ("neither", &[], false, ("CLAUDE.md", false, false)),
+        ("neither", &[], false, ("AGENTS.md", false, false)),
+        (
+            "neither, with Claude Code wired",
+            &[],
+            true,
+            ("CLAUDE.md", false, false),
+        ),
         (
             "Claude Code wired",
             &[("AGENTS.md", "# Rules\n")],
@@ -3343,7 +3349,8 @@ fn update_maps_scope_is_the_new_and_drifted_parts_starts_nothing_and_its_copy_pr
         for said in [
             "`d`",
             "`b`",
-            "npx plotkeeper map check",
+            "run `plotkeeper map check`, or `npx -y plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes.",
+            "If neither can run in your sandbox, say so and ask the user to run it.",
             "Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.",
         ] {
             assert!(prompt.contains(said), "{said}\n{prompt}");
@@ -3798,10 +3805,22 @@ fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_r
         fn(&Path),
         Result<(&'static str, Vec<&'static str>), &'static str>,
     );
-    let cases: [Case; 5] = [
+    let cases: [Case; 6] = [
         (
             "only plotkeeper's changes",
             |_| {},
+            Ok((
+                ".github/workflows/map-check.yml\nCLAUDE.md\nsystem-map.json",
+                vec![],
+            )),
+        ),
+        (
+            "the line as plotkeeper wrote it up to 0.12",
+            |main| {
+                let old = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. \
+                Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n";
+                fs::write(main.join("CLAUDE.md"), old).unwrap();
+            },
             Ok((
                 ".github/workflows/map-check.yml\nCLAUDE.md\nsystem-map.json",
                 vec![],

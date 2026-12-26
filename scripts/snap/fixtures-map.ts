@@ -4659,7 +4659,7 @@ const updateScope = {
   estimate: { text: "about 1–2% of the 5-hour window", measured: "2026-12-01" },
   plan: "max" as const,
   run_unavailable: null,
-  prompt: "Update system-map.json: write the text of relay and re-check hook and core. Run `npx plotkeeper map check` until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.",
+  prompt: "Update system-map.json: write the text of relay and re-check hook and core. Run `plotkeeper map check`, or `npx -y plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes. If neither can run in your sandbox, say so and ask the user to run it. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.",
   leftover: false,
 };
 const updateRun = (groups: MapDraft["groups"], proposals: MapRewrite[]): MapDraft => ({
