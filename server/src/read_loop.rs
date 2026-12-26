@@ -465,7 +465,7 @@ impl Follower {
         self.sent.cards(app);
         self.sent.settings(app);
         self.live = true;
-        erase::refs_later(&shared);
+        erase::rest_later(&shared);
         // Also when the log did not open, so its replay block never ran.
         app.events.replayed();
     }

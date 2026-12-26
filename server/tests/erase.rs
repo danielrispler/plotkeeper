@@ -478,21 +478,21 @@ fn stopped_at(step: &str, kept: Kept) -> Folder {
     erase(&running, GONE).unwrap();
     drop(running);
     let after = by_name(&folder);
-    let [file] = &deleting(&after)[..] else {
-        panic!(
-            "one deletion, which waits for its git refs: {:?}",
-            deleting(&after)
-        );
+    let deleting = deleting(&after);
+    let [file] = &deleting[..] else {
+        panic!("one deletion, which waits for its git refs: {deleting:?}");
     };
+    let done = |name: &str| match step {
+        "moved" => false,
+        "logged" => name.starts_with("events/"),
+        "stores" => name.starts_with("events/") || SESSION_STORES.contains(&name),
+        "files" => !name.starts_with("studio-state.") && !name.contains(".tmp"),
+        _ => panic!("{step}"),
+    };
+    files.retain(|name, _| !done(name));
     files.insert(file.clone(), at_step(&after[file], step));
     for (name, bytes) in after {
-        let done = match step {
-            "moved" => false,
-            "logged" => name.starts_with("events/"),
-            "stores" => name.starts_with("events/") || SESSION_STORES.contains(&name.as_str()),
-            _ => panic!("{step}"),
-        };
-        if done {
+        if done(&name) && name != *file {
             files.insert(name, bytes);
         }
     }
@@ -503,19 +503,21 @@ fn stopped_at(step: &str, kept: Kept) -> Folder {
     stopped
 }
 
-/// plotkeeper stops after a step of a deletion and starts 40 days later: the start finishes it.
+/// plotkeeper stops after a step of a deletion and starts 40 days later: the start finishes it. It takes a saved state that still has
+/// the session, which stays away all the same.
 #[test]
 fn a_start_forty_days_after_a_stop_finishes_the_deletion() {
     for kept in [Kept::InMemory, Kept::Stored] {
-        for step in ["moved", "logged", "stores"] {
+        for step in ["moved", "logged", "stores", "files"] {
             let at = format!("{kept:?}, stopped at {step}");
             let folder = stopped_at(step, kept);
             assert_ne!(naming(&folder), Vec::<String>::new(), "{at}");
 
             let running = folder.start(MIDNIGHT + 52 * DAY);
 
+            assert_eq!(seen(&running), [KEPT.to_owned()].into(), "{at}");
+            wait_until_done(&running);
             assert_eq!(naming(&folder), Vec::<String>::new(), "{at}");
-            assert_eq!(unfinished(&running), Vec::<Value>::new(), "{at}");
             assert_eq!(seen(&running), [KEPT.to_owned()].into(), "{at}");
             let events = by_name(&folder).into_iter();
             let mut events = events.filter(|(name, _)| name.starts_with("events/"));
@@ -531,7 +533,7 @@ fn a_start_forty_days_after_a_stop_finishes_the_deletion() {
 fn a_session_resumed_before_its_deletion_was_finished_keeps_what_is_new() {
     let back = MIDNIGHT + 13 * DAY;
     for kept in [Kept::InMemory, Kept::Stored] {
-        for step in ["moved", "logged", "stores"] {
+        for step in ["moved", "logged", "stores", "files"] {
             let at = format!("{kept:?}, stopped at {step}");
             let folder = stopped_at(step, kept);
             folder.write(&turn(GONE, "again", back));
@@ -545,7 +547,8 @@ fn a_session_resumed_before_its_deletion_was_finished_keeps_what_is_new() {
             // The line cut short before it is ended by a start's tidying.
             let new = json!({ "session_id": GONE, "turn": 7, "at": back, "trees": {}, "files": { "files": [], "merged": 0 } });
             folder.append("turn-files.jsonl", &format!("\n{new}\n"));
-            if step == "stores" {
+            let new_lines_are_read = ["stores", "files"].contains(&step);
+            if new_lines_are_read {
                 // New lines are read from this step on.
                 let mut cards = CardStore::open_beside(&folder.log()).unwrap();
                 cards.put_round(round(GONE, "new@1")).unwrap();
@@ -554,10 +557,10 @@ fn a_session_resumed_before_its_deletion_was_finished_keeps_what_is_new() {
             let running = folder.start(back + HOUR);
 
             assert_eq!(running.turns(GONE), ["again"], "{at}");
-            assert_eq!(unfinished(&running), Vec::<Value>::new(), "{at}");
+            wait_until_done(&running);
             let cards = running.app.cards();
             let rounds: Vec<_> = cards.rounds(GONE).iter().map(|r| r.turn.clone()).collect();
-            let expected: &[&str] = if step == "stores" { &["new@1"] } else { &[] };
+            let expected: &[&str] = if new_lines_are_read { &["new@1"] } else { &[] };
             assert_eq!(rounds, expected, "{at}");
             assert!(!cards.ruled_out().contains_key(GONE), "{at}");
             let goal = cards.brief(GONE).and_then(|brief| brief.goal.clone());
@@ -624,15 +627,31 @@ fn a_second_deletion_leaves_the_first_ones_file_alone() {
     assert_eq!(seen(&running), [KEPT.to_owned()].into());
 }
 
-/// Puts a folder in the place of the file `name`, so that it can be neither read nor replaced; `mend` undoes it.
+/// Puts a folder in the place of the file `name`, so that it can be neither read nor replaced; `mend` undoes it. A saved state is
+/// one only as a file, so nobody may read it instead.
 fn block(folder: &Folder, name: &str) {
+    // Unix only: Windows has no mode that keeps its owner from reading a file.
+    #[cfg(unix)]
+    if name.starts_with("studio-state.") {
+        return mode(folder, name, 0o000);
+    }
     let path = folder.path(name);
     std::fs::rename(&path, folder.path("aside")).unwrap();
     std::fs::create_dir(&path).unwrap();
     std::fs::write(path.join("in the way"), "").unwrap();
 }
 
+#[cfg(unix)]
+fn mode(folder: &Folder, name: &str, mode: u32) {
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+    std::fs::set_permissions(folder.path(name), mode).unwrap();
+}
+
 fn mend(folder: &Folder, name: &str) {
+    #[cfg(unix)]
+    if name.starts_with("studio-state.") {
+        return mode(folder, name, 0o600);
+    }
     std::fs::remove_dir_all(folder.path(name)).unwrap();
     std::fs::rename(folder.path("aside"), folder.path(name)).unwrap();
 }
@@ -641,7 +660,11 @@ fn mend(folder: &Folder, name: &str) {
 /// next start.
 #[test]
 fn what_could_not_be_erased_is_said_and_finished_later() {
-    for name in ["offers.jsonl", "summaries.json", "watching.json"] {
+    let mut rows = vec!["offers.jsonl", "summaries.json", "watching.json"];
+    if cfg!(unix) {
+        rows.push(ASIDE_16);
+    }
+    for name in rows {
         for restarts in [false, true] {
             let at = format!("{name}, a restart: {restarts}");
             let (folder, mut running) = filled(Kept::Stored, false);
@@ -661,6 +684,7 @@ fn what_could_not_be_erased_is_said_and_finished_later() {
                 !left.is_empty() && failed.contains(left[0].as_str().unwrap()),
                 "{at}"
             );
+            assert_eq!(list[0]["can_forget"], false, "{at}");
             assert_eq!(seen(&running), [KEPT.to_owned()].into(), "{at}");
 
             mend(&folder, name);
@@ -670,7 +694,7 @@ fn what_could_not_be_erased_is_said_and_finished_later() {
             } else {
                 running.pass_at(MIDNIGHT + 13 * DAY);
             }
-            assert_eq!(unfinished(&running), Vec::<Value>::new(), "{at}");
+            wait_until_done(&running);
             assert_eq!(naming(&folder), Vec::<String>::new(), "{at}");
         }
     }
@@ -709,7 +733,7 @@ fn a_resume_waits_until_the_stores_forgot_the_session() {
     mend(&folder, "rounds.json");
     folder.write(&[end(GONE, back + 2 * HOUR)]);
     running.pass_at(back + 2 * HOUR);
-    assert_eq!(unfinished(&running), Vec::<Value>::new());
+    wait_until_done(&running);
     assert!(running.app.cards().rounds(GONE).is_empty());
     drop(running);
 
@@ -917,10 +941,10 @@ fn the_frozen_deletion_of_version_1_loads() {
             (list[0]["id"].as_str(), list[0]["at"].as_u64()),
             (Some("sample"), Some(1_796_180_400_000))
         );
-        assert!(
-            list[0]["left"][0].as_str().unwrap().contains(left),
-            "{case}: {list:?}"
-        );
+        wait_for(left, || {
+            let list = unfinished(&running);
+            list[0]["left"][0].as_str().unwrap().contains(left)
+        });
         let is = std::fs::read(folder.path("deleting/sample.1796180400000")).unwrap();
         assert_eq!(
             is == bytes,

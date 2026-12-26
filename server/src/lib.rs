@@ -155,12 +155,13 @@ pub struct App {
     session_files: Mutex<SessionFiles>,
     /// The event log, beside which the data is.
     log: PathBuf,
-    /// Held while `studio-state.json` is written: the start's save, on a thread of its own, may still hold a session that is
-    /// deleted for good meanwhile (`erase.rs`). It comes after the session files and before the core.
+    /// Held while a saved state is written: the start's save, on a thread of its own, may still hold a session that is deleted for
+    /// good meanwhile, which is cut out of those on the disk (`erase.rs`). It is held for seconds, so it comes before the session
+    /// files and the core, and the read loop never takes it.
     saved_state: Mutex<()>,
     /// Whether the start's replay read the log to its end: before that, a session may have gone on in lines not read yet.
     replayed: AtomicBool,
-    /// What the deletion of git refs goes by (`erase.rs`, #1541).
+    /// What the work a deletion leaves to a thread goes by (`erase.rs`, #1541).
     refs: erase::RefsWork,
     /// The card writer: `claude -p` or `agy`, as `summaries.writer` says, or the fake when `PLOTKEEPER_CARD_WRITER=fake`, for checks that must not run `claude -p`.
     pub writer: Writer,

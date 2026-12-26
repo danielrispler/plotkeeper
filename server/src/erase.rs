@@ -14,12 +14,14 @@
 //! - The core passes over the session's lines of up to the deletion from then on (`Studio::erase`), in this run and, from the
 //!   file or the log's line, in the next.
 //! - The start's save, on its own thread, may hold bytes from before: it cuts them first ([`cut_since`]), under
-//!   `App::saved_state`.
+//!   `App::saved_state`. The saved states on the disk are cut under it too.
 //! - A writer's job that runs or waits finds that the store forgot its session (`Mark`), and `TurnWriting::forget` drops what waits.
 //!
-//! The git refs of its turns go once nothing else is left (#1541, [`delete_refs`]). The file in `deleting/` then holds only their
-//! names and trees, by repository. Git runs with none of these locks held and never on the read loop's thread: [`RefsWork`]
-//! has one thread at a time do it, and what comes of it is written only to a deletion that is still there.
+//! What takes seconds is done with neither the session files' lock nor the core's held, and never on the read loop's thread
+//! ([`rest_later`]): the saved states are cut once all other files are done with ([`cut_states`]), and the git refs of its turns go
+//! once nothing else is left (#1541, [`delete_refs`]). The file in `deleting/` then holds only their names and trees, by
+//! repository. [`RefsWork`] has one thread at a time run git, and what comes of it is written only to a deletion that is still
+//! there.
 
 use crate::{
     App, SAVE_TARGET,
@@ -27,6 +29,7 @@ use crate::{
     write_to,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
@@ -80,14 +83,14 @@ struct Repo {
     refs: BTreeMap<String, String>,
 }
 
-/// What the deletion of git refs goes by, in the [`App`].
+/// What the work that a deletion leaves to a thread goes by, in the [`App`].
 #[derive(Default)]
 pub(crate) struct RefsWork {
     /// Whether the start's replay read every line there is, so that each session its agent resumed is known.
     pub(crate) all_read: AtomicBool,
     /// Held by the one thread that deletes refs. It comes before every other lock, and the read loop never takes it.
     one_at_a_time: Mutex<()>,
-    /// Whether the read loop is to start a thread for them.
+    /// Whether the read loop is to start a thread for the saved states and the refs ([`rest_later`]).
     due: AtomicBool,
 }
 
@@ -101,6 +104,8 @@ enum Step {
     Logged,
     /// The stores forgot it, so new lines of its ids can be read.
     Stores,
+    /// Every other file did too, but the saved states.
+    Files,
     /// Only git refs are left.
     Data,
 }
@@ -116,6 +121,11 @@ impl Deletion {
     /// Whether only git refs are left, and it says which.
     fn waits_for_refs(&self) -> bool {
         self.step == Step::Data && self.repos.iter().all(|repo| !repo.refs.is_empty())
+    }
+
+    /// Its session's ids, and those of its subagents that go with it.
+    fn all_ids(&self) -> BTreeSet<String> {
+        self.ids.iter().chain(&self.agents).cloned().collect()
     }
 
     fn add_ref(&mut self, repo: &str, (name, tree): TurnRef) {
@@ -150,6 +160,11 @@ impl Unfinished {
     /// Whether the stores still have the session, so that a new line of its ids can't be read yet.
     fn holds_back(&self) -> bool {
         (self.deletion.as_ref()).is_some_and(|deletion| deletion.step < Step::Stores)
+    }
+
+    /// Whether the saved states are next.
+    fn waits_for_states(&self) -> bool {
+        (self.deletion.as_ref()).is_some_and(|deletion| deletion.step == Step::Files)
     }
 
     /// Whether only git refs are left. Without its file the session of any other could come back, and of one that can't be read
@@ -205,7 +220,8 @@ pub fn erase_session(app: &App, id: &str) -> Result<(), String> {
     });
     drop(files);
     app.list_changed();
-    let deleted = deleted.map(|(failed, (id, at))| {
+    let deleted = deleted.map(|(mut failed, (id, at))| {
+        failed.extend(cut_states(app, |deletion| deletion.is(&id, at)));
         delete_refs(app, |deletion| deletion.is(&id, at));
         // Another tab's notice goes with the refs.
         app.list_changed();
@@ -244,6 +260,7 @@ pub fn retry_deletion(app: &App, id: &str, at: u64) -> Result<(), String> {
     }
     let this = |deletion: &Unfinished| deletion.is(id, at);
     finish_all(app, &mut app.session_files(), this);
+    cut_states(app, this).iter().for_each(|e| log_failed(e));
     delete_refs(app, this);
     app.list_changed();
     let files = app.session_files();
@@ -271,8 +288,7 @@ pub fn forget_deletion(app: &App, id: &str, at: u64) -> Result<(), String> {
             deletion.left.join("; ")
         ));
     }
-    there(remove(&deletion.file))
-        .map_err(|e| format!("{}: {e}", shown(&data(app), &deletion.file)))?;
+    there(remove(&deletion.file)).map_err(|e| of_file(app, &deletion.file, e))?;
     files.deletions.remove(index);
     drop(files);
     app.list_changed();
@@ -352,7 +368,7 @@ pub fn folders_with_refs(data: &Path) -> io::Result<(BTreeSet<String>, Vec<PathB
 }
 
 /// Takes the deletions an earlier run left in `deleting/` and finishes what can be finished, before the state is taken, a
-/// session moves to its file or the index is written.
+/// session moves to its file or the index is written. The saved states wait: `leave` drops the sessions from what a start takes.
 pub(crate) fn finish_left(app: &App) {
     let mut files = app.session_files();
     let folder = data(app).join(FOLDER);
@@ -392,36 +408,43 @@ pub(crate) fn finish_left(app: &App) {
     }
     finish_all(app, &mut files, |_| true);
     drop(files);
-    refs_are_due(app);
+    rest_is_due(app);
 }
 
 /// Tries the unfinished deletions again, as each change of day does.
 pub(crate) fn retry(app: &App) {
     finish_all(app, &mut app.session_files(), |_| true);
-    refs_are_due(app);
+    rest_is_due(app);
     // A day with no line still tells the page what is left.
     app.list_changed();
 }
 
-/// Has the read loop hand the refs to a thread at the end of its pass ([`refs_later`]).
-fn refs_are_due(app: &App) {
+/// Has the read loop hand the saved states and the refs to a thread at the end of its pass ([`rest_later`]).
+fn rest_is_due(app: &App) {
     app.refs.due.store(true, Ordering::Release);
 }
 
-/// Deletes the refs that are due on a thread of its own, once the start has read the whole log: before that, nobody knows what a
-/// session that was resumed records. A start that could not read it all leaves them to the next.
-pub(crate) fn refs_later(app: &Arc<App>) {
-    if !app.refs.all_read.load(Ordering::Acquire) || !app.refs.due.swap(false, Ordering::AcqRel) {
+/// Cuts the saved states and deletes the refs that are due on a thread of its own. The refs only once the start has read the whole
+/// log: before that, nobody knows what a session that was resumed records. A start that could not read it all leaves them to
+/// the next.
+pub(crate) fn rest_later(app: &Arc<App>) {
+    if !app.refs.due.swap(false, Ordering::AcqRel) {
         return;
     }
     let files = app.session_files();
-    let waits =
-        |deletion: &Unfinished| (deletion.deletion.as_ref()).is_some_and(Deletion::waits_for_refs);
+    let waits = |deletion: &Unfinished| {
+        let refs =
+            |said: &Deletion| said.waits_for_refs() && app.refs.all_read.load(Ordering::Acquire);
+        deletion.waits_for_states() || deletion.deletion.as_ref().is_some_and(refs)
+    };
     let any = files.deletions.iter().any(waits);
     drop(files);
     if any {
         let app = app.clone();
         thread::spawn(move || {
+            cut_states(&app, |_| true)
+                .iter()
+                .for_each(|e| log_failed(e));
             delete_refs(&app, |_| true);
             app.list_changed();
         });
@@ -455,7 +478,7 @@ pub(crate) fn accepts(app: &App, line: &str) -> bool {
     let of_line = |deletion: &Unfinished| deletion.erasure().ids.contains(&id);
     let waits = |deletion: &Unfinished| deletion.holds_back() && of_line(deletion);
     finish_all(app, &mut files, waits);
-    refs_are_due(app);
+    rest_is_due(app);
     !files.deletions.iter().any(waits)
 }
 
@@ -484,8 +507,12 @@ pub(crate) fn cut_since(
 /// Whether `text` holds one of `ids` as a JSON string, or as the start of a turn's id.
 pub(crate) fn names(text: &[u8], ids: &BTreeSet<String>) -> bool {
     let text = String::from_utf8_lossy(text);
-    ids.iter()
-        .any(|id| text.contains(&format!("\"{id}\"")) || text.contains(&format!("\"{id}@")))
+    ids.iter().any(|id| {
+        let quoted = Value::from(id.as_str()).to_string();
+        let start = quoted.trim_end_matches('"');
+        let ends = |at: usize| text[at + start.len()..].starts_with(['"', '@']);
+        text.match_indices(start).any(|(at, _)| ends(at))
+    })
 }
 
 /// Whether `file` was last written up to `at`.
@@ -636,19 +663,25 @@ fn finish_all(app: &App, files: &mut SessionFiles, which: impl Fn(&Unfinished) -
     let mut deletions = std::mem::take(&mut files.deletions);
     deletions.retain_mut(|deletion| {
         if which(deletion) {
-            for failed in finish(app, files, deletion) {
-                log::error!(target: SAVE_TARGET, "finish the deletion of a session: {failed}");
-            }
+            finish(app, files, deletion)
+                .iter()
+                .for_each(|e| log_failed(e));
         }
         !deletion.left.is_empty()
     });
     files.deletions = deletions;
 }
 
-/// Does what is left of `deletion`, a step at a time. One that fails is tried again later, and nothing after it is done before.
-/// Returns what failed; `deletion.left` is that and the git refs, and nothing when it is finished and its file is gone.
+fn log_failed(failed: &str) {
+    log::error!(target: SAVE_TARGET, "finish the deletion of a session: {failed}");
+}
+
+/// Does what is left of `deletion` up to the saved states, a step at a time. One that fails is tried again later, and nothing after
+/// it is done before. Returns what failed; `deletion.left` is what is still there, and nothing when it is finished and its file is
+/// gone.
 fn finish(app: &App, files: &mut SessionFiles, deletion: &mut Unfinished) -> Vec<String> {
     let erasure = deletion.erasure();
+    let waited = deletion.waits_for_states();
     let Some(said) = &mut deletion.deletion else {
         return Vec::new();
     };
@@ -667,30 +700,106 @@ fn finish(app: &App, files: &mut SessionFiles, deletion: &mut Unfinished) -> Vec
             }
             Step::Stores => {
                 failed = erase_data(app, files, &erasure);
-                Step::Data
+                Step::Files
             }
-            Step::Data => break,
+            Step::Files | Step::Data => break,
         };
         if failed.is_empty()
             && let Err(e) = advance(&deletion.file, said, next)
         {
-            failed.push(format!("{}: {e}", shown(&data(app), &deletion.file)));
+            failed.push(of_file(app, &deletion.file, e));
         }
     }
-    if said.step == Step::Data
-        && let Err(e) = shrink(&deletion.file, said)
-    {
-        failed.push(format!("{}: {e}", shown(&data(app), &deletion.file)));
-    }
-    deletion.left = failed.clone();
     if said.step == Step::Data {
-        deletion.left.extend(refs_left(said, &BTreeMap::new()));
-        if deletion.left.is_empty()
-            && let Err(e) = remove(&deletion.file)
-        {
-            failed.push(format!("{}: {e}", shown(&data(app), &deletion.file)));
-            deletion.left.clone_from(&failed);
+        return leave_refs(app, deletion);
+    }
+    if !failed.is_empty() {
+        deletion.left.clone_from(&failed);
+    } else if !waited || deletion.left.is_empty() {
+        // One that waited already says why, when this run tried.
+        deletion.left = vec![IN_THE_STATES.into()];
+    }
+    failed
+}
+
+/// What is left of a deletion until the saved states are cut, in the page's words.
+const IN_THE_STATES: &str = "its data in plotkeeper's saved state";
+
+/// Cuts the sessions of the deletions that `which` picks, and whose other files are done with, out of the saved states, and deletes the
+/// temporary files a crash left of them. That takes seconds for a state of 100 MB, so its caller holds no lock and is not the
+/// read loop. Returns what failed.
+fn cut_states(app: &App, which: impl Fn(&Unfinished) -> bool) -> Vec<String> {
+    let saved = app.saved_state.lock().unwrap();
+    let files = app.session_files();
+    let waiting: Vec<(u64, Deletion)> = (files.deletions.iter())
+        .filter(|deletion| which(deletion) && deletion.waits_for_states())
+        .filter_map(|deletion| Some((deletion.at, deletion.deletion.clone()?)))
+        .collect();
+    drop(files);
+    let failed = waiting
+        .iter()
+        .flat_map(|(at, said)| cut_states_of(app, *at, said))
+        .collect();
+    drop(saved);
+    failed
+}
+
+/// [`cut_states`] for the deletion at `at`, whose file says `said`.
+fn cut_states_of(app: &App, at: u64, said: &Deletion) -> Vec<String> {
+    let data = data(app);
+    let mut failed = Vec::new();
+    match listed(&data) {
+        Err(e) => failed.push(format!("the data folder: {e}")),
+        Ok(entries) => {
+            for (name, path) in entries.iter().filter(|(name, _)| is_state(name)) {
+                let cut = cut_state(path, &said.erasure());
+                failed.extend(cut.err().map(|e| format!("{name}: {e}")));
+            }
         }
+    }
+    let temporary = temporary_naming(&data, &said.all_ids());
+    let mut files = app.session_files();
+    let swept = temporary.and_then(|temporary| sweep(app, &temporary));
+    failed.extend(swept.err().map(|e| format!("a temporary file: {e}")));
+    let this = |deletion: &Unfinished| deletion.is(&said.ids[0], at);
+    let Some(index) = files.deletions.iter().position(this) else {
+        return failed;
+    };
+    let deletion = &mut files.deletions[index];
+    if failed.is_empty()
+        && let Some(said) = &mut deletion.deletion
+        && let Err(e) = advance(&deletion.file, said, Step::Data)
+    {
+        failed.push(of_file(app, &deletion.file, e));
+    }
+    if !failed.is_empty() {
+        deletion.left.clone_from(&failed);
+        return failed;
+    }
+    let failed = leave_refs(app, deletion);
+    if deletion.left.is_empty() {
+        files.deletions.remove(index);
+    }
+    failed
+}
+
+/// Has the file of `deletion`, which came to [`Step::Data`], say which git refs are left, and deletes it when none is. Returns what
+/// failed; `deletion.left` is that and the refs, and nothing when it is finished and its file is gone.
+fn leave_refs(app: &App, deletion: &mut Unfinished) -> Vec<String> {
+    let Some(said) = &mut deletion.deletion else {
+        return Vec::new();
+    };
+    let shrunk = shrink(&deletion.file, said).err();
+    let mut failed: Vec<String> = (shrunk.into_iter())
+        .map(|e| of_file(app, &deletion.file, e))
+        .collect();
+    deletion.left.clone_from(&failed);
+    deletion.left.extend(refs_left(said, &BTreeMap::new()));
+    if deletion.left.is_empty()
+        && let Err(e) = remove(&deletion.file)
+    {
+        failed.push(of_file(app, &deletion.file, e));
+        deletion.left.clone_from(&failed);
     }
     failed
 }
@@ -903,8 +1012,8 @@ fn say_left(app: &App, at: u64, next: &Deletion, why: &BTreeMap<String, String>)
         Ok(()) if done => drop(files.deletions.remove(index)),
         Ok(()) => deletion.deletion = Some(next.clone()),
         Err(e) => {
-            let failed = format!("{}: {e}", shown(&data(app), &deletion.file));
-            log::error!(target: SAVE_TARGET, "finish the deletion of a session: {failed}");
+            let failed = of_file(app, &deletion.file, e);
+            log_failed(&failed);
             deletion.left.push(failed);
             return false;
         }
@@ -946,8 +1055,7 @@ fn say(app: &App, erasure: &Erasure) -> Result<(), String> {
 
 /// Has the stores and the writer forget the session and its subagents.
 fn forget(app: &App, deletion: &Deletion) -> Vec<String> {
-    let ids = deletion.ids.iter().chain(&deletion.agents);
-    let ids: BTreeSet<String> = ids.cloned().collect();
+    let ids = deletion.all_ids();
     let mut failed = Vec::new();
     let cards = app.cards().forget(&ids);
     if let Err(e) = cards {
@@ -963,8 +1071,8 @@ fn forget(app: &App, deletion: &Deletion) -> Vec<String> {
     failed
 }
 
-/// Erases the session from every file but the log, the stores and `deleting/`, each by when what it holds is from. Returns what
-/// failed; each place is tried whatever became of the others.
+/// Erases the session from every file but the log, the stores, `deleting/` and the saved states, each by when what it holds is
+/// from. Returns what failed; each place is tried whatever became of the others.
 fn erase_data(app: &App, files: &mut SessionFiles, erasure: &Erasure) -> Vec<String> {
     let Erasure { ids, at } = erasure;
     let data = &data(app);
@@ -973,15 +1081,6 @@ fn erase_data(app: &App, files: &mut SessionFiles, erasure: &Erasure) -> Vec<Str
         failed.extend(done.err().map(|e| format!("{what}: {e}")));
     };
     fail("watching.json", unwatch(app, data, erasure));
-    let saved = app.saved_state.lock().unwrap();
-    match listed(data) {
-        Err(e) => fail("the data folder", Err(e)),
-        Ok(entries) => {
-            for (name, path) in entries.iter().filter(|(name, _)| is_state(name)) {
-                fail(name, cut_state(path, erasure));
-            }
-        }
-    }
     for name in ["offers.jsonl", "turn-files.jsonl"] {
         fail(name, cut_lines(&data.join(name), erasure));
     }
@@ -1002,8 +1101,6 @@ fn erase_data(app: &App, files: &mut SessionFiles, erasure: &Erasure) -> Vec<Str
             studio_hook::erase_session(data, id, *at),
         );
     }
-    fail("a temporary file", sweep(app, data, ids));
-    drop(saved);
     failed
 }
 
@@ -1040,12 +1137,15 @@ fn is_state(name: &str) -> bool {
         || name.starts_with("studio-state.format-") && name.ends_with(".json")
 }
 
-/// Cuts the session of `erasure` out of the saved state `path`. One that does not read as a state stays whole, and `erase_facts`
-/// names it.
+/// Cuts the session of `erasure` out of the saved state `path`. One that names none of its ids is not parsed, which is most of the
+/// time. One that does not read as a state stays whole, and `erase_facts` names it.
 fn cut_state(path: &Path, erasure: &Erasure) -> io::Result<()> {
     let Some(bytes) = there(fs::read(path))? else {
         return Ok(());
     };
+    if !names(&bytes, &erasure.ids) {
+        return Ok(());
+    }
     let Ok(state) = str::from_utf8(&bytes) else {
         return Ok(());
     };
@@ -1081,21 +1181,30 @@ fn cut_lines(path: &Path, erasure: &Erasure) -> io::Result<()> {
     write_checked(path, &after, |read| read == after)
 }
 
-/// Deletes the temporary files that a crash left and that name one of `ids`. The locks of all that writes such a file are held,
-/// so none is being written.
-fn sweep(app: &App, data: &Path, ids: &BTreeSet<String>) -> io::Result<()> {
-    let cards = app.cards();
-    let notes = app.notes();
-    let watching = app.watching();
+/// The temporary files in the data folder `data` and in `sessions/` that name one of `ids`: a crash left them, or they are being
+/// written.
+fn temporary_naming(data: &Path, ids: &BTreeSet<String>) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
     for folder in [data.to_path_buf(), data.join("sessions")] {
         for (name, path) in there(listed(&folder))?.unwrap_or_default() {
             let temporary =
                 name.starts_with(".tmp") || name.starts_with('.') && name.ends_with(".tmp");
-            // Another's file can be renamed into place meanwhile.
             if temporary && there(fs::read(&path))?.is_some_and(|text| names(&text, ids)) {
-                there(fs::remove_file(&path))?;
+                found.push(path);
             }
         }
+    }
+    Ok(found)
+}
+
+/// Deletes those of `temporary` that are still there. The caller holds the session files' lock and the saved state's, and with the
+/// others that write such a file held too none is being written: each is a crash's.
+fn sweep(app: &App, temporary: &[PathBuf]) -> io::Result<()> {
+    let cards = app.cards();
+    let notes = app.notes();
+    let watching = app.watching();
+    for path in temporary {
+        there(fs::remove_file(path))?;
     }
     drop((cards, notes, watching));
     Ok(())
@@ -1112,6 +1221,11 @@ fn shown(data: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .display()
         .to_string()
+}
+
+/// What failed with the file `file` of the data folder, in the page's words.
+fn of_file(app: &App, file: &Path, e: io::Error) -> String {
+    format!("{}: {e}", shown(&data(app), file))
 }
 
 /// The files in `folder`, by name, in order.
