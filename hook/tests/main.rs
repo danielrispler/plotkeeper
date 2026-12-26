@@ -6,6 +6,7 @@ mod answer;
 mod common;
 mod data_folder;
 mod deadline;
+mod erase;
 mod harness_trees;
 mod input;
 mod named_roots;

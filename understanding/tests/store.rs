@@ -896,18 +896,7 @@ fn a_store_file_of_a_shape_this_build_does_not_know_stops_the_open_and_stays_in_
 
 /// The files that hold entries of a session or a subagent, each of which `fill` fills. A store added to the crate goes here
 /// (`every_file_the_crate_stores_is_forgotten_or_named_here_as_kept`).
-const SESSION_FILES: [&str; 10] = [
-    "agent-summaries.json",
-    "briefs.json",
-    "decisions.json",
-    "live-facts.json",
-    "part-lines.json",
-    "retests.json",
-    "risk-notes.json",
-    "rounds.json",
-    "ruled-out.json",
-    "summaries.json",
-];
+const SESSION_FILES: [&str; 10] = studio_understanding::SESSION_STORES;
 
 /// A session and its subagents.
 type Family = (&'static str, &'static [&'static str]);

@@ -1,177 +1,21 @@
 //! An old session leaves memory for a file of its own and comes back on its next event (spec #1521, #1529): starts and day
 //! changes over a data folder made for the test, compared with a start that never stored the session.
 
+mod data_folder;
 mod isolated_home;
+use data_folder::*;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    io::Write,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, atomic::Ordering},
 };
-use studio_server::{App, Follower};
 use studio_test_support::git;
-use studio_understanding::{
-    CardStore, Effects, FakeWriter, MapParts, PartGroup, RiskNotes, TurnPaths,
-};
-
-const DAY: u64 = 24 * 60 * 60 * 1000;
-/// 50 years after 2026-12-02, a span the real clock is not in, so no pass ends a session as idle.
-const MIDNIGHT: u64 = 1_796_169_600_000 + 18_250 * DAY;
-const HOUR: u64 = 60 * 60 * 1000;
 
 /// The file of the turns' file lists.
 const KEPT: &str = "turn-files.jsonl";
 
-struct NoEffects;
-
-impl Effects for NoEffects {
-    fn list(&self) {}
-    fn name(&self, _: &str, _: &str) {}
-    fn log(&self, _: String) {}
-    fn map_parts(&self, _: &str) -> Option<MapParts> {
-        Some(MapParts {
-            project: "/w/app".into(),
-            parts: Vec::new(),
-        })
-    }
-    /// Every path is a part of its own.
-    fn part_groups(&self, changed: &[TurnPaths]) -> Vec<PartGroup> {
-        let paths = changed
-            .iter()
-            .flat_map(|t| t.paths.iter().map(|path| (t.turn, path)));
-        let groups = paths.map(|(turn, path)| PartGroup {
-            part: path.clone(),
-            paths: vec![path.clone()],
-            turns: vec![turn],
-        });
-        groups.collect()
-    }
-}
-
-struct NoPage;
-
-impl studio_server::api::Page for NoPage {
-    fn focus(&self, _: bool) {}
-}
-
-/// A data folder of the test's own.
-struct Folder(tempfile::TempDir);
-
-/// A plotkeeper that runs on a [`Folder`], its clock the test's.
-struct Running {
-    app: Arc<App>,
-    follower: Follower,
-    clock: Arc<AtomicU64>,
-}
-
-impl Folder {
-    fn new() -> Self {
-        isolated_home::set();
-        let folder = Folder(tempfile::tempdir().unwrap());
-        std::fs::create_dir(folder.log()).unwrap();
-        folder
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.path().join(name)
-    }
-
-    fn log(&self) -> PathBuf {
-        self.path("events")
-    }
-
-    /// Appends `lines` to the day file of each one's time.
-    fn write(&self, lines: &[Value]) {
-        for line in lines {
-            let at = line["studio_received_ms"].as_u64().unwrap();
-            let day = format!("{}.jsonl", studio_workbench::clock::utc_date(at));
-            self.append(&format!("events/{day}"), &format!("{line}\n"));
-        }
-    }
-
-    fn append(&self, name: &str, text: &str) {
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.path(name))
-            .unwrap();
-        file.write_all(text.as_bytes()).unwrap();
-    }
-
-    /// The ids whose sessions have a file, by the files' names.
-    fn stored(&self) -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(self.path("sessions")) else {
-            return Vec::new();
-        };
-        let mut ids: Vec<String> = entries
-            .filter_map(|e| {
-                let name = e.unwrap().file_name().into_string().unwrap();
-                name.strip_suffix(".session").map(str::to_owned)
-            })
-            .collect();
-        ids.sort();
-        ids
-    }
-
-    /// A start at `now`, its replay and its save done.
-    fn start(&self, now: u64) -> Running {
-        let log = self.log();
-        let cards = Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap()));
-        let notes = Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap()));
-        let app = App::open_with(
-            &log,
-            cards,
-            notes,
-            Arc::new(FakeWriter),
-            Arc::new(NoEffects),
-        )
-        .unwrap();
-        let app = Arc::new(app);
-        let clock = Arc::new(AtomicU64::new(now));
-        let time = clock.clone();
-        let state = studio_hook::state_file(&log);
-        let before = modified(&state);
-        let mut follower =
-            Follower::with_clock(&app, &log, Box::new(move || time.load(Ordering::Acquire)));
-        follower.pass();
-        let began = std::time::Instant::now();
-        while modified(&state) == before && began.elapsed() < std::time::Duration::from_secs(10) {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        Running {
-            app,
-            follower,
-            clock,
-        }
-    }
-}
-
-fn modified(file: &Path) -> Option<std::time::SystemTime> {
-    std::fs::metadata(file).and_then(|m| m.modified()).ok()
-}
-
 impl Running {
-    fn pass_at(&mut self, now: u64) {
-        self.clock.store(now, Ordering::Release);
-        self.follower.pass();
-    }
-
-    /// The sessions in memory, hidden ones too.
-    fn in_memory(&self) -> Vec<String> {
-        let core = self.app.core();
-        let mut ids: Vec<String> = (core.sessions().iter())
-            .chain(&core.hidden_sessions())
-            .map(|s| s.agent.id.clone())
-            .collect();
-        drop(core);
-        ids.sort();
-        ids
-    }
-
     /// Session `id` in memory, every field of it, but for the time a pass asked for a turn's files, which is the real clock's.
     fn session(&self, id: &str) -> String {
         let session = format!("{:#?}", self.app.core().session(id).expect("in memory"));
@@ -182,25 +26,6 @@ impl Running {
             }
         }
         lines.join("\n")
-    }
-
-    /// The page's call `name`.
-    fn call(&self, name: &str, args: Value) -> Result<Value, String> {
-        studio_server::api::call(&self.app, &NoPage, name, args).map_err(|e| match e {
-            studio_server::api::Failure::Failed(why) => why,
-            other => panic!("{name}: {other:?}"),
-        })
-    }
-
-    /// The first page of History's `view` that `query` matches.
-    fn history(&self, view: &str, query: &str) -> Value {
-        let args = json!({ "view": view, "query": query, "before": null });
-        self.call("history", args).unwrap()
-    }
-
-    /// The ids of the rows of a view, those that can't be read with a `!` after them.
-    fn rows(&self, view: &str, query: &str) -> Vec<String> {
-        shown(&self.history(view, query))
     }
 
     /// The ended sessions page by page, as the page asks for them: how many rows each page has, then every row's id.
@@ -218,86 +43,10 @@ impl Running {
             before = rows.last().unwrap().clone();
         }
     }
-
-    fn turns(&self, id: &str) -> Vec<String> {
-        let core = self.app.core();
-        let session = core.session(id).expect("in memory");
-        let turns = session.turns.iter().map(|t| t.prompt.clone()).collect();
-        drop(core);
-        turns
-    }
-}
-
-fn shown(history: &Value) -> Vec<String> {
-    let rows = history["rows"].as_array().unwrap().iter();
-    let mark = |row: &Value| if row["unreadable"] == true { "!" } else { "" };
-    rows.map(|row| format!("{}{}", row["id"].as_str().unwrap(), mark(row)))
-        .collect()
-}
-
-/// Waits for what a thread of the server's own does.
-fn wait_for(what: &str, done: impl Fn() -> bool) {
-    let began = std::time::Instant::now();
-    while !done() {
-        assert!(
-            began.elapsed() < std::time::Duration::from_secs(10),
-            "{what}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-}
-
-/// A hook line of session `id` at `at`, with the fields of `extra`.
-fn line(id: &str, name: &str, at: u64, extra: Value) -> Value {
-    let mut line = json!({
-        "session_id": id, "hook_event_name": name, "cwd": "/w/app", "studio_received_ms": at, "studio_agent": "claude",
-    });
-    let fields = extra.as_object().unwrap().clone();
-    line.as_object_mut().unwrap().extend(fields);
-    line
-}
-
-/// One turn of session `id` from `at` on, whose prompt is `prompt`, of a process of its own, with an edit, a check and its trees.
-fn turn(id: &str, prompt: &str, at: u64) -> Vec<Value> {
-    let edit = json!({ "prompt_id": prompt, "tool_name": "Edit", "tool_use_id": format!("e-{prompt}"),
-        "tool_input": { "file_path": "/w/app/a.rs", "old_string": "a", "new_string": "b" } });
-    let check = json!({ "prompt_id": prompt, "tool_name": "Bash", "tool_use_id": format!("c-{prompt}"),
-        "tool_input": { "command": "cargo test" } });
-    vec![
-        line(
-            id,
-            "UserPromptSubmit",
-            at,
-            json!({ "prompt": prompt, "prompt_id": prompt, "studio_pid": at / HOUR % 10_000,
-            "studio_turn_start": { "/w/app": format!("{prompt}-start") } }),
-        ),
-        line(id, "PreToolUse", at + 1_000, edit.clone()),
-        line(id, "PostToolUse", at + 2_000, edit),
-        line(id, "PreToolUse", at + 3_000, check.clone()),
-        line(id, "PostToolUse", at + 9_000, check),
-        line(
-            id,
-            "Stop",
-            at + 10_000,
-            json!({ "prompt_id": prompt, "last_assistant_message": format!("Did {prompt}."),
-            "studio_turn_end": { "/w/app": format!("{prompt}-end") } }),
-        ),
-    ]
-}
-
-fn end(id: &str, at: u64) -> Value {
-    line(id, "SessionEnd", at, json!({ "reason": "other" }))
 }
 
 fn rename(id: &str, at: u64) -> Value {
     line(id, "StudioRename", at, json!({ "studio_name": "Back" }))
-}
-
-/// Session `id`'s turn `prompt` and its end.
-fn ended(id: &str, prompt: &str, at: u64) -> Vec<Value> {
-    let mut lines = turn(id, prompt, at);
-    lines.push(end(id, at + HOUR));
-    lines
 }
 
 /// A turn of agy's conversation `id`, whose prompt is `prompt`, then the end the sweep writes a day later. With no
@@ -615,13 +364,6 @@ fn a_start_after_a_stop_at_any_step_loses_no_turn_and_doubles_none() {
     }
 }
 
-/// Runs `work` on `folder` as a plotkeeper of before the session files would, which passes over their folder.
-fn as_an_older_one(folder: &Folder, work: impl FnOnce(&Folder)) {
-    std::fs::rename(folder.path("sessions"), folder.path("away")).unwrap();
-    work(folder);
-    std::fs::rename(folder.path("away"), folder.path("sessions")).unwrap();
-}
-
 /// An older plotkeeper that met a stored session again made a copy of its later lines alone. Back on this one, the file and
 /// those lines are one session again, by a `/clear` alias too, and no other session's line is applied twice.
 #[test]
@@ -746,44 +488,6 @@ fn a_later_part_under_a_second_id_is_a_session_of_its_own() {
     running.pass_at(MIDNIGHT + 24 * DAY);
     turns[1].push("p6");
     check(&running, &turns);
-}
-
-/// A folder with two stored sessions that share an id. `a` went on as `a-2` and then as `a-3` by a `/clear` each, and was
-/// stored. An older plotkeeper then read a new turn of `a-2`, which it knew nothing of, and the log lost the day in between.
-/// So the file of `a` has the ids `a`, `a-2` and `a-3`, and `a-2` is a session of its own. Both are hidden when `hidden`.
-fn two_with_one_id(hidden: bool) -> Folder {
-    let folder = one_id_met_again(hidden);
-    folder.start(MIDNIGHT + 23 * DAY);
-    assert_eq!(folder.stored(), ["a", "a-2", "b"]);
-    folder
-}
-
-/// [`two_with_one_id`] before `a-2` has a file: it is in the saved state.
-fn one_id_met_again(hidden: bool) -> Folder {
-    let folder = Folder::new();
-    let clear = json!({ "reason": "clear" });
-    let start = json!({ "source": "clear" });
-    folder.write(&turn("a", "p1", MIDNIGHT));
-    folder.write(&[
-        line("a", "SessionEnd", MIDNIGHT + HOUR, clear.clone()),
-        line("a-2", "SessionStart", MIDNIGHT + HOUR + 1, start.clone()),
-        line("a-2", "SessionEnd", MIDNIGHT + 2 * HOUR, clear),
-        line("a-3", "SessionStart", MIDNIGHT + 2 * HOUR + 1, start),
-        end("a-3", MIDNIGHT + 3 * HOUR),
-    ]);
-    let hides = |id: &str, at: u64| hidden.then(|| hide(id, at));
-    folder.write(hides("a", MIDNIGHT + 4 * HOUR).as_slice());
-    folder.write(&ended("b", "b1", MIDNIGHT + 12 * DAY));
-    folder.start(MIDNIGHT + 12 * DAY);
-    assert_eq!(folder.stored(), ["a"]);
-    as_an_older_one(&folder, |folder| {
-        folder.write(&ended("a-2", "p2", MIDNIGHT + 13 * DAY));
-        folder.write(hides("a-2", MIDNIGHT + 13 * DAY + 2 * HOUR).as_slice());
-        folder.start(MIDNIGHT + 13 * DAY);
-    });
-    let day = studio_workbench::clock::utc_date(MIDNIGHT + 12 * DAY);
-    std::fs::remove_file(folder.path(&format!("events/{day}.jsonl"))).unwrap();
-    folder
 }
 
 /// Whatever Daniel does with an id reaches the session that has it as its own, wherever the session that has it as a `/clear`
@@ -965,23 +669,6 @@ fn a_start_leaves_a_session_whole_beside_a_file_that_lists_its_id() {
     }
 }
 
-/// Every file under `folder` with its bytes, by its path in it.
-fn files_of(folder: &Folder) -> BTreeMap<PathBuf, Vec<u8>> {
-    let (mut files, mut folders) = (BTreeMap::new(), vec![folder.0.path().to_owned()]);
-    while let Some(within) = folders.pop() {
-        for entry in std::fs::read_dir(within).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                folders.push(path);
-            } else {
-                let name = path.strip_prefix(folder.0.path()).unwrap().to_owned();
-                files.insert(name, std::fs::read(&path).unwrap());
-            }
-        }
-    }
-    files
-}
-
 fn the_log_loses_what_followed_a_file(lose: fn(PathBuf)) {
     let folder = Folder::new();
     folder.write(&ended("a", "p1", MIDNIGHT));
@@ -1030,10 +717,6 @@ fn lines_a_later_migration_adds_reach_a_stored_session() {
     folder.write(&[rename("a", MIDNIGHT + 12 * DAY)]);
     running.pass_at(MIDNIGHT + 12 * DAY);
     assert_eq!(running.turns("a"), ["p1", "p0"]);
-}
-
-fn hide(id: &str, at: u64) -> Value {
-    line(id, "StudioDelete", at, json!({}))
 }
 
 /// Makes a folder's session `a` wait on something, `running` on it.

@@ -455,9 +455,11 @@ pub fn process_ends(
 
 /// Daniel marked session `id` unseen (danielrispler/Falinks#556), from the rail's menu.
 pub fn mark_unseen(app: &App, id: String) {
-    let marked = app.core().mark_unseen(&id);
-    if let Some((id, turns)) = marked {
+    // The core is held until the store has it, so a deletion for good comes before both or after.
+    let mut core = app.core();
+    if let Some((id, turns)) = core.mark_unseen(&id) {
         unsaved(app.cards().seen(&id, turns));
+        drop(core);
         app.list_changed();
     }
 }
@@ -465,9 +467,11 @@ pub fn mark_unseen(app: &App, id: String) {
 /// The page saw session `id` on an act of Daniel's (#1019, "The read point"): about 5 s on the story while he interacts with it, or an
 /// answer he sent. Only the selected session is seen; the list is sent again with its dot gone.
 pub fn see_session(app: &App, id: String) {
-    let seen = app.core().see_session(&id);
-    if let Some((id, turns)) = seen {
+    // Held as in `mark_unseen`.
+    let mut core = app.core();
+    if let Some((id, turns)) = core.see_session(&id) {
         unsaved(app.cards().seen(&id, turns));
+        drop(core);
         app.list_changed();
     }
 }

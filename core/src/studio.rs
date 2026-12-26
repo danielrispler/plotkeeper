@@ -1,5 +1,6 @@
 //! The studio: every session, and what Daniel selected, fed one hook event at a time.
 
+mod erased;
 mod replay;
 mod roots;
 mod selection;
@@ -8,6 +9,7 @@ mod take;
 mod tasks;
 mod turn_files;
 
+pub use erased::{Erasure, NotAState, is_state_without, state_without};
 pub(crate) use roots::Roots;
 pub use selection::Selection;
 pub use stored::{StoredSession, StoredWork, line_session};
@@ -24,6 +26,7 @@ use crate::{
     session::{FALLBACK_MS, IDLE_AFTER_MS, STALE_AFTER_MS, Since, short, task_path},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap, HashSet},
@@ -113,6 +116,9 @@ pub struct Studio {
     /// The work of the sessions out of memory (`Studio::keep_stored_work`).
     #[serde(skip)]
     pub(crate) stored_work: Vec<StoredWork>,
+    /// When each session deleted for good was, by each of its ids (`Studio::erase`).
+    #[serde(skip)]
+    pub(crate) erased: BTreeMap<String, u64>,
 }
 
 impl Studio {

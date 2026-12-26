@@ -320,3 +320,37 @@ fn only_a_failed_save_is_lost_data() {
     assert!(lost_data("save the summaries of s1: disk full"));
     assert!(!lost_data("no summary on t1: the writer is away"));
 }
+
+/// The start's save, on a thread of its own, can write bytes that are from before a deletion for good (#1540): it cuts the session
+/// out of them first, and leaves the others as they are.
+#[test]
+fn a_state_made_before_a_deletion_is_saved_without_the_session() {
+    super::isolated_home::set();
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("events");
+    let (notices, _) = std::sync::mpsc::channel();
+    let app = super::App::open(
+        &log,
+        std::sync::Arc::new(super::ServerEffects::default()),
+        notices,
+    );
+    let app = app.unwrap();
+    for id in ["gone", "kept"] {
+        let line = serde_json::json!({ "session_id": id, "hook_event_name": "UserPromptSubmit", "cwd": "/repo",
+            "prompt": "Go.", "prompt_id": "p-1", "studio_received_ms": 1_000 });
+        app.core().replay(&line.to_string());
+    }
+    let before = app.core().erased().clone();
+    let state = app.core().save();
+    app.core().erase(&studio_core::Erasure {
+        ids: ["gone".to_owned()].into(),
+        at: 2_000,
+    });
+
+    let saved = super::erase::cut_since(&app, &before, state).unwrap();
+
+    assert_eq!(
+        String::from_utf8(saved),
+        String::from_utf8(app.core().save())
+    );
+}
