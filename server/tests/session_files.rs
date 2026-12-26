@@ -188,6 +188,22 @@ impl Running {
         shown(&self.history(view, query))
     }
 
+    /// The ended sessions page by page, as the page asks for them: how many rows each page has, then every row's id.
+    fn pages(&self) -> (Vec<usize>, Vec<String>) {
+        let (mut before, mut pages, mut ids) = (Value::Null, Vec::new(), Vec::new());
+        loop {
+            let args = json!({ "view": "ended", "query": "", "before": before });
+            let page = self.call("history", args).unwrap();
+            let rows = page["rows"].as_array().unwrap();
+            pages.push(rows.len());
+            ids.extend(shown(&page));
+            if page["more"] == false {
+                return (pages, ids);
+            }
+            before = rows.last().unwrap().clone();
+        }
+    }
+
     fn turns(&self, id: &str) -> Vec<String> {
         let core = self.app.core();
         let session = core.session(id).expect("in memory");
@@ -1092,21 +1108,41 @@ fn history_goes_on_after_its_first_hundred_rows() {
     }
     let running = folder.start(MIDNIGHT + 12 * DAY);
     assert_eq!(folder.stored().len(), 150);
-    let (mut before, mut pages, mut ids) = (Value::Null, Vec::new(), Vec::new());
-    loop {
-        let args = json!({ "view": "ended", "query": "", "before": before });
-        let page = running.call("history", args).unwrap();
-        let rows = page["rows"].as_array().unwrap();
-        pages.push(rows.len());
-        ids.extend(shown(&page));
-        if page["more"] == false {
-            break;
-        }
-        before = rows.last().unwrap().clone();
-    }
+    let (pages, ids) = running.pages();
     assert_eq!(pages, [100, 100, 30]);
     let expected = (150..230).chain(0..150).map(|index| format!("s{index:03}"));
     assert_eq!(ids, expected.collect::<Vec<_>>());
+}
+
+/// A damaged file and what the log still has of its session are two rows of one id, and of one moment when the log lost only
+/// the session's start. A page that ends between them loses neither (#1531).
+#[test]
+fn a_page_that_ends_between_two_rows_of_one_session_loses_neither() {
+    let folder = Folder::new();
+    folder.write(&turn("two", "p1", MIDNIGHT));
+    folder.write(&ended("two", "p2", MIDNIGHT + DAY));
+    for index in 0..99 {
+        folder.write(&ended(&format!("s{index:02}"), "p1", MIDNIGHT + 2 * DAY));
+    }
+    folder.write(&ended("last", "p1", MIDNIGHT + 12 * HOUR));
+    folder.start(MIDNIGHT + 12 * DAY);
+    index(&folder);
+    let file = folder.path("sessions/two.session");
+    let bytes = std::fs::read(&file).unwrap();
+    std::fs::write(&file, &bytes[..bytes.len() - 20]).unwrap();
+    let first_day = studio_workbench::clock::utc_date(MIDNIGHT);
+    std::fs::remove_file(folder.path(&format!("events/{first_day}.jsonl"))).unwrap();
+    std::fs::remove_file(folder.path("studio-state.json")).unwrap();
+
+    let running = folder.start(MIDNIGHT + 12 * DAY);
+    // The file's row has the name of its first prompt, and what the log still has starts at the second.
+    wait_for("the damaged row does not say so", || {
+        running.rows("ended", "p1").contains(&"two!".into())
+    });
+    assert_eq!(running.rows("ended", "p2"), ["two"]);
+    let (pages, ids) = running.pages();
+    assert_eq!(pages, [100, 2]);
+    assert_eq!(ids[99..], ["two", "two!", "last"]);
 }
 
 /// The rows of the index, by their sessions' ids, once the server has written it for the files there are.
@@ -1476,7 +1512,7 @@ impl studio_server::Sink for Sent {
     fn replayed(&self) {}
 }
 
-/// The page is sent how many sessions each view holds when one of the numbers changes, and the core is given the work of the
+/// The page is sent how many sessions each view holds when a number or a row changes, and the core is given the work of the
 /// stored sessions at a start and after each cleanup.
 #[test]
 fn the_counts_go_to_the_page_and_the_stored_work_to_the_core() {
@@ -1508,6 +1544,14 @@ fn the_counts_go_to_the_page_and_the_stored_work_to_the_core() {
     folder.write(&[hide("a", MIDNIGHT + 12 * DAY)]);
     running.pass_at(MIDNIGHT + 12 * DAY);
     assert_eq!(counts(), [json!({ "history": 1, "hidden": 1 })]);
+    // A row changes and no number does: a name Daniel gave a hidden session, which no other event tells of.
+    folder.write(&[rename("a", MIDNIGHT + 12 * DAY + HOUR)]);
+    running.pass_at(MIDNIGHT + 12 * DAY + HOUR);
+    assert_eq!(counts(), [json!({ "history": 1, "hidden": 1 })]);
+    assert_eq!(running.history("hidden", "")["rows"][0]["name"], "Back");
+    folder.write(&[rename("a", MIDNIGHT + 12 * DAY + HOUR)]);
+    running.pass_at(MIDNIGHT + 12 * DAY + HOUR);
+    assert_eq!(counts(), Vec::<Value>::new(), "no row changed");
     running.pass_at(MIDNIGHT + 20 * DAY);
     assert_eq!(
         counts(),
@@ -1519,4 +1563,13 @@ fn the_counts_go_to_the_page_and_the_stored_work_to_the_core() {
         work(&running),
         [("a".into(), MIDNIGHT), ("b".into(), MIDNIGHT + 10 * DAY)]
     );
+
+    // A file found damaged as Daniel opens it.
+    let file = folder.path("sessions/b.session");
+    let bytes = std::fs::read(&file).unwrap();
+    std::fs::write(&file, &bytes[..bytes.len() - 20]).unwrap();
+    running.call("select", json!({ "id": "b" })).unwrap_err();
+    running.pass_at(MIDNIGHT + 20 * DAY);
+    assert_eq!(counts(), [json!({ "history": 1, "hidden": 1 })]);
+    assert_eq!(running.rows("ended", ""), ["b!"]);
 }

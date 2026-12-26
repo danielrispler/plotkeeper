@@ -108,7 +108,7 @@ The waiting room the page used to open on, in the centre column while no session
 _Avoid_: Home for the page as it is now (it is the Map view), start page, dashboard
 
 **History**:
-The view in the left panel over the **Map view** that holds the ended sessions and those **Clear landed** took off the list, newest first by their last event, opened from the session list's "History · N" link or the palette's "Show history". A switch turns it to **Hidden**, of which it says only the count. One search box filters by session name, project name and branch, as a case-insensitive substring. Clicking a row selects the session, with its story as in the list; each row has a **Hide**. An ended session that starts again under its id, and a cleared one at its next prompt or start, leaves History by itself. It adds no colour.
+The view in the left panel over the **Map view** that holds the ended sessions and those **Clear landed** took off the list, newest first by their last event, opened from the session list's "History · N" link or the palette's "Show history". It holds every one of them, however old, 100 rows at a time with Show older. A switch turns it to **Hidden**, of which it says only the count. One search box finds sessions by session name, project name and branch, as a case-insensitive substring, among all of them and not only the rows shown. Clicking a row selects the session, with its story as in the list; each row has a **Hide**. A session whose file can't be read says so in its row, which opens nothing. An ended session that starts again under its id, and a cleared one at its next prompt or start, leaves History by itself. It adds no colour.
 _Avoid_: Archive
 
 **Clear landed**:

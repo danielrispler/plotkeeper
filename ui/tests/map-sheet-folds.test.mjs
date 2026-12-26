@@ -417,7 +417,7 @@ test("a family's open-at-first key opens when nothing is kept, and a kept state 
 const { ruledAge, ruledCopy, startRuledOut } = await import("../../dist/map-ruled-out.js");
 const opened = [];
 let kept = false;
-startRuledOut({ kept: () => kept, open: (...args) => void opened.push(args) });
+startRuledOut({ kept: () => Promise.resolve(kept), open: (...args) => void opened.push(args) });
 const day = 24 * 60 * 60 * 1000;
 const later = () => new Promise((done) => setTimeout(done, 20));
 /** @returns {import("../../dist/types.js").RuledOutNote} */
@@ -499,7 +499,8 @@ test("a row is its text, then its tag and age; Agent said is the dotted one; a Y
   classed(agent, "sheet-ruled-line")[0].listeners.click();
   assert.equal(classed(agent, "sheet-ruled-you").length, 0);
   assert.ok(classed(agent, "sheet-ruled-agent")[0].text.includes("Agent said · unverified"));
-  // A session the list no longer keeps: no Open turn, "(session no longer kept)", the quote shown in full.
+  // A session plotkeeper no longer has: no Open turn, "(session no longer kept)", the quote shown in full.
+  await later();
   assert.ok(classed(agent, "sheet-ruled-gone")[0].text.includes("session no longer kept"));
   assert.equal(classed(agent, "sheet-ruled-open").length, 0);
   assert.ok(!classed(agent, "sheet-ruled-agent")[0].className.includes("clamp"));
