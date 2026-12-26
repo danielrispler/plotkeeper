@@ -530,16 +530,16 @@ walk("the page around a frame without the strip offers the change itself", async
 });
 
 walk("on a phone that is shorter than its map each part is in view from the first frame, and once it is turned", async (t) => {
-  const page = await visit(t, { scene, server }, "/play/", { width: 375, height: 420, visitor: "touch" });
+  const page = await visit(t, { scene, server }, "/play/", { width: 375, height: 390, visitor: "touch" });
   const out = `(() => {
     const canvas = document.querySelector("#map .map-canvas").getBoundingClientRect();
     return [...document.querySelectorAll("#map .plate")].filter((node) => { const { left, top, right, bottom } = node.getBoundingClientRect(); return left < canvas.left || top < canvas.top || right > canvas.right || bottom > canvas.bottom; }).map(({ dataset }) => dataset.id);
   })()`;
   const scale = () => page.js(`new DOMMatrix(document.querySelector(".map-world").style.transform).a`);
   assert.deepEqual(await page.js(out), []);
-  assert(await scale() < 0.5, "smaller than the page's own first frame would be");
+  assert(await scale() < 0.5, "smaller than the page draws its own first frame");
   // Too narrow a phone on its side for the wide arrangement.
-  for (const [width, height] of [[600, 330], [375, 420]]) {
+  for (const [width, height] of [[600, 330], [375, 390]]) {
     const was = await scale();
     await page.tab.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
     await until("another scale", async () => await scale() !== was, 3000);
