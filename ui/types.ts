@@ -498,7 +498,8 @@ export type Work = {
 // pending PR, #753), and Daniel's own
 // positions and tiers for it. A feature of the view adds its field here and in `MapState` there; `server/tests/wire.rs` holds
 // the two to agree (#333).
-// What landed since Daniel caught up and what he has read of each PR's brief (`fog.rs`); `UserMap.fog`, which the window does not read.
+// What landed since Daniel caught up and what he has read of each PR's brief (`fog.rs`); `UserMap.fog`, of which the window reads `misted`
+// and what Mark as caught up left.
 type PrRead = { lit: string[][]; chapters: Record<string, { head: string; at: number }> };
 type FogState = {
   reviews_started?: boolean;
@@ -1257,7 +1258,8 @@ export interface Commands {
   map_set_open: { args: Project & { zone: string; open: boolean }; reply: UserMap };
   map_save_inside: { args: Project & { inside: Record<string, Record<string, [number, number]>> }; reply: UserMap };
   map_keep_text: { args: InPart; reply: void };
-  map_know: { args: InPart; reply: UserMap };
+  // `commits`: the ones the part's card listed; only they are cleared.
+  map_know: { args: InPart & { commits: string[] }; reply: UserMap };
   map_refresher: { args: InPart; reply: UserMap };
   map_history: { args: InPart & { cursor?: number | null }; reply: HistoryPage };
   map_at: { args: Project & { commit: string }; reply: HistoricalMap };

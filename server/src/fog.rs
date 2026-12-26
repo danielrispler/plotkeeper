@@ -849,18 +849,18 @@ fn apply(fog: &mut FogState, done: &str, head: String, found: Found, source: &st
     fog.processed = Some(head);
 }
 
-/// Drops from the file entries (only `commits`' when given) every path a part of `parts` owns in `map`, the map on screen; an entry
-/// left with no path goes.
+/// Drops from the file entries of `commits` every path a part of `parts` owns in `map`, the map on screen; an entry left with no path
+/// goes.
 fn drop_paths(
     fog: &mut FogState,
     map: Option<&system_map::Map>,
     parts: &BTreeSet<String>,
-    commits: Option<&HashSet<String>>,
+    commits: &HashSet<String>,
 ) {
     let Some(map) = map else { return };
     let owner = owners(map, fog.files.values().flat_map(|f| f.paths.keys()));
     fog.files.retain(|commit, file| {
-        if commits.is_none_or(|commits| commits.contains(commit)) {
+        if commits.contains(commit) {
             file.paths
                 .retain(|path, _| !owner.get(path).is_some_and(|part| parts.contains(part)));
         }
@@ -868,7 +868,7 @@ fn drop_paths(
     });
 }
 
-/// Clears the entries of `commits` from `parts`: their per-part entries, and the paths they own now in those commits' file entries.
+/// Clears the entries of `commits` from `parts`, and no others, so a change that landed since they were listed keeps its mist: their per-part entries, and the paths they own now in those commits' file entries.
 pub fn clear_commits(
     file: &Path,
     project: &str,
@@ -895,7 +895,7 @@ fn clear_in(
             }
         }
     }
-    drop_paths(fog, map, parts, Some(commits));
+    drop_paths(fog, map, parts, commits);
 }
 
 /// The same chapter marks drive the panel and clearing. A past story has no
@@ -1011,15 +1011,6 @@ pub fn chapters_read_at(user: &UserState, pr: u64, head: &str) -> Vec<usize> {
         .into_iter()
         .flat_map(|read| read.chapters_at(head))
         .collect()
-}
-
-/// Mark as caught up: clears every entry of `part`, and from every file entry the paths it owns now.
-pub fn clear(file: &Path, project: &str, part: &str) -> Result<UserState, String> {
-    let map = measured_map(project);
-    update_user(file, project, |u| {
-        u.fog.parts.remove(part);
-        drop_paths(&mut u.fog, map.as_ref(), &[part.to_string()].into(), None);
-    })
 }
 
 #[cfg(test)]

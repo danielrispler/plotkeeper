@@ -27,6 +27,32 @@ fn commit_file(dir: &Path, name: &str, text: &str) {
     git(dir, &["commit", "-q", "-m", name]);
 }
 
+fn head(dir: &Path) -> String {
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+struct NoPage;
+
+impl crate::api::Page for NoPage {
+    fn focus(&self, _: bool) {}
+}
+
+/// An app whose log is in `data`.
+fn app(data: &Path) -> Arc<crate::App> {
+    use studio_understanding::{CardStore, FakeWriter, RiskNotes};
+    let log = data.join("events.jsonl");
+    let mut app = crate::App::open_with(
+        &log,
+        Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap())),
+        Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap())),
+        Arc::new(FakeWriter),
+        Arc::new(crate::ServerEffects::default()),
+    )
+    .unwrap();
+    app.briefs = crate::pr_briefs::PrBriefs::new(None);
+    Arc::new(app)
+}
+
 /// One case of the read order: what each source holds, and what the Map view is told.
 struct ReadCase {
     name: &'static str,
@@ -994,7 +1020,15 @@ fn mark_as_caught_up_takes_the_mist_off_and_records_no_activity() {
     commit_file(dir.path(), "a/x", "1");
     crate::fog::refresh(Path::new(&main), &file, &main, false).unwrap();
     assert!(crate::fog::effective(&read_user(&file, &main), map).contains_key("a"));
-    let user = map_know(main.clone(), "a".into()).unwrap();
+    // A page from before the card sent its commits gets an error, and nothing is cleared.
+    let sent = serde_json::json!({ "project": main, "part": "a" });
+    let answer = crate::api::call(&app(home.path()), &NoPage, "map_know", sent);
+    assert!(
+        matches!(&answer, Err(crate::api::Failure::Bad(why)) if why.contains("commits")),
+        "{answer:?}"
+    );
+    assert!(crate::fog::effective(&read_user(&file, &main), map).contains_key("a"));
+    let user = map_know(main.clone(), "a".into(), vec![head(dir.path())]).unwrap();
     assert!(crate::fog::effective(&user, map).is_empty());
     assert!(user.staleness.parts.is_empty(), "{:?}", user.staleness);
 }
@@ -1039,7 +1073,9 @@ fn the_first_mist_shown_sets_the_misted_flag_for_good_and_names_next_to_read() {
     // The first mist shown, from fog already filed, sets it in the file and in the state sent.
     assert_eq!(shown(Some("a/x")), (Some("a".into()), true, true));
     // Every part cleared: no mist, and the flag stays.
-    crate::fog::clear(&file, &main, "a").unwrap();
-    crate::fog::clear(&file, &main, "b").unwrap();
+    let landed = git(dir.path(), &["log", "--format=%H"]);
+    let landed: Vec<String> = landed.lines().map(String::from).collect();
+    map_know(main.clone(), "a".into(), landed.clone()).unwrap();
+    map_know(main.clone(), "b".into(), landed).unwrap();
     assert_eq!(shown(None), (None, true, true));
 }

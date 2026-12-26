@@ -4047,6 +4047,50 @@ export const mapResizeBand = (touch = false): Fixture => {
   return { ...f, map_state: state, projects: switchProjects, touch, realTime: "it waits for the camera's glide to end, which takes drawn frames" };
 };
 
+/**
+ * Mark as caught up (spec #1683): the press sends exactly the commits its card listed, so a change that landed while the sheet was open keeps
+ * the part's mist and is what the card then shows; a card drawn again with that change sends it too.
+ */
+export const mapMarkCaughtUp = (): Fixture => {
+  const entry = (commit: string) => ({ commit, strength: "thin" as const, pr: null, why: ["1 file"], lines: 2 });
+  const misted = (...commits: string[]) => mapState({ fog: { shell: "thin" }, unread: { shell: { commits: commits.map(entry), lines: 2 * commits.length } } });
+  const left = (...commits: string[]) => ({ positions: {}, tiers: {}, fog: { first: null, processed: null, parts: commits.length ? { shell: commits.map(entry) } : {}, reads: {} } });
+  return {
+    ...mapOpened(`
+      ${draftHarness}
+      const sheet = document.getElementById("map-sheet");
+      const mist = () => document.querySelector("#map .plate.fog-thin[data-id=shell]");
+      const press = async () => {
+        button(sheet, "Mark as caught up").click();
+        await wait(300);
+        return JSON.stringify(sentOf("map_know").at(-1).commits);
+      };
+      document.querySelector("#map .plate[data-id=shell] .plate-open").click();
+      await wait(200);
+      // One lands behind the open sheet: the page has not read it.
+      answer("map_know", ${JSON.stringify(left("ccc"))});
+      answer("map_state", ${JSON.stringify(misted("ccc"))});
+      let lifted = false;
+      new MutationObserver(() => { lifted ||= !!document.querySelector(".plate-fog.lifting"); }).observe(document.getElementById("map-body"), { subtree: true, attributeFilter: ["class"] });
+      const first = await press();
+      if (first !== '["aaa","bbb"]') log("snap:fail the press sent " + first + ", not the card's two commits");
+      if (!mist() || lifted) log("snap:fail the part lost the mist of what landed since");
+      if (sheet.querySelector(".catch-up-eyebrow")?.textContent !== "1 change since you caught up") log("snap:fail the card does not show what is left: " + sheet.querySelector(".catch-up-eyebrow")?.textContent);
+      // Another lands and the open sheet is drawn again with it.
+      answer("map_state", ${JSON.stringify(misted("ccc", "ddd"))});
+      __snapEmit("map-landed", "/w/plotkeeper");
+      await wait(300);
+      answer("map_know", ${JSON.stringify(left())});
+      answer("map_state", ${JSON.stringify(mapState({ fog: {}, unread: {} }))});
+      const second = await press();
+      if (second !== '["ccc","ddd"]') log("snap:fail the second press sent " + second);
+      if (mist() || !lifted) log("snap:fail the mist did not lift from a part with nothing left");
+      log("caught up ok");`, { map_state: misted("aaa", "bbb") }),
+    motion: "reduce",
+    snapDone: "caught up ok",
+  };
+};
+
 /** The Map view with fog (#310): thin and thick fog on Core and interface parts, and the part sheet of a thick one open. */
 export const mapFog = () =>
   mapOpened(`

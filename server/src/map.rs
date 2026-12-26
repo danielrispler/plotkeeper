@@ -947,9 +947,11 @@ fn measure_fog(state: &mut MapState, file: &Path, project: &str, source: &str) {
     }
 }
 
-/// Mark as caught up: clears `part`'s fog. It records no staleness activity: dismissing is not learning (#1372).
-pub fn map_know(project: String, part: String) -> Result<UserState, String> {
-    crate::fog::clear(&state_file()?, &project, &part)
+/// Mark as caught up: clears `commits`, the ones the part's card listed, from `part`'s fog and nothing that landed since. It records no
+/// staleness activity: dismissing is not learning (#1372).
+pub fn map_know(project: String, part: String, commits: Vec<String>) -> Result<UserState, String> {
+    let commits = commits.into_iter().collect();
+    crate::fog::clear_commits(&state_file()?, &project, &commits, &[part].into())
 }
 
 /// The refresher of `part` was seen to its last row (#1381): an activity on the part, which clears its staleness band.

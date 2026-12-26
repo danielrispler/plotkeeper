@@ -365,19 +365,66 @@ fn daniels_tier_wins_and_black_box_and_interface_filter() {
     );
 }
 
+/// The commits `part`'s card lists (`unread`), as Mark as caught up sends them.
+fn card(rig: &Rig, part: &str) -> Vec<String> {
+    rig.fog();
+    let source = run(rig.dir.path(), &["show", "main:system-map.json"]);
+    unread(&read_user(&rig.file(), &rig.main), &source)
+        .remove(part)
+        .map(|unread| unread.commits.into_iter().map(|c| c.commit).collect())
+        .unwrap_or_default()
+}
+
+/// Mark as caught up on `part` with the commits its card listed.
+fn know(rig: &Rig, part: &str, listed: &[String]) {
+    let listed = listed.iter().cloned().collect();
+    clear_commits(&rig.file(), &rig.main, &listed, &rig.set(&[part])).unwrap();
+}
+
 #[test]
-fn i_know_this_clears_a_part_and_the_clear_persists() {
-    let rig = Rig::new();
-    rig.open();
-    rig.commit(&[("a/x", "2"), ("b/x", "2")]);
-    assert_eq!(rig.fog().len(), 2);
-    clear(&rig.file(), &rig.main, "a").unwrap();
-    assert_eq!(rig.fog(), strengths(&[("b", Strength::Thin)]));
-    // Persisted, and a later walk does not bring back what was cleared.
-    assert!(rig.raw().parts.get("a").is_none_or(Vec::is_empty));
-    assert_eq!(rig.fog(), strengths(&[("b", Strength::Thin)]));
-    rig.commit(&[("a/x", "3")]);
-    assert_eq!(rig.fog().len(), 2);
+fn mark_as_caught_up_clears_the_commits_its_card_listed_and_no_others() {
+    // A commit that takes the map away or brings it back is kept by its files, which the map on screen places.
+    for by_file in [false, true] {
+        let rig = Rig::new();
+        rig.open();
+        let change = |text: &str| {
+            if by_file {
+                run(rig.dir.path(), &["rm", "-q", "system-map.json"]);
+                rig.commit(&[]);
+            }
+            rig.commit(&[("system-map.json", BASE), ("a/x", text), ("b/x", text)]);
+        };
+        change("2");
+        let first = card(&rig, "a");
+        assert_eq!(first.len(), 1, "by file: {by_file}");
+        assert_eq!(
+            rig.raw().files.contains_key(&first[0]),
+            by_file,
+            "how the change is kept"
+        );
+        know(&rig, "a", &[]);
+        assert_eq!(card(&rig, "a"), first, "an empty list clears nothing");
+
+        // Filed after the card was drawn, or by a walk that ended between the answer and the press.
+        change("3");
+        let both = card(&rig, "a");
+        assert_eq!(both.len(), 2);
+        know(&rig, "a", &first);
+        assert_eq!(card(&rig, "a"), both[1..], "by file: {by_file}");
+        assert_eq!(card(&rig, "b"), both, "another part keeps its own");
+
+        // The first tab's old list again: nothing newer goes.
+        know(&rig, "a", &first);
+        assert_eq!(card(&rig, "a"), both[1..]);
+
+        // Cleared for good: a later walk brings back nothing, and files what is new.
+        know(&rig, "a", &both);
+        assert!(card(&rig, "a").is_empty());
+        change("4");
+        let last = card(&rig, "a");
+        assert_eq!(last.len(), 1);
+        assert!(!both.contains(&last[0]));
+    }
 }
 
 #[test]
@@ -419,11 +466,15 @@ fn an_overlapping_walk_files_nothing_twice_and_does_not_undo_a_clear() {
     apply(&mut fog, "d", "h".into(), walk("x"), BASE);
     apply(&mut fog, "d", "h".into(), walk("x"), BASE);
     assert_eq!(fog.parts["a"].len(), 1);
-    // "I know this" in between is not brought back by the slower walk.
-    fog.parts.remove("a");
+    // A walk that runs during Mark as caught up and ends after it files what is new, and what was cleared does not come back.
+    let (listed, part) = (["x".to_string()].into(), ["a".to_string()].into());
+    clear_in(&mut fog, None, &listed, &part);
     apply(&mut fog, "d", "h".into(), walk("x"), BASE);
     assert!(!fog.parts.contains_key("a"));
-    assert_eq!(fog.processed.as_deref(), Some("h"));
+    apply(&mut fog, "h", "i".into(), walk("y"), BASE);
+    let left: Vec<&str> = fog.parts["a"].iter().map(|e| e.commit.as_str()).collect();
+    assert_eq!(left, ["y"]);
+    assert_eq!(fog.processed.as_deref(), Some("i"));
 }
 
 /// The PR and the reasons of the last entry filed on `part`.
@@ -547,7 +598,7 @@ impl Rig {
     /// "I know this" on every part.
     fn clear_all(&self) {
         for part in ["a", "b", "c"] {
-            clear(&self.file(), &self.main, part).unwrap();
+            know(self, part, &card(self, part));
         }
     }
     fn set(&self, parts: &[&str]) -> BTreeSet<String> {
@@ -865,7 +916,7 @@ fn catching_up_clears_only_the_paths_the_part_owns_in_what_it_covered() {
     rig.open();
     rig.commit(&[("a/x", "2"), ("b/x", "2")]);
     assert_eq!(rig.fog_on(BASE).len(), 2);
-    clear(&rig.file(), &rig.main, "a").unwrap();
+    know(&rig, "a", &[rig.head()]);
     assert_eq!(rig.fog_on(BASE), strengths(&[("b", Strength::Thin)]));
     rig.commit(&[("a/x", "3")]);
     assert_eq!(
