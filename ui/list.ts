@@ -309,7 +309,7 @@ export function hiding(session: Session): HTMLElement | null {
   const button = icon("hide", CROSS, () => void deps.askHide(now()).catch(failure("hide", "error")));
   button.dataset.key = `${session.id} hide`;
   button.setAttribute("aria-label", `Hide ${sessionName(session)}…`);
-  hint(button, "Hide this session from the list and History…", "start");
+  hint(button, "Hide this session from the list and History, into Hidden…", "start");
   return button;
 }
 

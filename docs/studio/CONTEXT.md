@@ -120,7 +120,7 @@ Takes one session off the **Session list** and out of **History**, into **Hidden
 _Avoid_: Delete (nothing is erased), remove
 
 **Hidden**:
-The second view of **History**, with the sessions **Hide** took away, newest first by their last event, and a search of its own. Each row has Unhide, which puts the session back where its state says: in **History** when it ended or was cleared, else in the **Session list**. No other part of the page shows a hidden session, and History's search never finds one.
+The second view of **History**, with the sessions **Hide** took away, newest first by their last event, and a search of its own. Each row has Unhide, which puts the session back where its state says: in **History** when it has ended or is still cleared, else in the **Session list**. No other part of the page shows a hidden session, and History's search never finds one.
 _Avoid_: Archive, trash, deleted sessions
 
 **History strip**:

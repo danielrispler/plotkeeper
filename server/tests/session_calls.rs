@@ -281,6 +281,51 @@ fn a_row_of_the_list_is_the_session_with_whether_it_landed_and_its_line() {
     }
 }
 
+/// What the page names a hidden session by (#1536): its own name, else its first prompt that no wake-up sent.
+#[test]
+fn a_hidden_session_sends_its_first_prompt_only_while_it_has_no_name() {
+    let prompt = |at: u64, words: &str| {
+        let fields = json!({ "prompt": words, "prompt_id": format!("p-{at}") });
+        line("s1", "UserPromptSubmit", at, fields)
+    };
+    let named = |name: &str| line("s1", name, 9_000, json!({ "studio_name": "The parser" }));
+    let wake_up =
+        "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>";
+    let spawn = json!({ "prompt_id": "p-1", "tool_name": "Agent", "tool_use_id": "a1",
+        "tool_input": { "description": "Look into it" }, "tool_response": { "agentId": "w1" } });
+    let woken = vec![
+        line("s1", "PostToolUse", 1_000, spawn),
+        prompt(1_500, wake_up),
+    ];
+    let first = json!([{ "prompt": "Add a parser" }]);
+    for (case, lines, turns) in [
+        ("no name", vec![], first.clone()),
+        ("named by Daniel", vec![named("StudioRename")], json!([])),
+        (
+            "named by its prompt",
+            vec![named("StudioPromptName")],
+            json!([]),
+        ),
+        ("a log that starts before a wake-up", woken, first),
+    ] {
+        let mut log = [
+            lines,
+            vec![prompt(2_000, "Add a parser"), prompt(3_000, "Go on")],
+        ]
+        .concat();
+        log.sort_by_key(|line| {
+            serde_json::from_str::<Value>(line).unwrap()["studio_received_ms"].as_u64()
+        });
+        let studio = studio_core::Studio::replayed(&log);
+        let session = studio.session("s1").unwrap();
+        assert_eq!(
+            studio_server::hidden_session(session)["turns"],
+            turns,
+            "{case}"
+        );
+    }
+}
+
 #[test]
 fn the_core_is_free_while_the_list_waits_for_the_card_store() {
     let app = app(&session("s1", vec![]));

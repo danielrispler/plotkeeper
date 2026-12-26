@@ -46,8 +46,8 @@ impl Sent {
         }
     }
 
-    /// Sends the session list, the hidden sessions, the saved projects and the selection, each only if it changed. A session in a repository not
-    /// yet saved adds it first (`projects.rs`).
+    /// Sends the session list, the hidden sessions, the saved projects and the selection, each only if it changed. A
+    /// session in a repository not yet saved adds it first (`projects.rs`).
     fn list(&mut self, app: &App) {
         // Copied out first, so the core is unlocked while `see` runs `git`.
         let looked = crate::projects::Seen::of(&app.core().sessions());
@@ -592,6 +592,7 @@ impl Follower {
                 }
                 tell(app, Notice::YourTurn, &session_id, None);
             }
+            Output::Unhidden { session_id } => refresh_landed(&shared, Some(session_id)),
             Output::QuestionsInReply { session_id } => {
                 tell(app, Notice::Round, &session_id, None);
             }

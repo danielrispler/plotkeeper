@@ -1,5 +1,6 @@
-// What the centre column held (danielrispler/Falinks#467, #326), drawn now into the left panel over the map (#385, #386): History, a turn's
-// whole diff and a worker's log. The column itself is gone, since the map is the page's base (#386), and Home with it (#388).
+// What the centre column held (danielrispler/Falinks#467, #326), drawn now into the left panel over the map (#385, #386): a turn's whole
+// diff and a worker's log. History, which it held too, is `history.ts`. The column itself is gone, since the map is the page's base (#386),
+// and Home with it (#388).
 
 import { diffRequest, drawDiff } from "./diff.js";
 import { sessionName } from "./list-model.js";

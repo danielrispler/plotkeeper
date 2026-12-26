@@ -29,6 +29,9 @@ pub enum Output {
     /// A session newly reached your turn: its turn ended, with nothing blocked on Daniel (danielrispler/Falinks#517,
     /// decision 6).
     YourTurn { session_id: String },
+    /// Daniel unhid a session live (#1536): its task, which nothing looks up while it is hidden, is looked up. A replay
+    /// raises none.
+    Unhidden { session_id: String },
     /// A session's reply asks Daniel questions plotkeeper extracted, so it newly needs him (spec #967, Q39): its
     /// `Stop`'s your-turn alert reads as needs you, with no second sound.
     QuestionsInReply { session_id: String },

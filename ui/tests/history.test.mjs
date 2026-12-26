@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { branchOf, drawHistory, hiddenUnread, historyRows, matches, projectName, showHidden } from "../../dist/history.js";
 import { CLEAR_WINDOW_MS, sidebarSessions } from "../../dist/list-model.js";
 import { listOrder, showSessions, startList } from "../../dist/list.js";
+import { hintOf } from "../../dist/dom.js";
 import { studio } from "../../dist/state.js";
 import { windowBinding } from "../../dist/keys.js";
 import { initial } from "../../dist/settings.js";
@@ -28,19 +29,21 @@ test("a session is in History, newest first, or in the list, never both: the end
   assert.deepEqual(ids(sidebarSessions(all)), ["b", "d", "e"]);
 });
 
-// The page's own list, link and History over one session, s1, its agent still open; `fails` makes a clear fail.
+// The page's one status region (`sayAction`) stays in the body it was first put in, so every page here has this one.
+const body = new El("body");
+// The page's own list, link and History over one session, s1, its agent still open; `fails` makes a clear and an unhide fail.
 function clearPage() {
   const calls = [];
   const page = { calls, fails: false };
   tauri(calls, (command) => {
-    if (page.fails && command === "clear_session") throw new Error("no");
+    if (page.fails && ["clear_session", "unhide_session"].includes(command)) throw new Error("no");
     return null;
   });
   Object.assign(window, { addEventListener() {} });
   const elements = new Map();
   globalThis.document = fakeDocument({
     getElementById: (id) => elements.get(id) ?? elements.set(id, connect(Object.assign(new El("div"), { id, hidden: true }))).get(id),
-    body: new El("body"),
+    body,
   }, El);
   startList({ pressSession() {}, askHide: async () => {}, lastHeadline: () => null, forget() {}, drawn() {} });
   const links = /** @type {any} */ (document.getElementById("history-link"));
@@ -218,11 +221,51 @@ test("Unhide asks the server, and the keyboard goes to the row that takes its pl
     assert.equal(/** @type {any} */ (document.activeElement).dataset.key, focus, id);
   }
   assert.deepEqual([page.pressed()[1], page.empty()], [["Hidden", "true"], "No hidden sessions"]);
-  // A row that goes with the keyboard elsewhere leaves it there.
-  page.sent(rows);
-  page.view("history").focus();
-  page.sent([]);
-  assert.equal(/** @type {any} */ (document.activeElement), page.view("history"));
+  // A row that goes with the keyboard elsewhere, in History or outside it, leaves it there.
+  const outside = connect(new El("button"));
+  for (const elsewhere of [page.view("history"), outside]) {
+    page.sent(rows);
+    elsewhere.focus();
+    page.sent(rows.slice(1));
+    page.sent([]);
+    assert.equal(/** @type {any} */ (document.activeElement), elsewhere);
+  }
+});
+
+// Safari on macOS and an assistive `click()` press the switch without moving the focus to it.
+test("a switch to History whose press moves no focus does not focus the Hidden button (#1536)", () => {
+  const page = historyPage([session("a", "ended", 1, { ...full, name: "Fix the parser" })], [hidden("h1", "One")]);
+  page.open("hidden");
+  page.unhide("h1").focus();
+  page.view("history").click();
+  assert.deepEqual(page.names(), ["Fix the parser"]);
+  assert.equal(/** @type {any} */ (document.activeElement), null);
+});
+
+test("Unhide's hint and its spoken line say where the session goes, as it is at the press, and a failed one is reported (#1536)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = historyPage([], [hidden("h1", "One"), hidden("h2", "Two", { state: "idle" }), hidden("h3", "Three", { state: "idle", off_list: true })]);
+  page.open("hidden");
+  const hints = () => ["h1", "h2", "h3"].map((id) => hintOf(page.unhide(id))?.textContent);
+  const [history, list] = ["Put this session back in History", "Put this session back in the list"];
+  assert.deepEqual(hints(), [history, list, history]);
+  const press = async (id) => {
+    page.unhide(id).click();
+    await new Promise((done) => setImmediate(done));
+    t.mock.timers.tick(100);
+    return /** @type {any} */ (body.querySelector(".visually-hidden")).textContent;
+  };
+  assert.deepEqual([await press("h1"), await press("h2")], ["One is back in History", "Two is back in the list"]);
+  // Renamed, and a prompt while it was hidden lifted its clear: the row keeps the button of its first draw.
+  const button = page.unhide("h3");
+  page.sent([hidden("h3", "Third", { state: "running" })]);
+  assert.equal(page.unhide("h3"), button);
+  assert.equal(hintOf(button)?.textContent, list);
+  assert.equal(await press("h3"), "Third is back in the list");
+
+  page.fails = true;
+  await press("h3");
+  assert.match(/** @type {any} */ (document.getElementById("reply-toast")).textContent, /unhide_session: no/);
 });
 
 test("the list's link opens History while there is a hidden session alone, and says no count (#1536)", () => {
