@@ -880,6 +880,9 @@ h1 { margin: 0 0 var(--sp-4); }
 .since-turn.live .since-n { color: var(--fg); }
 .since-h.made { font-style: italic; }
 .since-turn.open .since-h { -webkit-line-clamp: unset; line-clamp: none; }
+/* A turn that ended on an error (#1672): its line, wherever it is drawn. */
+.turn-failed { color: var(--failed); }
+.turn-card-line.turn-failed { font-size: var(--size); font-weight: 500; }
 .since-fail { margin: 0; color: var(--fg); font-size: var(--size-xs); font-weight: 700; white-space: nowrap; }
 .since-step { margin: 0; padding: 0 var(--sp-3) var(--sp-2) calc(var(--sp-7) + 2 * var(--sp-3)); color: var(--muted); font-size: var(--size-small);
               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1080,7 +1083,15 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 .panel-title { margin: 0; padding: var(--sp-4) var(--sp-6) var(--sp-4); font-size: var(--size-large); font-weight: 650; }
 .panel-view.history { padding: 0 var(--sp-5) var(--sp-6); }
 .panel-view.history input { width: 100%; margin-bottom: var(--sp-3); }
-.panel-view.history .row:hover { background: var(--hover); }
+.panel-view.history .btn.row:hover { background: var(--hover); }
+/* Its two views (#1536): the pressed one has a bar under its words beside the fill, so no tone says it alone. */
+.history-views { display: flex; gap: var(--sp-1); margin-bottom: var(--sp-3); }
+.history-views .btn { position: relative; min-height: var(--control); }
+.history-views .btn[aria-pressed="true"]::after { content: ""; position: absolute; inset: auto var(--sp-4) 0; border-bottom: var(--mark) solid currentColor; }
+/* A hidden session's row is no button: its words, then Unhide. */
+.hidden-item { display: flex; align-items: center; gap: var(--sp-3); }
+.hidden-item .row { flex: 1; min-width: 0; }
+.hidden-item .unhide { flex: none; min-height: var(--control); }
 .map-panel .pane.turn-diff { position: static; inset: auto; overflow: visible; }
 /* Its top padding puts the diff's title on the ×'s line (#571). */
 .map-panel .turn-diff header { background: transparent; border-bottom: 0; padding-top: var(--sp-2); padding-right: calc(var(--sp-7) * 2); }

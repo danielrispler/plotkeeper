@@ -159,16 +159,7 @@ fn a_cleared_session_is_sent_off_the_list_live_and_after_each_kind_of_restart() 
         .collect::<Vec<_>>()
     };
     let state = studio_hook::state_file(&log);
-    let written_at = || {
-        let written = std::fs::metadata(&state).and_then(|state| state.modified());
-        written.ok()
-    };
-    // A start saves on a thread: the next one must not meet the state of the start before, nor race its save.
-    let first_pass = |follower: &mut Follower| {
-        let before = written_at();
-        follower.pass();
-        wait_for("no state saved", || written_at() != before);
-    };
+    let first_pass = |follower: &mut Follower| first_pass(follower, &state);
     let (live, sink) = app(&log);
     let mut follower = Follower::start_at(&live, &log, now);
     first_pass(&mut follower);
@@ -201,6 +192,155 @@ fn a_cleared_session_is_sent_off_the_list_live_and_after_each_kind_of_restart() 
         first_pass(&mut Follower::start_at(&again, &log, now));
         assert_eq!(last_sent(&sink), cleared, "{start}");
     }
+}
+
+/// A start's first pass. The start saves `state` on a thread: the next one must not meet the state of the start before,
+/// nor race its save.
+fn first_pass(follower: &mut Follower, state: &Path) {
+    let written_at = || std::fs::metadata(state).and_then(|state| state.modified());
+    let before = written_at().ok();
+    follower.pass();
+    wait_for("no state saved", || written_at().ok() != before);
+}
+
+/// Hide, then Unhide (#1536), each one line of the log: the hidden session is out of the list and in the Hidden view's
+/// reply, live and after a restart, and an unhide or a start of its own puts it back.
+#[test]
+fn a_hidden_session_is_in_the_hidden_view_until_it_is_unhidden_or_starts_across_restarts() {
+    isolated_home::set();
+    let log = studio_hook::event_log(&std::env::home_dir().unwrap());
+    std::fs::create_dir_all(&log).unwrap();
+    let state = studio_hook::state_file(&log);
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    let write = |session: &str, name: &str, prompt: &str| {
+        let line = serde_json::json!({
+            "session_id": session, "cwd": "/nowhere", "hook_event_name": name, "prompt": prompt, "prompt_id": "p-1",
+            "studio_received_ms": now,
+        });
+        studio_server::append(&[line]).unwrap();
+    };
+    write("s1", "SessionStart", "");
+    write("s1", "UserPromptSubmit", "Stop sending the deleted shapes");
+    write("s1", "SessionEnd", "");
+    write("s2", "SessionStart", "");
+    // A call as the page makes it; one that fails replies nothing.
+    let call = |app: &Arc<App>, name: &str, args: serde_json::Value| {
+        studio_server::api::call(app, &NoPage, name, args).ok()
+    };
+    // Each row's id and state.
+    let rows = |list: &serde_json::Value| -> Vec<(String, String)> {
+        let word = |row: &serde_json::Value, key: &str| row[key].as_str().unwrap().to_owned();
+        let mut rows: Vec<_> = (list.as_array().into_iter().flatten())
+            .map(|row| (word(row, "id"), word(row, "state")))
+            .collect();
+        rows.sort();
+        rows
+    };
+    let row = |id: &str, state: &str| (id.to_owned(), state.to_owned());
+    let (s1, s2) = (row("s1", "ended"), row("s2", "your_turn"));
+    // The list and the hidden sessions as a page that opens reads them, then as the stream last sent them.
+    let shown = |app: &Arc<App>, sink: &FakeSink| {
+        let none = serde_json::json!({});
+        let read = ["sessions", "hidden_sessions"].map(|name| call(app, name, none.clone()));
+        let sent = ["sessions", "hidden"].map(|name| sink.take(name).pop());
+        (
+            read.map(|list| list.map(|l| rows(&l))),
+            sent.map(|list| list.map(|l| rows(&l))),
+        )
+    };
+    let both = |list: &[&(String, String)], hidden: &[&(String, String)]| {
+        let each = [list, hidden].map(|rows| Some(rows.iter().map(|r| (*r).clone()).collect()));
+        (each.clone(), each)
+    };
+
+    let (live, sink) = app(&log);
+    let mut follower = Follower::start_at(&live, &log, now);
+    first_pass(&mut follower, &state);
+    assert_eq!(shown(&live, &sink), both(&[&s1, &s2], &[]));
+    call(&live, "delete_session", serde_json::json!({ "id": "s1" }));
+    follower.pass();
+    assert_eq!(shown(&live, &sink), both(&[&s2], &[&s1]), "hidden");
+    let hidden = call(&live, "hidden_sessions", serde_json::Value::Null).unwrap();
+    let words = serde_json::json!([{ "prompt": "Stop sending the deleted shapes" }]);
+    assert_eq!(hidden[0]["turns"], words, "the page names it by them");
+    // Another line's pass looks at both again.
+    write("s2", "SessionStart", "");
+    follower.pass();
+    assert_eq!(
+        sink.take("hidden"),
+        Vec::<serde_json::Value>::new(),
+        "unchanged"
+    );
+
+    let (live, sink) = app(&log);
+    let mut follower = Follower::start_at(&live, &log, now);
+    first_pass(&mut follower, &state);
+    assert_eq!(shown(&live, &sink), both(&[&s2], &[&s1]), "a restart");
+    call(&live, "unhide_session", serde_json::json!({ "id": "s1" }));
+    let lines = studio_hook::day_lines(&log).unwrap();
+    let last: serde_json::Value = serde_json::from_str(lines.last().unwrap()).unwrap();
+    assert_eq!(last["hook_event_name"], "StudioUnhide");
+    follower.pass();
+    assert_eq!(shown(&live, &sink), both(&[&s1, &s2], &[]), "unhidden");
+    for (start, whole_log) in [
+        ("a state from before the unhide", false),
+        ("a state that holds it", false),
+        ("no state", true),
+    ] {
+        if whole_log {
+            std::fs::remove_file(&state).unwrap();
+        }
+        let (again, sink) = app(&log);
+        first_pass(&mut Follower::start_at(&again, &log, now), &state);
+        assert_eq!(shown(&again, &sink), both(&[&s1, &s2], &[]), "{start}");
+    }
+
+    let (live, sink) = app(&log);
+    let mut follower = Follower::start_at(&live, &log, now);
+    first_pass(&mut follower, &state);
+    call(&live, "delete_session", serde_json::json!({ "id": "s1" }));
+    follower.pass();
+    assert_eq!(shown(&live, &sink), both(&[&s2], &[&s1]), "hidden again");
+    write("s1", "SessionStart", "");
+    follower.pass();
+    let back = row("s1", "your_turn");
+    assert_eq!(
+        shown(&live, &sink),
+        both(&[&back, &s2], &[]),
+        "started again"
+    );
+}
+
+/// A hidden session's task is not looked up, and the first lookup drops what was found of it; its unhide looks it up again,
+/// so a landed one is back as landed (#1536).
+#[test]
+fn an_unhide_looks_its_sessions_task_up_again() {
+    isolated_home::set();
+    let log = studio_hook::event_log(&std::env::home_dir().unwrap());
+    std::fs::create_dir_all(&log).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let task = dir.path().join(".claude/worktrees/task");
+    std::fs::create_dir_all(&task).unwrap();
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    let (app, _sink) = app(&log);
+    let mut follower = Follower::start_at(&app, &log, now);
+    let mut take = |name: &str| {
+        let line = serde_json::json!({
+            "session_id": "s1", "cwd": task, "hook_event_name": name, "studio_received_ms": now,
+        });
+        studio_server::append(&[line]).unwrap();
+        follower.pass();
+    };
+    let found = || app.core().task_facts("s1").is_some();
+    take("SessionStart");
+    take("SessionEnd");
+    studio_server::refresh_landed(&app, None);
+    wait_for("the listed session's task is not looked up", found);
+    take("StudioDelete");
+    studio_server::refresh_landed(&app, None);
+    wait_for("the hidden session's task is still known", || !found());
+    take("StudioUnhide");
+    wait_for("the unhidden session's task is not looked up", found);
 }
 
 #[test]
@@ -418,9 +558,9 @@ fn a_due_notice_goes_to_the_page_as_an_event_only_while_it_is_unfocused() {
     );
 }
 
-/// A cleared session says nothing until its next prompt (#1524).
+/// A cleared session says nothing until its next prompt (#1524), and a hidden one until it is unhidden (#1536).
 #[test]
-fn a_cleared_session_is_left_out_of_the_notices_until_its_next_prompt() {
+fn a_cleared_or_hidden_session_is_left_out_of_the_notices_until_it_is_back_in_the_list() {
     isolated_home::set();
     let log = studio_hook::event_log(&std::env::home_dir().unwrap());
     std::fs::create_dir_all(&log).unwrap();
@@ -455,6 +595,8 @@ fn a_cleared_session_is_left_out_of_the_notices_until_its_next_prompt() {
     // One notice names its session, a combined one none.
     assert_eq!(told_after("StudioClear"), "s2");
     assert_eq!(told_after("UserPromptSubmit"), serde_json::Value::Null);
+    assert_eq!(told_after("StudioDelete"), "s2");
+    assert_eq!(told_after("StudioUnhide"), serde_json::Value::Null);
 }
 
 const MIDNIGHT: u64 = 1_796_169_600_000; // 2026-12-02T00:00:00Z
@@ -1355,4 +1497,45 @@ fn a_check_of_what_landed_held_by_git_holds_up_no_pass() {
     assert!(checking(), "the git still held");
     std::fs::remove_file(held).unwrap();
     wait_for("the end of the check", || !checking());
+}
+
+/// A Claude Code session refused at its usage limit says in its transcript that it goes on alone (#1672): the page gets no
+/// "your turn" for it, though its turn ended.
+#[test]
+fn a_session_that_waits_for_the_usage_limit_gives_no_your_turn_notice() {
+    isolated_home::set();
+    let dir = tempfile::tempdir().unwrap();
+    let (log, day) = fixture_log(dir.path());
+    let (app, sink) = app(&log);
+    let mut follower = Follower::start_at(&app, &log, NOW);
+    follower.pass();
+    let transcript = dir.path().join("t.jsonl");
+    std::fs::write(
+        &transcript,
+        "{\"type\":\"system\",\"subtype\":\"informational\",\"content\":\"Usage limit reached · set to continue automatically at 12:01pm\"}\n",
+    )
+    .unwrap();
+    let line = |session: &str, name: &str, at: u64| {
+        let mut line = serde_json::json!({
+            "session_id": session, "cwd": "/nowhere", "hook_event_name": name, "prompt": "Go.", "prompt_id": "p-limit",
+            "error": "rate_limit", "last_assistant_message": "You've hit your 5-hour limit", "studio_received_ms": NOW + at,
+        });
+        if session == "waits" {
+            line["transcript_path"] = serde_json::json!(transcript);
+        }
+        line.to_string()
+    };
+    let mut file = std::fs::OpenOptions::new().append(true).open(&day).unwrap();
+    for session in ["waits", "stops"] {
+        writeln!(file, "{}", line(session, "UserPromptSubmit", 1)).unwrap();
+        writeln!(file, "{}", line(session, "StopFailure", 2)).unwrap();
+    }
+    follower.pass();
+    sink.take("notification");
+    // Notices wait 3 seconds to be combined.
+    std::thread::sleep(std::time::Duration::from_millis(3200));
+    follower.pass();
+    let sent = sink.take("notification");
+    let told: Vec<_> = sent.iter().map(|n| n["session"].as_str()).collect();
+    assert_eq!(told, [Some("stops")], "{sent:?}");
 }

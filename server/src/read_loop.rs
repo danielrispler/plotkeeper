@@ -1,13 +1,13 @@
 //! The read loop (danielrispler/plotkeeper#324, spec #319 "The server"): it reads the event log's day files from where the
 //! saved state stopped, or from the first, each to its end and then the next (spec #1072), and sends what changed to the
-//! [`Sink`](crate::Sink) the shell set: the session list, the selection, the cards, the notices (a `notification` event). It
-//! holds no window: whether Daniel is looking comes from the sink's `focused`. It never marks a session seen: the page
-//! does, on Daniel's act (`see_session`, #1019).
+//! [`Sink`](crate::Sink) the shell set: the session list, the hidden sessions, the selection, the cards, the notices (a
+//! `notification` event). It holds no window: whether Daniel is looking comes from the sink's `focused`. It never marks a
+//! session seen: the page does, on Daniel's act (`see_session`, #1019).
 
 use crate::{
-    App, CardsKey, PROCESS_CHECK, append_to, cards, current_cards_key, process_ends,
-    refresh_landed, report, resume, save_roots, save_state, selected, sessions, set_state_aside,
-    unsaved, warn_log,
+    App, CardsKey, PROCESS_CHECK, append_to, cards, current_cards_key, hidden_sessions,
+    process_ends, refresh_landed, report, resume, save_roots, save_state, selected, sessions,
+    set_state_aside, unsaved, warn_log,
 };
 use std::{
     collections::HashMap,
@@ -28,6 +28,7 @@ use studio_understanding::{
 #[derive(Default)]
 struct Sent {
     list: Option<serde_json::Value>,
+    hidden: Option<serde_json::Value>,
     projects: Option<Vec<crate::projects::Project>>,
     selected: Option<serde_json::Value>,
     cards: Option<CardsKey>,
@@ -45,8 +46,8 @@ impl Sent {
         }
     }
 
-    /// Sends the session list, the saved projects and the selection, each only if it changed. A session in a repository not
-    /// yet saved adds it first (`projects.rs`).
+    /// Sends the session list, the hidden sessions, the saved projects and the selection, each only if it changed. A
+    /// session in a repository not yet saved adds it first (`projects.rs`).
     fn list(&mut self, app: &App) {
         // Copied out first, so the core is unlocked while `see` runs `git`.
         let looked = crate::projects::Seen::of(&app.core().sessions());
@@ -61,10 +62,14 @@ impl Sent {
             self.projects = Some(projects);
         }
         let list = sessions(app);
-        let list = serde_json::to_value(list).expect("sessions serialize");
         if self.list.as_ref() != Some(&list) {
             app.events.emit("sessions", list.clone());
             self.list = Some(list);
+        }
+        let hidden = hidden_sessions(app);
+        if self.hidden.as_ref() != Some(&hidden) {
+            app.events.emit("hidden", hidden.clone());
+            self.hidden = Some(hidden);
         }
         let selected = selected(app);
         if self.selected.as_ref() != Some(&selected) {
@@ -183,8 +188,7 @@ impl ServerEffects {
 impl Effects for ServerEffects {
     fn list(&self) {
         if let Some(app) = self.app() {
-            app.events
-                .emit("sessions", serde_json::to_value(sessions(&app)).unwrap());
+            app.events.emit("sessions", sessions(&app));
         }
     }
 
@@ -227,10 +231,11 @@ impl Effects for ServerEffects {
 }
 
 /// Adds a notice on session `session_id`'s line, naming its subagent `agent`, if any; the read loop
-/// shows it. A cleared session has none until its next prompt or start (#1524). Called without the core's lock held.
+/// shows it. A cleared session has none until its next prompt or start (#1524), and a hidden one while it is hidden
+/// (#1536). Called without the core's lock held.
 pub fn tell(app: &App, notice: Notice, session_id: &str, agent: Option<&str>) {
     let studio = app.core();
-    if studio.session(session_id).is_some_and(|s| s.off_list) {
+    if (studio.session(session_id)).is_some_and(|s| s.off_list || s.is_deleted()) {
         return;
     }
     let body = studio.notice_body(session_id, agent);
@@ -587,6 +592,7 @@ impl Follower {
                 }
                 tell(app, Notice::YourTurn, &session_id, None);
             }
+            Output::Unhidden { session_id } => refresh_landed(&shared, Some(session_id)),
             Output::QuestionsInReply { session_id } => {
                 tell(app, Notice::Round, &session_id, None);
             }
@@ -679,6 +685,11 @@ fn notify(app: &App) {
         let studio = app.core();
         studio.session(id).is_some_and(|s| s.state == NeedsYou)
     };
+    let waits = |id: &str| {
+        let studio = app.core();
+        studio.session(id).is_some_and(|s| s.transcript.limit_wait)
+    };
+    app.notices().drop_your_turn(waits);
     let due = app.notices().due(uptime(), focused, needs_you, || {
         let studio = app.core();
         let selected = studio.selected().map(|s| s.agent.id.clone());

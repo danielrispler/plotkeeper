@@ -149,11 +149,13 @@ fn the_agy_command_takes_the_schema_runs_in_its_own_folder_and_is_marked_interna
     );
 }
 
-// Codex cannot turn its tools off: its lockout is the read-only sandbox, without the user's config (and so without
-// their MCP servers) or their rules, which would let a command out of the sandbox, in an empty folder.
+// No one flag turns Codex's tools off, so each that reads, runs or reaches out goes by its own switch: the shell, web
+// search, hooks, subagents, images from disk, the ChatGPT account's apps and image generation (#1674). What is left runs
+// in the read-only sandbox, without the user's config (and so without their MCP servers) or their rules, in an empty
+// folder.
 // @law: writer-has-no-tools
 #[test]
-fn the_codex_command_is_read_only_takes_the_schema_from_a_file_and_is_marked_internal() {
+fn the_codex_command_turns_its_tools_off_takes_the_schema_from_a_file_and_is_marked_internal() {
     let folder = tempfile::tempdir().unwrap();
     let (command, stdin) = build_command(
         WriterKind::Codex,
@@ -166,9 +168,9 @@ fn the_codex_command_is_read_only_takes_the_schema_from_a_file_and_is_marked_int
     );
     assert_eq!(command.get_program(), "/bin/codex");
     let all = args(&command);
-    let (schema, head) = (all[all.len() - 2], &all[..all.len() - 2]);
+    let schema = all[all.iter().position(|a| *a == "--output-schema").unwrap() + 1];
     assert_eq!(
-        head,
+        all,
         [
             "exec",
             "--skip-git-repo-check",
@@ -183,6 +185,22 @@ fn the_codex_command_is_read_only_takes_the_schema_from_a_file_and_is_marked_int
             "-c",
             r#"model_reasoning_effort="low""#,
             "--output-schema",
+            schema,
+            "-c",
+            "features.shell_tool=false",
+            "-c",
+            r#"web_search="disabled""#,
+            "-c",
+            "features.hooks=false",
+            "-c",
+            "features.view_image=false",
+            "-c",
+            "features.apps=false",
+            "-c",
+            "features.image_generation=false",
+            "-c",
+            "agents.enabled=false",
+            "-",
         ]
     );
     // The schema is a file in the neutral folder, and the prompt comes on standard input (`-`).
@@ -191,7 +209,6 @@ fn the_codex_command_is_read_only_takes_the_schema_from_a_file_and_is_marked_int
         std::fs::read_to_string(schema).unwrap(),
         r#"{"type":"object"}"#
     );
-    assert_eq!(command.get_args().last().unwrap(), "-");
     // No system prompt flag: the system prompt leads the prompt.
     assert_eq!(stdin, "You write cards.\n\nThe change.");
     assert_eq!(
@@ -214,7 +231,8 @@ fn the_codex_command_is_read_only_takes_the_schema_from_a_file_and_is_marked_int
     );
     let args = args(&command);
     assert!(
-        !args.contains(&"--output-schema") && !args.contains(&"-c"),
+        !args.contains(&"--output-schema")
+            && !args.iter().any(|a| a.starts_with("model_reasoning_effort")),
         "{args:?}"
     );
     let at = args.iter().position(|a| *a == "--model").unwrap();

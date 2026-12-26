@@ -70,9 +70,9 @@ pub struct Session {
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) clearing: bool,
     pub state: State,
-    /// Its task has landed; the shell sets it from `Studio::landed` as it sends the list.
+    /// Its task has landed. Nothing sets it here: the list's row gets it from `Studio::landed` as it is sent.
     pub landed: bool,
-    /// Daniel deleted it: the list leaves it out until it starts again.
+    /// Daniel deleted it: the list leaves it out until it starts again or he unhides it (#1536).
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) deleted: bool,
     /// Daniel cleared it off the list (#1523): only History shows it until its next prompt or start.
@@ -332,6 +332,10 @@ pub struct Turn {
     pub id: Option<String>,
     /// The first line of its final reply, from its `Stop`.
     pub message: Option<String>,
+    /// Why it ended, in its agent's own words on one line, when it ended on an error (#1672): empty when the agent gave no
+    /// reason, `None` for any other end and in a state saved before the field, so `FORMAT` stays.
+    #[serde(default)]
+    pub error: Option<String>,
     /// Its whole final reply, which the rail fetches when its block opens (`Studio::turn_reply`).
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub reply: String,
@@ -1623,6 +1627,7 @@ impl Session {
     pub(crate) fn reopen_turn(&mut self) {
         self.turn_ended = false;
         self.stopped = None;
+        self.transcript.limit_wait = false;
     }
 
     /// Whether `event` ends its turn, keyed by a prompt id, without a `Stop` (danielrispler/Falinks#434, decision 5): the
@@ -1824,7 +1829,7 @@ impl Session {
         }
     }
 
-    /// Whether Daniel deleted it, and it has not started again.
+    /// Whether Daniel deleted it, and it has not started again nor been unhidden.
     pub fn is_deleted(&self) -> bool {
         self.deleted
     }
@@ -2009,7 +2014,7 @@ impl Session {
             State::Ended
         } else if self.needs_you() {
             State::NeedsYou
-        } else if self.turn_ended {
+        } else if self.turn_ended && !self.transcript.limit_wait {
             State::YourTurn
         } else {
             State::Running
@@ -2163,7 +2168,8 @@ pub enum State {
     /// Waiting on Daniel (danielrispler/Falinks#328, module 3, "Needs you"), until the step that asks resolves, a prompt
     /// of Daniel's, `Stop` or `SessionEnd`.
     NeedsYou,
-    /// In a turn, from a prompt until `Stop` or `SessionEnd`.
+    /// In a turn, from a prompt until `Stop` or `SessionEnd`; or its turn ended at the usage limit, and the agent goes on alone
+    /// once that resets (`Transcript::limit_wait`, #1672).
     #[default]
     Running,
     /// The turn ended, or the session started and has had no prompt yet, until a prompt.

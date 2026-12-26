@@ -97,6 +97,7 @@ test("a press on a free map's part says who is there, its week and, with nobody 
   const here = ["session b Needs you", "session a Editing packages/math/x.ts"];
   for (const [when, id, given, sessions, name, where, expected] of /** @type {any[]} */ ([
     ["agents and commits", "math", week, agents, "Math", "packages/math/, packages/geometry/ · 33 files", { "Here now": here, "This week": ["Round the corners"] }],
+    ["one that waits for its usage limit", "math", null, [session("a", "running", "packages/math/x.ts", { transcript: { limit_wait: true } })], "Math", "packages/math/, packages/geometry/ · 33 files", { "Here now": ["session a Waiting for the limit to reset"] }],
     ["agents and no commits", "math", null, agents, "Math", "packages/math/, packages/geometry/ · 33 files", { "Here now": here }],
     ["nobody, with commits", "math", week, [], "Math", "packages/math/, packages/geometry/ · 33 files", { "This week": ["Round the corners"], "Connected to": ["Uses Common", "Used by Common, App"] }],
     ["nobody and no commits", "common", week, [], "Common", "packages/common/ · 1 file", { "Connected to": ["Uses Math", "Used by Math"] }],

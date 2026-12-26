@@ -174,15 +174,19 @@ test("a folded turn's line holds the prompt and Headline, drawn as Markdown with
     { prompt: "", headline: null, line: { prompt: "No prompt", headline: null, failed: false } },
     { headline: "**#806** merged; `ui/story.ts` changed", words: "#806 merged; ui/story.ts changed", marks: ["<strong>#806</strong>", "<code>ui/story.ts</code>"] },
     { headline: "Opened [the PR](https://e.com/pr/1) for `a.rs`", words: "Opened the PR for a.rs", marks: ["<code>a.rs</code>"] },
+    // A turn that ended on an error says so in place of its Headline, the agent's reason as it wrote it (#1672).
+    { error: "API Error: 400 `x`", words: "Stopped on an error · API Error: 400 `x`" },
+    { error: "", words: "Stopped on an error" },
   ];
-  for (const { prompt = "  Fix the parser\nand the lexer", checks = [], headline = "Fixed the parser", line, words = headline ?? "", marks = [] } of rows) {
+  for (const { prompt = "  Fix the parser\nand the lexer", checks = [], headline = "Fixed the parser", error = null, line, words = headline ?? "", marks = [] } of rows) {
     const model = foldedLine({ prompt, checks }, headline);
     if (line) assert.deepEqual(model, line);
-    const turn = { id: null, prompt, message: headline, checks };
-    const node = foldedTurn(/** @type {import("../../dist/types.js").Session} */ ({ id: "s" }), /** @type {import("../../dist/story.js").FeedTurn} */ (/** @type {unknown} */ ({ index: 0, turn, cards: [] })));
+    const turn = { id: null, prompt, message: headline, checks, error };
+    const node = foldedTurn(/** @type {import("../../dist/types.js").Session} */ (/** @type {unknown} */ ({ id: "s", state: "your_turn", turns: [turn] })), /** @type {import("../../dist/story.js").FeedTurn} */ (/** @type {unknown} */ ({ index: 0, turn, cards: [] })));
     const drawn = node.querySelector(".headline-text");
     const markup = every(drawn).map((each) => each.innerHTML ?? "").join("");
     assert.equal(drawn.textContent, words, String(headline));
+    assert.equal(node.querySelectorAll(".turn-failed").length, error === null ? 0 : 1, words);
     for (const mark of marks) assert.ok(markup.includes(mark), `${headline} draws ${mark}`);
     assert.doesNotMatch(markup, /<a\b/, String(headline));
     assert.equal(!!node.querySelector(".check-failed"), model.failed, `${checks.map((check) => check.status)} marks a failure`);
@@ -396,11 +400,13 @@ test("a woken turn reads \"Woken by\" with the returning task; Daniel's turn rea
   assert.equal(askedLabel({}), "You asked");
 
   studio.selection = null;
-  const past = (turn) =>
-    foldedTurn(
-      /** @type {import("../../dist/types.js").Session} */ ({ id: "s" }),
-      /** @type {import("../../dist/story.js").FeedTurn} */ (/** @type {unknown} */ ({ index: 0, turn: { id: null, message: null, checks: [], ...turn }, cards: [] })),
+  const past = (fields) => {
+    const turn = { id: null, message: null, checks: [], ...fields };
+    return foldedTurn(
+      /** @type {import("../../dist/types.js").Session} */ (/** @type {unknown} */ ({ id: "s", state: "your_turn", turns: [turn] })),
+      /** @type {import("../../dist/story.js").FeedTurn} */ (/** @type {unknown} */ ({ index: 0, turn, cards: [] })),
     );
+  };
   // A past row's prompt column: the returning task, marked as a wake-up; Daniel's prompt as it is.
   const promptOf = (node) => node.querySelector(".prompt").textContent;
   assert.equal(promptOf(past({ prompt: "worker bqv59 returned", wake_up: true })), "Woken by worker bqv59 returned");

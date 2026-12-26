@@ -3244,13 +3244,6 @@ fn a_verb_waits_for_one_that_runs_so_neither_loses_what_the_other_recorded() {
         ),
         (
             &["install claude"],
-            &["uninstall"],
-            &["install", "codex"],
-            None,
-            WIRED,
-        ),
-        (
-            &["install claude"],
             START,
             &["install", "codex"],
             WIRED,

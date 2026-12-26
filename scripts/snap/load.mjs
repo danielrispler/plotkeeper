@@ -1,6 +1,6 @@
 // What the agents on the map cost (spec #1556, "Performance"; #1565), by hand:
 //   muzzle run --rule snap-all --slots 9 --run-timeout 900 -- node scripts/snap/load.mjs [--seconds 76] [--shots <folder>] <name>=<checkout> ...
-// Each checkout holds a release build (`npm run build`, then `cargo build --release --locked -p studio-server`), so today's build and a new one
+// Each checkout holds a release build (`npm run build`, then `sh scripts/check/muzzle.sh load-build cargo build --release --locked -p studio-server`), so today's build and a new one
 // are measured in one run, side by side: a Mac slows its cores when they have little to do, and the same work is then a larger share of one, so
 // two builds compare only under the same clock. Each gets its own plotkeeper on a throwaway home and a repository with the 28-part map of the
 // `mapAgentsDense` fixture, and its own Chrome with the machine's graphics, 1440x900 at 2x. Six scripted agents write the event log as the

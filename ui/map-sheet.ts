@@ -30,6 +30,7 @@ import { closeFreePart, freePart, hereSlot } from "./map-here.js";
 import { sessionHere } from "./map-live.js";
 import { studio } from "./state.js";
 import type { Session, UnreadCommit } from "./types.js";
+import { endedOn } from "./words.js";
 import { enterRefresher, refresherNode, staleWhy } from "./map-stale.js";
 import { changesLine, fogActions, olderLine, unreadCommits } from "./map-catch-up.js";
 import { type Fold, fold, partDetails, partFolds } from "./map-sheet-folds.js";
@@ -736,6 +737,7 @@ function fillHere(fold: HTMLElement, part: string, live: boolean, explain: boole
     index,
     number: String(number),
     headline: (session ? given?.headline(session, index) : null) ?? (turn.prompt.trim().split("\n")[0] || "No headline"),
+    failed: session !== null && endedOn(session, index)?.failed === true,
     age: hereAge(turn.ended_at ?? turn.started_at, now),
   }));
   const drawn = JSON.stringify([session?.id ?? null, rows, found?.older, found?.pending, explain]);
@@ -755,7 +757,7 @@ function fillHere(fold: HTMLElement, part: string, live: boolean, explain: boole
     const button = pressable(text("button", "", "sheet-here-turn"), null, () => deps?.show(row.index));
     button.dataset.turn = String(row.index);
     hint(button, "Show this turn in the story");
-    button.append(text("span", row.number, "sheet-here-number"), cut(text("span", row.headline, "sheet-here-headline")), text("span", row.age, "sheet-here-age"));
+    button.append(text("span", row.number, "sheet-here-number"), cut(text("span", row.headline, `sheet-here-headline${row.failed ? " turn-failed" : ""}`)), text("span", row.age, "sheet-here-age"));
     const item = text("li", "");
     item.append(button);
     list.append(item);

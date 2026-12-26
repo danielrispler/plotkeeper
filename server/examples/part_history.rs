@@ -1,5 +1,5 @@
 //! Time the strip's server calls, including the first cold read (#1417).
-//! cargo run --release -p studio-server --example part_history -- PROJECT PART
+//! sh scripts/check/muzzle.sh part-history cargo run --release -p studio-server --example part_history -- PROJECT PART
 
 use std::{path::Path, time::Instant};
 use studio_server::map::map_history;

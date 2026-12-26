@@ -1,5 +1,5 @@
 // Unix only: the real First map runner requires the OS sandbox and cleanup signals process groups.
-// Build the page, studio-server and fake-claude first. Pass the screenshot folder after npm's --.
+// `npm run snap:journey` builds the page, studio-server and fake-claude first. Pass the screenshot folder after npm's --.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";

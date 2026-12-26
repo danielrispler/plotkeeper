@@ -3,7 +3,7 @@
 //! stay here.
 
 use crate::event::{
-    Capabilities, Event, Happened, Spawned, Start, Tool, ToolKind, TranscriptFormat,
+    Capabilities, Event, Happened, Spawned, Start, Tool, ToolKind, TranscriptFormat, failure_reason,
 };
 use crate::ledger::Bytes;
 use serde::Deserialize;
@@ -35,11 +35,12 @@ pub(crate) const QUESTION_TOOL: &str = "AskUserQuestion";
 pub(crate) const PLAN_TOOL: &str = "ExitPlanMode";
 
 /// The line the shell appends when Daniel renames a session (`crate::RENAME`), deletes one
-/// (`crate::DELETE`), clears one off the list (`crate::CLEAR`), answers from a card (`crate::STUDIO_ANSWER`), stops
-/// waiting for one (`crate::STUDIO_WAIT_ENDED`), or interrupted a turn (`crate::INTERRUPTED`), and the one that says a
-/// turn's round holds questions (`crate::ROUND`).
+/// (`crate::DELETE`), brings one back (`crate::UNHIDE`), clears one off the list (`crate::CLEAR`), answers from a card
+/// (`crate::STUDIO_ANSWER`), stops waiting for one (`crate::STUDIO_WAIT_ENDED`), or interrupted a turn
+/// (`crate::INTERRUPTED`), and the one that says a turn's round holds questions (`crate::ROUND`).
 use crate::{
     CLEAR, DELETE, INTERRUPTED, PROMPT_NAME, RENAME, ROUND, STUDIO_ANSWER, STUDIO_WAIT_ENDED,
+    UNHIDE,
 };
 
 /// The four fields of a tool response the core reads (danielrispler/Falinks#410, decision 20). The rest, file contents
@@ -84,9 +85,12 @@ struct Raw {
     tool_use_id: String,
     #[serde(default, deserialize_with = "tool_response")]
     tool_response: ToolResponse,
-    /// A failed call's error, which for a command that ran holds its exit code and output.
+    /// A failed call's error, which for a command that ran holds its exit code and output. On a `StopFailure`, the kind of
+    /// error, such as `rate_limit`; its `last_assistant_message` is then the error as the terminal shows it.
     #[serde(default)]
     error: String,
+    #[serde(default)]
+    error_details: Value,
     #[serde(default)]
     last_assistant_message: String,
     /// The session's transcript, whose lines carry Claude Code's version.
@@ -236,6 +240,16 @@ fn adapt(raw: Raw) -> Event {
             happened.push(Happened::TurnEnd);
             happened.push(Happened::Reply(raw.last_assistant_message.clone()));
         }
+        // An API error or a usage limit ended the turn, which sends no `Stop` (#1672). A subagent's own error ends no turn: its
+        // `SubagentStop` ends it.
+        "StopFailure" if raw.agent_id.is_none() => {
+            let details = raw.error_details.as_str().unwrap_or_default();
+            happened.push(Happened::TurnEnd);
+            happened.push(Happened::Failed(failure_reason(
+                [&raw.last_assistant_message, details],
+                &raw.error,
+            )));
+        }
         "SubagentStop" => {
             happened.push(Happened::SubagentEnd);
             happened.push(Happened::Reply(raw.last_assistant_message.clone()));
@@ -293,7 +307,10 @@ fn adapt(raw: Raw) -> Event {
         "PermissionRequest" => happened.push(Happened::PermissionAsked { tool: tool(&raw) }),
         "Notification" => happened.push(match raw.notification_type.as_str() {
             "permission_prompt" => Happened::PermissionNotice,
-            "idle_prompt" => Happened::IdlePrompt,
+            // The last two end a wait for the usage limit with the turn not gone on (#1672).
+            "idle_prompt" | "quota_auto_resume_disabled" | "quota_auto_resume_stale" => {
+                Happened::IdlePrompt
+            }
             _ => Happened::OtherNotice,
         }),
         "Elicitation" => happened.push(Happened::ElicitationAsked),
@@ -301,6 +318,7 @@ fn adapt(raw: Raw) -> Event {
         PROMPT_NAME => happened.push(Happened::PromptNamed(raw.studio_name.clone())),
         ROUND => happened.push(Happened::RoundExtracted(raw.studio_turn.clone())),
         DELETE => happened.push(Happened::Deleted),
+        UNHIDE => happened.push(Happened::Unhidden),
         CLEAR => happened.push(Happened::TakenOffList(raw.studio_last_event_at)),
         INTERRUPTED => happened.push(Happened::Interrupted),
         "PermissionDenied" if tool(&raw).kind == ToolKind::Command => {

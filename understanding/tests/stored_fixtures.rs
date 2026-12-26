@@ -908,3 +908,38 @@ fn the_saved_state_of_format_19_with_a_command_whose_code_is_not_known_loads() {
         ]
     );
 }
+
+// @law: old-stored-files-load
+#[test]
+fn the_saved_state_of_format_19_with_a_turn_that_ended_on_an_error_loads() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stored/state-v19-3/studio-state.json");
+    let saved = fs::read(sample).unwrap();
+    let mut studio = Studio::default();
+
+    let at = studio.resume(&saved, |file| {
+        (file == "2026-12-26.jsonl").then_some(u64::MAX)
+    });
+
+    assert!(at.is_some(), "the sample is taken");
+    let shown = |id: &str| {
+        let session = studio.session(id).unwrap();
+        let error = session.turns[0].error.clone().unwrap();
+        (session.state, session.transcript.limit_wait, error)
+    };
+    let refused = "API Error: 400 The request was refused";
+    assert_eq!(
+        shown("sess-7"),
+        (State::YourTurn, false, refused.to_owned())
+    );
+    let limit = "You've hit your 5-hour limit · resets 12:01pm (Asia/Jerusalem)";
+    assert_eq!(shown("sess-8"), (State::Running, true, limit.to_owned()));
+    // When a wait last ended is not shown; it is kept as it was.
+    let over = |state: &[u8]| {
+        let json = state.splitn(2, |b| *b == b'\n').nth(1).unwrap();
+        let state: serde_json::Value = serde_json::from_slice(json).unwrap();
+        state["sessions"]["sess-7"]["transcript"]["limit_wait_over"].as_u64()
+    };
+    assert_eq!(over(&studio.save()), Some(1_798_279_308_900));
+    assert_eq!(over(&saved), Some(1_798_279_308_900));
+}

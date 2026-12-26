@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::{
     fmt,
     path::Path,
-    process::{Command, ExitStatus},
+    process::{Command, ExitStatus, Output},
     time::Duration,
 };
 
@@ -63,7 +63,7 @@ impl WriterKind {
     }
 
     /// Why this writer cannot run here. On native Windows Cursor is not ported yet. Claude Code can run there when its
-    /// native executable is found, Codex because its read-only mode stops every write there
+    /// native executable is found, Codex because it has no shell and its read-only mode stops every write there
     /// (`server/tests/e2e_codex.rs`), Copilot because its allow-list naming no tool leaves it none to write with there
     /// (`server/tests/e2e_copilot.rs`, and the VM trial, #1240), agy because its deny rules refused every write asked for
     /// there as elsewhere (#1260), and an API-key writer runs no program.
@@ -423,6 +423,22 @@ impl fmt::Display for WriterError {
     }
 }
 
+/// What turns Codex's tools off, one switch each, as it has none for all: its shell, web search, hooks, reading an image
+/// from anywhere on the disk, the apps of the user's ChatGPT account (GitHub, Gmail), image generation and subagents
+/// (#1674). Given as `-c` keys, not as flags: a Codex too old for a key ignores it, and fails on a flag it does not know.
+const CODEX_TOOLS_OFF: [&str; 7] = [
+    "features.shell_tool=false",
+    "web_search=\"disabled\"",
+    "features.hooks=false",
+    "features.view_image=false",
+    "features.apps=false",
+    "features.image_generation=false",
+    CODEX_SUBAGENTS_OFF,
+];
+
+/// Turns Codex's subagents off. A Codex before 0.145.0 does not start with it (`without_refused_switch`).
+const CODEX_SUBAGENTS_OFF: &str = "agents.enabled=false";
+
 /// The command that makes `request`, and what goes on its standard input: the program's own template. Both run in
 /// `folder`, a neutral empty one, and with `PLOTKEEPER_INTERNAL=1`, so the hook never records the run (#323).
 pub fn build_command(
@@ -490,9 +506,9 @@ pub fn build_command(
             lead(request)
         }
         WriterKind::Codex => {
-            // No flag turns Codex's tools off: its lockout is the read-only sandbox, without the user's config (and so
-            // without their MCP servers) or their rules, as a command they allow runs outside the sandbox, in the empty
-            // folder. `--json` prints events, which hold the reply and usage.
+            // `CODEX_TOOLS_OFF` takes most of Codex's tools away. What is left runs in the read-only sandbox, without the
+            // user's config (and so without their MCP servers) or their rules, as a command they allow runs outside the
+            // sandbox, in the empty folder. `--json` prints events, which hold the reply and usage.
             command
                 .args(["exec", "--skip-git-repo-check", "-s", "read-only"])
                 .args(["--ephemeral", "--ignore-user-config", "--ignore-rules"])
@@ -508,6 +524,7 @@ pub fn build_command(
                     .arg("--output-schema")
                     .arg(schema_file(folder, schema));
             }
+            command.args(CODEX_TOOLS_OFF.iter().flat_map(|switch| ["-c", switch]));
             // `-`: the prompt on standard input. Codex has no system prompt flag, so the system prompt leads it.
             command.arg("-");
             lead(request)
@@ -548,6 +565,36 @@ pub fn build_command(
     };
     command.env("PLOTKEEPER_INTERNAL", "1").current_dir(folder);
     (command, stdin.replace('\0', ""))
+}
+
+/// `command` without `CODEX_SUBAGENTS_OFF`, when `output` says that this Codex is too old for it: it then reads the key as a
+/// role called `enabled` and stops before it starts a thread, so nothing was asked of a model yet.
+pub(crate) fn without_refused_switch(
+    kind: WriterKind,
+    command: &Command,
+    output: &Output,
+) -> Option<Command> {
+    let refused = kind == WriterKind::Codex
+        && output.stdout.is_empty()
+        && String::from_utf8_lossy(&output.stderr).contains("expected struct AgentRoleToml");
+    if !refused {
+        return None;
+    }
+    let mut args: Vec<_> = command.get_args().collect();
+    let at = args.iter().position(|arg| *arg == CODEX_SUBAGENTS_OFF)?;
+    args.drain(at - 1..=at);
+    let mut again = Command::new(command.get_program());
+    again.args(args);
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => again.env(name, value),
+            None => again.env_remove(name),
+        };
+    }
+    if let Some(folder) = command.get_current_dir() {
+        again.current_dir(folder);
+    }
+    Some(again)
 }
 
 /// `prompt` as `command`'s last argument, or on Windows the standard input it gives back, which a writer reads when no

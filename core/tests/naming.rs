@@ -135,13 +135,14 @@ fn the_main_checkout_shows_its_branch_and_folder_and_a_claimed_issue() {
     follow(&mut studio);
     assert_eq!(name(&studio), "main · Falinks");
 
-    let (mut studio, _file) = session(
-        MAIN,
-        &lines,
+    for claim in [
         "cargo run --bin wayfinder-startup -- 266 --claim 480",
-    );
-    follow(&mut studio);
-    assert_eq!(name(&studio), "#480 · main · Falinks");
+        "npm run -s wayfinder-startup -- --claim 480",
+    ] {
+        let (mut studio, _file) = session(MAIN, &lines, claim);
+        follow(&mut studio);
+        assert_eq!(name(&studio), "#480 · main · Falinks", "{claim}");
+    }
 }
 
 #[test]

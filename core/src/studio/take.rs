@@ -1,5 +1,5 @@
 //! `Studio::take_event`: one event into its session. It keeps the row and the marks Daniel made
-//! (a rename, a prompt's name, a delete, a clear) on the studio, then hands the event to a `Take`, whose
+//! (a rename, a prompt's name, a delete, an unhide, a clear) on the studio, then hands the event to a `Take`, whose
 //! handlers each follow one kind of `Happened`, and settles the session's state from what they did.
 
 use super::{Roots, Studio};
@@ -47,7 +47,12 @@ impl Studio {
             return self.take_round(&event.session_id, turn, event.studio_received_ms, replay);
         }
         if self.take_mark(&event) {
-            return Vec::new();
+            if replay || !event.has(|h| matches!(h, Happened::Unhidden)) {
+                return Vec::new();
+            }
+            return vec![Output::Unhidden {
+                session_id: event.session_id,
+            }];
         }
         // A stale end the sweep wrote before the session's last event reached it: the session spoke
         // less than a day before the line, so it is not stale (#854).
@@ -139,7 +144,7 @@ impl Studio {
         }]
     }
 
-    /// Takes a rename, a prompt's name, a delete or a clear, which each name a known session and are none
+    /// Takes a rename, a prompt's name, a delete, an unhide or a clear, which each name a known session and are none
     /// of its events. Returns whether the event was one.
     fn take_mark(&mut self, event: &Event) -> bool {
         if let Some(name) = event.happened.iter().find_map(|h| match h {
@@ -169,6 +174,12 @@ impl Studio {
             if self.selected.as_deref() == Some(&event.session_id) {
                 self.selected = None;
                 self.viewed = None;
+            }
+            return true;
+        }
+        if event.has(|h| matches!(h, Happened::Unhidden)) {
+            if let Some(session) = self.sessions.get_mut(&event.session_id) {
+                session.deleted = false;
             }
             return true;
         }
@@ -285,9 +296,12 @@ impl Take<'_> {
     fn track(&mut self, own_id: &str, continues: bool, command: Option<&str>) -> Before {
         let (session, event) = (&mut *self.session, self.event);
         // A replay never ticked a quiet session idle, so its stale end must not count the day it was
-        // quiet as work (#854).
-        let working =
-            session.state == State::Running && !event.has(|h| matches!(h, Happened::EndedStale));
+        // quiet as work (#854). Nor does an agent work while it waits for its usage limit to reset (#1672), once its turn ended:
+        // the notice of the wait can be read before the line that ends the turn.
+        let waits = session.transcript.limit_wait && !session.in_turn();
+        let working = session.state == State::Running
+            && !waits
+            && !event.has(|h| matches!(h, Happened::EndedStale));
         session.work.passes(event.studio_received_ms, working);
         let phases = session.work.phases.len();
         // The old id of a fork goes on sending late events, but the fork is what `--resume` takes.
@@ -716,10 +730,20 @@ impl Take<'_> {
             Happened::QuestionReplied { call, replies } if event.agent_id.is_none() => {
                 self.question_replied(call, replies);
             }
+            // Claude Code sends none while it waits for the usage limit to reset.
+            Happened::IdlePrompt => self.session.transcript.end_limit_wait(self.at),
+            Happened::Failed(reason) => self.late_failure(reason),
             Happened::Interrupted if event.agent_id.is_none() => {
                 self.session.blocks.retain(|b| b.cause != Cause::Question);
             }
             _ => {}
+        }
+    }
+
+    /// A failure whose line landed once the next turn runs is its own turn's; `turn_end` keeps any other.
+    fn late_failure(&mut self, reason: &str) {
+        if let Some(turn) = self.past {
+            self.session.turns[turn].error = Some(reason.to_owned());
         }
     }
 
@@ -1169,6 +1193,7 @@ impl Take<'_> {
             turn.id = Some(stopped.card.clone());
             turn.message.clone_from(&stopped.message);
             turn.reply = full.trim().into();
+            turn.error = event.failed().map(Into::into);
         }
         session.stopped = Some(stopped);
     }
@@ -1212,6 +1237,7 @@ impl Take<'_> {
             session.turn_ended = true;
         }
         session.ended = true;
+        session.transcript.end_limit_wait(self.at);
         session.ended_stale = stale;
         session.clearing = self.event.has(|h| matches!(h, Happened::EndedByClear));
     }
@@ -1222,6 +1248,7 @@ impl Take<'_> {
         session.ended = false;
         session.ended_stale = false;
         session.clearing = false;
+        session.transcript.end_limit_wait(self.at);
         session.turn_ended |= self.event.started_from() != Some(Start::Compact);
     }
 

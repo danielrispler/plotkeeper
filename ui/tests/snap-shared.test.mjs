@@ -1,15 +1,15 @@
-// `npm run snap:all` (#1579): the browser it downloads, with a stand-in for the installer, and what it says and how it exits when the
-// browser fails it, with a DevTools address this test serves. No test here starts a browser or uses the network.
+// `npm run snap:all` (#1579): the browser it downloads, with a stand-in for the installer, how its folder is deleted, and what it says
+// and how it exits when the browser fails it, with a DevTools address this test serves. No test here starts a browser or uses the network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserPath, shellVersion } from "../../scripts/snap/browser.mjs";
+import { browserPath, removeProfile, shellVersion } from "../../scripts/snap/browser.mjs";
 
 const name = `chrome-headless-shell-${shellVersion}`;
 /** A cache folder of its own, and an installer that writes a program there after a moment and counts its downloads. */
@@ -83,6 +83,38 @@ test("CHROME names the browser, and the cache is neither read nor written", asyn
   assert.equal(await browserPath({ ...options, chrome: "/opt/chrome" }), "/opt/chrome");
   assert.equal(seen.downloads, 0);
   assert.equal(existsSync(cache), false);
+});
+
+test("a browser's folder is deleted although a file is written into it meanwhile (#1667)", async (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "snap-profile-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const inner = join(profile, "Default");
+  mkdirSync(inner);
+  // Enough files that the deletion is still under way when the late ones come.
+  for (let i = 0; i < 4000; i++) writeFileSync(join(inner, `f${i}`), "");
+  // As a helper that outlives Chrome does: once the deletion has begun it writes for 300 ms.
+  const late = spawn(process.execPath, ["-e", `const { existsSync, writeFileSync } = require("node:fs");
+    console.log("ready");
+    while (existsSync(${JSON.stringify(join(inner, "f0"))}));
+    for (let n = 0, end = Date.now() + 300; Date.now() < end; n++) try { writeFileSync(${JSON.stringify(join(inner, "late"))} + n, ""); } catch {}`], { stdio: ["ignore", "pipe", "inherit"] });
+  t.after(() => late.kill());
+  await once(late.stdout, "data");
+  removeProfile(profile);
+  if (late.exitCode === null) await once(late, "exit");
+  assert.ok(!existsSync(profile));
+});
+
+// Unix only: on Windows a folder's mode does not keep what is in it from being deleted.
+test("a browser's folder that cannot be deleted is an error, after a limited number of tries", { skip: process.platform === "win32" }, (t) => {
+  const parent = mkdtempSync(join(tmpdir(), "snap-profile-"));
+  t.after(() => {
+    chmodSync(parent, 0o700);
+    rmSync(parent, { recursive: true, force: true });
+  });
+  const profile = join(parent, "profile");
+  mkdirSync(profile);
+  chmodSync(parent, 0o500);
+  assert.throws(() => removeProfile(profile, 3), { code: "EACCES" });
 });
 
 /** The calls in what a client sent: short text frames, each with its length, a mask of four bytes and its masked bytes. */

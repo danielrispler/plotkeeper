@@ -1,5 +1,6 @@
 //! Hand-run trial of a past PR story (#1415). Writes only into the supplied data folder.
-//! cargo run -p studio-server --example past_story -- PROJECT LANDED_COMMIT OUTPUT [--no-gh]
+//! sh scripts/check/muzzle.sh trial cargo build -p studio-server --example past_story \
+//!   && cargo run -p studio-server --example past_story -- PROJECT LANDED_COMMIT OUTPUT [--no-gh]
 
 use std::{path::Path, sync::Arc};
 use studio_server::{pr_briefs::PrBriefs, settings};
