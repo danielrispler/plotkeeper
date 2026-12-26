@@ -7,7 +7,7 @@ import { appendFileSync, cpSync, existsSync, readdirSync, readFileSync, writeFil
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { startChrome } from "./chrome.mjs";
-import { filmClock } from "./film-clock.js";
+import { clockScript } from "./film-clock.js";
 import { linesOf } from "./player/replies.mjs";
 import { makeScene, recordScenes } from "./scene.mjs";
 import { cutTape } from "./visitor.mjs";
@@ -143,7 +143,7 @@ take("what can't be rendered stops it, with what and when", async () => {
 async function underClock(name, script) {
   const chrome = await startChrome(join(scene.work, name));
   try {
-    const tab = await chrome.tab({ script: `window.realFrame = requestAnimationFrame.bind(window); (${filmClock})()` });
+    const tab = await chrome.tab({ script: `window.realFrame = requestAnimationFrame.bind(window); ${clockScript}` });
     await tab.send("Page.navigate", { url: "about:blank" });
     return await tab.js(`(async () => { ${script} })()`);
   } finally {
