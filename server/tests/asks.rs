@@ -30,6 +30,14 @@ fn bash() -> (&'static str, Value) {
     ("Bash", json!({ "command": "npm run check" }))
 }
 
+/// An edit of a secret-named file that puts `text` in it, with the input the log and the ask keep.
+fn secret_edit(text: &str) -> (&'static str, Value) {
+    let mut call = json!({ "tool_name": "Edit", "tool_input": {
+        "file_path": "/w/.env.local", "old_string": "KEY=", "new_string": text } });
+    assert!(studio_hook::secrets::leave_out_contents(&mut call));
+    ("Edit", call["tool_input"].take())
+}
+
 /// The call `id` to `call`'s tool starts at `at`: its `PreToolUse`, which opens a plan's or a question's block.
 fn starts(call: (&str, Value), id: &str, at: u64) -> String {
     let (tool, input) = call;
@@ -170,9 +178,61 @@ fn cases() -> Vec<Case> {
     ]
 }
 
+/// Two waiting edits of one secret-named file, whose text neither the log nor the asks keep.
+fn secret_cases() -> Vec<Case> {
+    vec![
+        case(
+            "of two edits of one secret-named file, of different sizes, the one whose block closed",
+            vec![
+                starts(secret_edit("KEY=a"), "e1", 2_000),
+                starts(secret_edit("KEY=abc"), "e2", 2_010),
+                asks_permission(secret_edit("KEY=a"), 2_050),
+                asks_permission(secret_edit("KEY=abc"), 2_060),
+                ends(secret_edit("KEY=a"), "e1", 5_000),
+            ],
+            vec![
+                ask("n1", secret_edit("KEY=a"), 2_100),
+                ask("n2", secret_edit("KEY=abc"), 2_110),
+            ],
+            vec!["n2"],
+        ),
+        // The log keeps the same of both, so an ask of either is the other's too, and a request is the latest call's.
+        case(
+            "of two edits of one secret-named file, of one size, neither while one waits",
+            vec![
+                starts(secret_edit("KEY=a"), "e1", 2_000),
+                asks_permission(secret_edit("KEY=a"), 2_010),
+                starts(secret_edit("KEY=b"), "e2", 2_050),
+                asks_permission(secret_edit("KEY=b"), 2_060),
+                ends(secret_edit("KEY=a"), "e1", 5_000),
+            ],
+            vec![
+                ask("n1", secret_edit("KEY=a"), 2_100),
+                ask("n2", secret_edit("KEY=b"), 2_110),
+            ],
+            vec!["n1", "n2"],
+        ),
+        case(
+            "of two such edits that both started before a request, both once the later one ends",
+            vec![
+                starts(secret_edit("KEY=a"), "e1", 2_000),
+                starts(secret_edit("KEY=b"), "e2", 2_010),
+                asks_permission(secret_edit("KEY=a"), 2_050),
+                asks_permission(secret_edit("KEY=b"), 2_060),
+                ends(secret_edit("KEY=b"), "e2", 5_000),
+            ],
+            vec![
+                ask("n1", secret_edit("KEY=a"), 2_100),
+                ask("n2", secret_edit("KEY=b"), 2_110),
+            ],
+            vec![],
+        ),
+    ]
+}
+
 #[test]
 fn the_pass_removes_an_ask_only_once_its_block_opened_and_closed() {
-    for case in cases() {
+    for case in cases().into_iter().chain(secret_cases()) {
         let data = tempfile::tempdir().unwrap();
         let mut studio = Studio::default();
         studio.apply(&line("SessionStart", 1_000, json!({ "source": "startup" })));

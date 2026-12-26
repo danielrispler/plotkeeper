@@ -442,6 +442,104 @@ fn an_allowed_and_a_denied_permission_each_give_their_decision() {
     assert!(message.contains("plotkeeper card"), "{message}");
 }
 
+/// An edit of a secret-named file, at event `name`, which puts `text` in it.
+fn secret_edit(name: &str, id: &str, text: &str) -> Value {
+    let mut line = json!({ "session_id": SESSION, "prompt_id": "p-1", "cwd": "/w/app", "hook_event_name": name,
+        "tool_name": "Edit",
+        "tool_input": { "file_path": "/w/app/.env.local", "old_string": "KEY=", "new_string": text } });
+    if name == "PermissionRequest" {
+        line["permission_suggestions"] =
+            json!([{ "type": "addRules", "rules": [{ "ruleContent": text }] }]);
+    } else {
+        line["tool_use_id"] = id.into();
+    }
+    line
+}
+
+/// Two edits of one secret-named file wait at once: each request on disk and each line in the log says which file and how
+/// much is left out, never the text; the page's answer to one gives the decision any permission gets and leaves the
+/// other waiting, and the session stops waiting with the second.
+#[test]
+fn two_waiting_edits_of_a_secret_named_file_are_answered_one_at_a_time() {
+    let home = scratch("secret-edits");
+    watch(&home, SESSION, std::process::id(), 0);
+    let record = |line: &Value| {
+        let mut cmd = crate::common::untimed(crate::common::hook(&home));
+        cmd.args(["--agent", "claude"]);
+        assert!(feed(cmd, line).wait().unwrap().success());
+    };
+    let session = || {
+        let text = crate::common::logged_text(&studio_hook::event_log(&home));
+        assert!(!text.contains("planted"), "{text}");
+        studio_core::Studio::replayed(text.lines())
+    };
+    record(
+        &json!({ "session_id": SESSION, "prompt_id": "p-1", "cwd": "/w/app",
+        "hook_event_name": "UserPromptSubmit", "prompt": "go" }),
+    );
+    let edits = [
+        ("e-1", "KEY=planted", "allow"),
+        ("e-2", "KEY=planted-longer", "deny"),
+    ];
+    for (id, text, _) in edits {
+        record(&secret_edit("PreToolUse", id, text));
+    }
+    let since = Instant::now();
+    let mut waiting = Vec::new();
+    for (n, (id, text, decision)) in edits.into_iter().enumerate() {
+        let payload = secret_edit("PermissionRequest", id, text);
+        record(&payload);
+        let child = start(&home, WAIT_MS, &payload);
+        let ask = requests(&home, n + 1).remove(n);
+        assert!(!ask.to_string().contains("planted"), "{ask}");
+        assert_eq!(ask["tool_input"]["file_path"], "/w/app/.env.local");
+        waiting.push((id, text, decision, ask, child));
+    }
+    assert_ne!(waiting[0].3["tool_input"], waiting[1].3["tool_input"]);
+
+    let state = |studio: &studio_core::Studio, ask: &Value| {
+        let call = studio_core::AskedCallRef {
+            tool: "Edit",
+            input: &ask["tool_input"],
+            agent: None,
+        };
+        let session = studio.session(SESSION).unwrap();
+        session.ask_state(call, ask["asked_ms"].as_u64().unwrap())
+    };
+    let asks: Vec<Value> = waiting.iter().map(|w| w.3.clone()).collect();
+    for (n, (id, text, decision, ask, child)) in waiting.into_iter().enumerate() {
+        let studio = session();
+        assert_eq!(
+            studio.session(SESSION).unwrap().state,
+            studio_core::State::NeedsYou
+        );
+        assert_eq!(state(&studio, &ask), studio_core::AskState::Open);
+        let answer = json!({ "decision": decision });
+        let plain = answered("secret-plain", &permission(), answer.clone());
+        reply(
+            &home,
+            json!({ "nonce": ask["nonce"], "decision": decision }),
+        );
+        assert_eq!(finish(child, since).0, plain, "{id}");
+        record(&secret_edit("PostToolUse", id, text));
+        let studio = session();
+        let closed = studio_core::AskState::Closed(studio_core::Source::Card);
+        assert_eq!(state(&studio, &asks[n]), closed, "{id}");
+        if let Some(other) = asks.get(n + 1) {
+            assert_eq!(state(&studio, other), studio_core::AskState::Open);
+        }
+    }
+    let studio = session();
+    assert_eq!(
+        studio.session(SESSION).unwrap().state,
+        studio_core::State::Running
+    );
+    let saved = String::from_utf8(studio.save()).unwrap();
+    assert!(!saved.contains("planted"), "{saved}");
+    // Cleanup: a leftover temp file fails no test.
+    fs::remove_dir_all(&home).ok();
+}
+
 #[test]
 fn an_answer_that_does_not_fit_its_call_gives_no_decision() {
     let cases = [

@@ -275,17 +275,19 @@ fn hold(log: &Path, patience: Duration) -> std::io::Result<Option<fs::File>> {
 /// response's `originalFile`, the whole file an `Edit` or `Write` changed, a `Read`'s file `content`
 /// and an image's `base64`, and a Bash `bashEditDiff`. A command's `stdout` and `stderr` each keep
 /// their last 40 lines, and those at most their last 64 KB. The hunks, errors and the rest stay.
-/// Returns whether it left anything out.
+/// Of a call on a secret-named file it leaves out the contents, [`secrets::leave_out_contents`]. Returns whether it left
+/// anything out.
 pub fn lighten(event: &mut serde_json::Value) -> bool {
     use serde_json::Value;
+    let mut left_out = secrets::leave_out_contents(event);
     let read = event.get("tool_name").and_then(Value::as_str) == Some("Read");
     let response = event
         .get_mut("tool_response")
         .and_then(Value::as_object_mut);
     let Some(response) = response else {
-        return false;
+        return left_out;
     };
-    let mut left_out = response.remove("originalFile").is_some();
+    left_out |= response.remove("originalFile").is_some();
     left_out |= response.remove("bashEditDiff").is_some();
     if read && let Some(file) = response.get_mut("file").and_then(Value::as_object_mut) {
         left_out |= file.remove("content").is_some();
@@ -394,7 +396,8 @@ pub fn staging_dir(log: &Path) -> PathBuf {
 }
 
 /// The migration's second step, with no lock: writes the lines of [`legacy_file`] into the migrated parts of their UTC
-/// days, `YYYY-MM-DD.migrated.jsonl`, by each line's `studio_received_ms`, each line [`lighten`]ed. A line with no time
+/// days, `YYYY-MM-DD.migrated.jsonl`, by each line's `studio_received_ms`, each line [`lighten`]ed; one
+/// that does not parse and names a secret-named file is left out. A line with no time
 /// goes with the line before it; those before the first dated line go to its day, or to `now`'s when none is dated.
 /// A line dated before the line before it also goes with that line, so the parts keep the old log's order.
 ///
@@ -428,10 +431,12 @@ pub fn split_legacy(log: &Path, now: u64) -> io::Result<()> {
             (None, Some(at)) => day = Some(at),
             _ => {}
         }
-        if let Some(event) = event.as_mut()
-            && lighten(event)
-        {
-            line = serde_json::to_vec(event)?;
+        if let Some(event) = event.as_mut() {
+            if lighten(event) {
+                line = serde_json::to_vec(event)?;
+            }
+        } else if secrets::unread_names(&String::from_utf8_lossy(&line)) {
+            continue;
         }
         line.push(b'\n');
         out.write_all(&line)?;
@@ -1118,10 +1123,7 @@ type Line = serde_json::Map<String, serde_json::Value>;
 // The patch reading copies `patched_file` in core/src/codex.rs, as the hook does not depend on core.
 // shortcut: a patch that changes several files is taken as touching its first.
 fn patched_file(patch: &str) -> Option<&str> {
-    patch.lines().find_map(|line| {
-        let line = line.trim_start().strip_prefix("*** ")?;
-        Some(line.split_once(" File: ")?.1.trim())
-    })
+    patch.lines().find_map(secrets::patched)
 }
 
 /// Makes `shaped` an `Edit` of `file`, a path from the folder `cwd` the call ran in.

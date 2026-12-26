@@ -2105,8 +2105,10 @@ impl Block {
             Cause::Call => {
                 // Codex adds description and sandbox_permissions only to the request (#1430).
                 let input_matches = match (harness, self.input["command"].as_str()) {
+                    // A patch of a secret-named file is logged as the files it names and how much of it was left out.
                     (crate::codex::CODEX, Some(command)) => {
                         call.input["command"].as_str() == Some(command)
+                            && call.input["studio_not_kept"] == self.input["studio_not_kept"]
                     }
                     _ => self.input == call.input,
                 };

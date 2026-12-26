@@ -4,6 +4,7 @@ mod agents;
 mod agy;
 mod answer;
 mod common;
+mod contents;
 mod data_folder;
 mod deadline;
 mod harness_trees;
