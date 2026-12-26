@@ -1206,6 +1206,7 @@ fn the_part_budget_cuts_each_repository_shape() {
     );
     let manifest = |dir: &str| (format!("{dir}/package.json"), "{}\n");
     let main_go = |dir: &str| (format!("{dir}/main.go"), "package main\n");
+    let project = |file: &str| (file.to_string(), "<Project/>\n");
     let many = |n: usize,
                 f: &dyn Fn(usize) -> Vec<(String, &'static str)>|
      -> Vec<(String, &'static str)> { (0..n).flat_map(f).collect() };
@@ -1828,6 +1829,71 @@ fn the_part_budget_cuts_each_repository_shape() {
         "a repository whose code all sits in an example folder is still split",
         files(&[code("src/demos/a", 2), code("src/demos/b", 3)]),
         vec![named("A", &["src/demos/a/"]), named("B", &["src/demos/b/"])],
+    ));
+    rows.push((
+        "each .NET project under src/ is a part, however small and whatever its extension's case, and src/ keeps the rest",
+        files(&[
+            code("src/Api", 1),
+            code("src/Bus", 1),
+            code("src/Jobs", 1),
+            code("src/Old", 1),
+            code("src/Shared", 1),
+            vec![
+                project("src/Api/Api.csproj"),
+                project("src/Bus/Bus.fsproj"),
+                project("src/Jobs/Jobs.vbproj"),
+                project("src/Old/OLD.CSPROJ"),
+            ],
+        ]),
+        vec![
+            named("Api", &["src/Api/"]),
+            named("Bus", &["src/Bus/"]),
+            named("Jobs", &["src/Jobs/"]),
+            named("Old", &["src/Old/"]),
+            named("Src", &["src/Shared/"]),
+        ],
+    ));
+    rows.push((
+        "of .NET projects inside one another the innermost is the part, and the outer ones' own code joins src/; one of tests alone takes nothing",
+        files(&[
+            code("src/App", 1),
+            code("src/App/Plugins", 1),
+            code("src/App/Plugins/Mail", 1),
+            code("src/Bus", 1),
+            code("src/Bus/tests", 1),
+            vec![
+                project("src/App/App.csproj"),
+                project("src/App/Plugins/Plugins.csproj"),
+                project("src/App/Plugins/Mail/Mail.csproj"),
+                project("src/Bus/Bus.csproj"),
+                project("src/Bus/tests/Bus.Tests.csproj"),
+            ],
+        ]),
+        vec![
+            named(
+                "Src",
+                &[
+                    "src/App/App.csproj",
+                    "src/App/Plugins/Plugins.csproj",
+                    "src/App/Plugins/f0.ts",
+                    "src/App/f0.ts",
+                ],
+            ),
+            named("Mail", &["src/App/Plugins/Mail/"]),
+            named("Bus", &["src/Bus/"]),
+        ],
+    ));
+    rows.push((
+        "a .NET project under a top-level folder of samples, whatever the name's case, declares nothing",
+        files(&[
+            code("lib/Core", 2),
+            code("Samples/Shop", 2),
+            vec![
+                project("lib/Core/Core.csproj"),
+                project("Samples/Shop/Shop.csproj"),
+            ],
+        ]),
+        vec![named("Core", &["lib/Core/"])],
     ));
     rows.push((
         "an unrecognised extension at the root and in a folder gives no part",

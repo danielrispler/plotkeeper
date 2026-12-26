@@ -1,9 +1,10 @@
 //! The free scan: a repository's first map proposed from its folders and build manifests, with no model (spec #753,
 //! "The free scan"). It lists the tracked files and reads only manifests and Go files, never an import.
 //!
-//! The rule is the part budget (`budget.rs`, #1403): declared boundaries (the members of a tracked workspace manifest and each
-//! folder holding a Go `package main`), the code of each top-level folder and the root's code are cut into parts by size; the scan
-//! reports the loose files (code or not) and tests no part owns, and lists the folders that look like reference copies.
+//! The rule is the part budget (`budget.rs`, #1403): declared boundaries (the members of a tracked workspace manifest, each folder
+//! holding a Go `package main` and each .NET project's folder), the code of each top-level folder and the root's code are cut into
+//! parts by size; the scan reports the loose files (code or not) and tests no part owns, and lists the folders that look like
+//! reference copies.
 
 mod budget;
 
@@ -20,7 +21,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
-    extract::{Repo, dotnet_reads_source, registry::EXTRACTORS},
+    extract::{Repo, dotnet_reads_source, folder_of, is_project_file, registry::EXTRACTORS},
     pattern::{covers, segment_matches},
 };
 
@@ -387,8 +388,28 @@ fn go_looks_away(file: &str) -> bool {
         .any(|e| e == "testdata" || e == "vendor" || e.starts_with(['_', '.']))
 }
 
-/// The declared boundaries: the members of a tracked workspace manifest and the folders of Go `main` packages, none inside
-/// another.
+/// The folders of `dirs` that hold a tracked .NET project file, none holding another, but not under a top-level folder placed off
+/// by name ([`OFF_NAMES`]).
+fn dotnet_projects(files: &[String], dirs: &BTreeSet<String>) -> Vec<String> {
+    let projects: BTreeSet<&str> = files
+        .iter()
+        .filter(|file| is_project_file(file))
+        .map(|file| folder_of(file))
+        .filter(|folder| dirs.contains(*folder))
+        .filter(|folder| {
+            let top = folder.split('/').next().unwrap_or("");
+            !OFF_NAMES.contains(&top.to_lowercase().as_str())
+        })
+        .collect();
+    projects
+        .iter()
+        .filter(|p| !projects.iter().any(|o| o != *p && under(o, p)))
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// The declared boundaries: the members of a tracked workspace manifest, the folders of Go `main` packages and those of .NET
+/// projects, none inside another: the outermost is kept, but the innermost of .NET projects.
 fn boundaries_of(root: &Path, files: &[String], pool: &[&str]) -> Vec<String> {
     let (include, exclude) = workspace_patterns(root, files);
     let dirs = folders_of(pool.iter().copied());
@@ -415,6 +436,7 @@ fn boundaries_of(root: &Path, files: &[String], pool: &[&str]) -> Vec<String> {
             declared.insert(format!("{dir}/"));
         }
     }
+    declared.extend(dotnet_projects(files, &dirs));
     declared
         .iter()
         .filter(|d| !declared.iter().any(|o| o != *d && under(d, o)))
