@@ -117,19 +117,19 @@ fn append() -> Result<(), Box<dyn Error>> {
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or(TREES_BUDGET, Duration::from_millis);
-    // A Codex `Stop`'s context size, read beside the trees and inside the same budget (#856).
+    // What a Codex line lacks and its rollout has, read beside the trees and inside the same budget (#856, #1670).
     let started = Instant::now();
-    let context = context_reader(&event);
+    let rollout = rollout_reader(&event);
     let (mut given_up, mut held) = (None, None);
     match trees(&mut event, data, timed.then_some(budget), &mut given_up) {
         Ok(lock) => held = lock,
         Err(e) => eprintln!("plotkeeper-hook: record the trees: {e}"),
     }
-    if let Some(read) = context {
+    if let Some((key, read)) = rollout {
         // A rollout that cannot be read in time adds nothing.
         let left = budget.saturating_sub(started.elapsed());
-        if let Ok(Some(tokens)) = read.recv_timeout(left) {
-            event.insert("context_tokens".into(), tokens.into());
+        if let Ok(Some(value)) = read.recv_timeout(left) {
+            event.insert(key.into(), value);
         }
     }
     // A lock that never comes must not hold the agent: the event is dropped, with a trace (#43,
@@ -165,18 +165,31 @@ fn append() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The thread reading the rollout of a Codex `Stop` for its context size (`studio_hook::rollout`), when
-/// `event` is one that names a rollout; a thread, since a file that never opens (a pipe) must not
-/// hold the line.
-fn context_reader(event: &Map<String, Value>) -> Option<mpsc::Receiver<Option<u64>>> {
+/// The thread reading the rollout of a Codex `Stop` for its context size, or of a command's end for its exit code
+/// (`studio_hook::rollout`), with the key its answer is logged under, when `event` is one that names a rollout; a thread,
+/// since a file that never opens (a pipe) must not hold the line.
+fn rollout_reader(
+    event: &Map<String, Value>,
+) -> Option<(&'static str, mpsc::Receiver<Option<Value>>)> {
+    use studio_hook::rollout::{context_tokens, exit_code};
     let text = |key: &str| event.get(key)?.as_str();
-    if text("studio_agent") != Some("codex") || text("hook_event_name") != Some("Stop") {
+    if text("studio_agent") != Some("codex") {
         return None;
     }
     let path = text("transcript_path")?.to_owned();
     let (done, read) = mpsc::channel();
-    thread::spawn(move || done.send(studio_hook::rollout::context_tokens(&path)).ok());
-    Some(read)
+    match text("hook_event_name")? {
+        "Stop" => {
+            thread::spawn(move || done.send(context_tokens(&path).map(Value::from)).ok());
+            Some(("context_tokens", read))
+        }
+        "PostToolUse" if text("tool_name") == Some("Bash") => {
+            let id = text("tool_use_id")?.to_owned();
+            thread::spawn(move || done.send(exit_code(&path, &id).map(Value::from)).ok());
+            Some(("exit_code", read))
+        }
+        _ => None,
+    }
 }
 
 /// What the thread recording the trees sends back: the event with its trees, and how `studio_hook::trees` ended.

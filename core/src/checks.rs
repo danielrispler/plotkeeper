@@ -105,9 +105,9 @@ pub(crate) struct Word {
 /// A statement before it is read: its words, and its joiners.
 pub(crate) struct Raw {
     pub words: Vec<Word>,
-    before: Option<Joiner>,
+    pub before: Option<Joiner>,
     after: Option<Joiner>,
-    group: usize,
+    pub group: usize,
     pub nesting: Nesting,
 }
 
@@ -657,8 +657,8 @@ impl Durations {
 pub enum Status {
     Passed,
     Failed,
-    /// It ran, but its exit code does not say whether it passed (a pipe), so it is never counted as
-    /// passed: **Not counted**.
+    /// It ran, but its exit code does not say whether it passed (a pipe) or is not known (#1670), so it is never
+    /// counted as passed: **Not counted**.
     Ran,
     /// It started and has no result yet: not ended, so neither passed nor failed.
     Running,
@@ -752,7 +752,7 @@ fn runs<'a>(row: &Row, list: &'a [String], home: &str) -> Vec<(&'a str, String, 
             Some(_) => (Status::Ran, None),
         }),
         (Some(Outcome::Succeeded), _) if counts.zero => Some((Status::Passed, Some(0))),
-        (Some(Outcome::Succeeded), _) => Some((Status::Ran, None)),
+        (Some(Outcome::Succeeded | Outcome::CodeUnknown), _) => Some((Status::Ran, None)),
         (Some(Outcome::Failed { exit_code }), true) if counts.failure => {
             Some((Status::Failed, *exit_code))
         }
@@ -880,7 +880,8 @@ pub struct Output {
 }
 
 /// Reads `row`'s output from the event log at `log`, through the ledger's offset: one seek and one
-/// read, with no scan. A failed command's output is in its `error`, after its exit code's line.
+/// read, with no scan. A failed command's output is in its `error`, after its exit code's line, but Codex and agy have
+/// their own places for it.
 /// With no end event in the log, as when its day was deleted, the tail is empty.
 pub fn output(row: &Row, log: &Path) -> io::Result<Output> {
     Ok(logged_output(row, log)?.unwrap_or_else(|| Output {
@@ -894,8 +895,13 @@ pub(crate) fn logged_output(row: &Row, log: &Path) -> io::Result<Option<Output>>
     let Some(end) = row.details(log)?.end else {
         return Ok(None);
     };
-    let text = match end["error"].as_str() {
-        Some(error) => error.to_string(),
+    let said = match end["studio_agent"].as_str() {
+        Some("codex") => crate::codex::command_output(&end),
+        Some("agy") => crate::agy::command_output(&end),
+        _ => end["error"].as_str(),
+    };
+    let text = match said {
+        Some(text) => text.to_string(),
         None => ["stdout", "stderr"]
             .iter()
             .filter_map(|k| end["tool_response"][k].as_str())
