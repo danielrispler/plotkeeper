@@ -674,8 +674,8 @@ pub fn rows(
 // ---------------------------------------------------------------------------------------------------------------
 // The map's changes in git.
 
-use crate::map::{GIT_READ_LIMIT, default_ref, git};
-use studio_workbench::run::{self, RunError, run_until};
+use crate::map::{CheckFailed, checked_git, default_ref, git};
+use studio_workbench::run::RunError;
 
 /// An item the part sheet says is not yet ratified.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -748,20 +748,34 @@ impl MapRead {
     }
 }
 
-/// The map at `commit`. A `git show` that exits non-zero is either an answer (the commit has no map) or a failed read (an
-/// object out of reach), so the tree is asked which.
+/// The map at `commit`, for a caller that goes on without a read git did not answer.
 pub(crate) fn map_at(repo: &Path, commit: &str) -> MapRead {
-    let show = |args: &[&str]| run_until(run::git(repo).args(args), GIT_READ_LIMIT);
-    match show(&["show", &format!("{commit}:{}", system_map::MAP_FILE)]) {
-        Ok(out) => MapRead::Read(String::from_utf8_lossy(&out.stdout).trim_end().to_string()),
-        Err(RunError::Failed(_)) => {
-            match show(&["ls-tree", "--name-only", commit, "--", system_map::MAP_FILE]) {
-                Ok(out) if out.stdout.iter().all(u8::is_ascii_whitespace) => MapRead::Absent,
-                _ => MapRead::Unanswered,
-            }
-        }
-        Err(RunError::Start(_) | RunError::TimedOut(_)) => MapRead::Unanswered,
+    match checked_map_at(repo, commit) {
+        Ok(Some(text)) => MapRead::Read(text),
+        Ok(None) => MapRead::Absent,
+        Err(_) => MapRead::Unanswered,
     }
+}
+
+/// The text of the map at `commit`, none when it has no map. A `git show` that exits non-zero is either an answer (the commit has
+/// no map) or a failed read (an object out of reach), so the tree is asked which.
+pub(crate) fn checked_map_at(repo: &Path, commit: &str) -> Result<Option<String>, CheckFailed> {
+    let map = format!("{commit}:{}", system_map::MAP_FILE);
+    let failed = match checked_git(repo, commit, &["show", &map]) {
+        Ok(text) => return Ok(Some(text)),
+        Err(failed) => failed,
+    };
+    if let CheckFailed::Git {
+        error: RunError::Failed(_),
+        ..
+    } = &failed
+    {
+        let listed = ["ls-tree", "--name-only", commit, "--", system_map::MAP_FILE];
+        if checked_git(repo, commit, &listed)?.is_empty() {
+            return Ok(None);
+        }
+    }
+    Err(failed)
 }
 
 /// The changes cache's file in the data folder.

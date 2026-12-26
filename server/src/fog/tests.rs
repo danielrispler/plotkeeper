@@ -1461,3 +1461,87 @@ fn one_walk_over_a_map_changed_removed_added_again_and_changed_files_each_commit
         ]
     );
 }
+
+// ---- A failed git fails the whole walk (spec #1683): no landed commit loses its mist.
+
+impl Rig {
+    /// Takes the object `name` names out of the repository, so git fails to read it; calling what it returns puts it back.
+    fn lose(&self, name: &str) -> impl FnOnce() + use<> {
+        let sha = run(self.dir.path(), &["rev-parse", name]);
+        let (folder, file) = sha.split_at(2);
+        let object = self.dir.path().join(".git/objects").join(folder).join(file);
+        let kept = self.state.path().join(&sha);
+        std::fs::rename(&object, &kept).unwrap();
+        move || std::fs::rename(kept, object).unwrap()
+    }
+    /// Lands `files` as PR `pr`'s squash merge.
+    fn land(&self, pr: u64, files: &[(&str, &str)]) {
+        self.commit(files);
+        let subject = format!("Title (#{pr})");
+        run(
+            self.dir.path(),
+            &["commit", "-q", "--amend", "-m", &subject],
+        );
+    }
+}
+
+#[test]
+fn a_git_that_fails_on_one_landed_commit_files_nothing_and_the_next_walk_files_them_all() {
+    crate::isolated_home::set();
+    // Three PRs land; `lost` is what git cannot read. The second changes the map, so each side of it is a map of its own.
+    for (case, lost) in [
+        ("the changed files", "main~1^{tree}"),
+        ("the merge base", "main~3"),
+        ("the map at a landed commit", "main~1:system-map.json"),
+        ("the map at its parent", "main~2:system-map.json"),
+        ("the map on the default branch", "main:system-map.json"),
+    ] {
+        let rig = Rig::new();
+        rig.open();
+        let opened = rig.raw();
+        let named = |b: &str| BASE.replace(r#""name":"B""#, &format!(r#""name":"{b}""#));
+        rig.land(7, &[("a/x", "2"), ("system-map.json", &named("B1"))]);
+        rig.land(8, &[("b/x", "2"), ("system-map.json", &named("B2"))]);
+        rig.land(9, &[("c/x", "2"), ("system-map.json", &named("B3"))]);
+        // PR 7 has a review, so its merge is recorded, once every commit was read.
+        let review = crate::map_review::review_file(rig.state.path(), &rig.main, 7);
+        std::fs::create_dir_all(review.parent().unwrap()).unwrap();
+        std::fs::write(review, "{}").unwrap();
+        let recorded = || crate::map_drift::merged_reviews(&rig.main).into_keys();
+        let walk = || refresh(Path::new(&rig.main), &rig.file(), &rig.main, false);
+
+        let restore = rig.lose(lost);
+        for _ in 0..2 {
+            assert!(
+                walk().is_err(),
+                "{case}: the walk says it read every commit"
+            );
+            assert_eq!(rig.raw(), opened, "{case}: mist or the mark");
+            assert_eq!(recorded().count(), 0, "{case}: a merge was recorded");
+        }
+        restore();
+        for _ in 0..2 {
+            walk().unwrap();
+            let filed = rig.raw();
+            assert_eq!(filed.processed, Some(rig.head()), "{case}");
+            for (part, pr) in [("a", 7), ("c", 9)] {
+                let prs: Vec<_> = filed.parts[part].iter().map(|e| e.pr).collect();
+                assert_eq!(prs, [Some(pr)], "{case}: {part}");
+            }
+            let b: Vec<_> = filed.parts["b"].iter().map(|e| e.pr).collect();
+            assert_eq!(b, [Some(7), Some(8), Some(9)], "{case}");
+            assert_eq!(recorded().collect::<Vec<_>>(), [7], "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_tip_with_no_common_ancestor_walks_nothing_and_moves_the_mark() {
+    let rig = Rig::new();
+    rig.open();
+    run(rig.dir.path(), &["checkout", "-q", "--orphan", "other"]);
+    rig.commit(&[("a/x", "2")]);
+    run(rig.dir.path(), &["branch", "-q", "-M", "main"]);
+    assert_eq!(rig.fog(), strengths(&[]));
+    assert_eq!(rig.raw().processed, Some(rig.head()));
+}

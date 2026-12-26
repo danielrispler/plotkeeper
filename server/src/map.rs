@@ -322,29 +322,91 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
 }
 
+/// Why the check of what landed (spec #1683) did not end: nothing it found is kept, and the next check does it all again.
+#[derive(Debug)]
+pub enum CheckFailed {
+    /// Git did not answer a read: its arguments, the commit or ref it was of, and what went wrong.
+    Git {
+        read: Vec<String>,
+        of: String,
+        error: RunError,
+    },
+    /// What the check found could not be saved, with the reason.
+    Save(String),
+}
+
+impl std::fmt::Display for CheckFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CheckFailed::Git { read, error, .. } => write!(f, "git {}: {error}", read.join(" ")),
+            CheckFailed::Save(why) => write!(f, "not saved: {why}"),
+        }
+    }
+}
+
+/// [`git`] for the check of what landed, which must tell a git that failed from an answer; `of` is the commit or ref the read is of.
+pub(crate) fn checked_git(repo: &Path, of: &str, args: &[&str]) -> Result<String, CheckFailed> {
+    let out = run_until(run::git(repo).args(args), GIT_READ_LIMIT);
+    out.map(|out| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+        .map_err(|error| CheckFailed::Git {
+            read: args.iter().map(ToString::to_string).collect(),
+            of: of.to_string(),
+            error,
+        })
+}
+
+/// [`checked_git`] for a question git answers "no" by its exit code 1: none then.
+pub(crate) fn asked_git(
+    repo: &Path,
+    of: &str,
+    args: &[&str],
+) -> Result<Option<String>, CheckFailed> {
+    match checked_git(repo, of, args) {
+        Ok(said) => Ok(Some(said)),
+        Err(CheckFailed::Git {
+            error: RunError::Failed(out),
+            ..
+        }) if out.status.code() == Some(1) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+/// Whether `repo` is a shallow clone, whose history stops at a commit git shows with no parent.
+pub(crate) fn is_shallow(repo: &Path) -> bool {
+    git(repo, &["rev-parse", "--is-shallow-repository"]).is_ok_and(|said| said == "true")
+}
+
 /// The ref the map is read from, and a note when it is not `origin`'s: `origin/HEAD`'s target, else the local `main` or
 /// `master`, else none.
 pub fn default_ref(repo: &Path) -> Option<(String, Option<String>)> {
-    if let Ok(head) = git(
-        repo,
-        &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"],
-    ) && !head.is_empty()
-    {
-        return Some((head, None));
+    default_ref_by(&|args| Ok::<_, std::convert::Infallible>(git(repo, args).ok()))
+        .ok()
+        .flatten()
+}
+
+/// [`default_ref`] for the check of what landed: a git that did not answer is a failure, not "none".
+pub(crate) fn checked_default_ref(
+    repo: &Path,
+) -> Result<Option<(String, Option<String>)>, CheckFailed> {
+    default_ref_by(&|args| asked_git(repo, args.last().unwrap_or(&""), args))
+}
+
+/// [`default_ref`], asking git by `ask`: none for git's "no".
+fn default_ref_by<E>(
+    ask: &impl Fn(&[&str]) -> Result<Option<String>, E>,
+) -> Result<Option<(String, Option<String>)>, E> {
+    let head = ask(&["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"])?;
+    if let Some(head) = head.filter(|head| !head.is_empty()) {
+        return Ok(Some((head, None)));
     }
-    ["main", "master"].into_iter().find_map(|name| {
-        git(
-            repo,
-            &["rev-parse", "--verify", "-q", &format!("refs/heads/{name}")],
-        )
-        .ok()?;
-        Some((
-            name.to_string(),
-            Some(format!(
-                "origin/HEAD is not set, so this is the local {name}"
-            )),
-        ))
-    })
+    for name in ["main", "master"] {
+        let local = format!("refs/heads/{name}");
+        if ask(&["rev-parse", "--verify", "-q", &local])?.is_some() {
+            let note = format!("origin/HEAD is not set, so this is the local {name}");
+            return Ok(Some((name.to_string(), Some(note))));
+        }
+    }
+    Ok(None)
 }
 
 /// Where `head`, an open PR's, left the default branch ([`default_ref`]), else why that cannot be told.
@@ -354,16 +416,13 @@ pub(crate) fn branch_base(repo: &Path, head: &str) -> Result<String, String> {
     match run_until(base.args(["merge-base", &reference, head]), GIT_READ_LIMIT) {
         Ok(out) => Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string()),
         // git's answer for two commits with none in common; a commit it does not have is another code.
-        Err(RunError::Failed(out)) if out.status.code() == Some(1) => {
-            let shallow = git(repo, &["rev-parse", "--is-shallow-repository"]);
-            Err(if shallow.is_ok_and(|said| said == "true") {
-                format!(
-                    "This clone is shallow: its history does not reach back to where the PR left {reference}. `git fetch --unshallow` gets the rest."
-                )
-            } else {
-                format!("The PR and {reference} have no commit in common.")
-            })
-        }
+        Err(RunError::Failed(out)) if out.status.code() == Some(1) => Err(if is_shallow(repo) {
+            format!(
+                "This clone is shallow: its history does not reach back to where the PR left {reference}. `git fetch --unshallow` gets the rest."
+            )
+        } else {
+            format!("The PR and {reference} have no commit in common.")
+        }),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -371,13 +430,17 @@ pub(crate) fn branch_base(repo: &Path, head: &str) -> Result<String, String> {
 /// [`default_ref`], with the local branch of the same name when it is `origin`'s (`origin/main`: `refs/heads/main`, which may not
 /// exist).
 pub(crate) fn default_refs(repo: &Path) -> Option<(String, Option<String>)> {
-    let (reference, note) = default_ref(repo)?;
+    default_ref(repo).map(with_local)
+}
+
+/// A [`default_ref`], with the local branch [`default_refs`] gives it.
+fn with_local((reference, note): (String, Option<String>)) -> (String, Option<String>) {
     let local = note
         .is_none()
         .then(|| reference.split_once('/'))
         .flatten()
         .map(|(_, name)| format!("refs/heads/{name}"));
-    Some((reference, local))
+    (reference, local)
 }
 
 /// The ref fog and This week walk (#1377): the local default branch when it holds `origin`'s tip (equal or ahead), so a local
@@ -390,6 +453,26 @@ pub(crate) fn walked_ref(repo: &Path) -> Option<String> {
     };
     let holds_origin = git(repo, &["merge-base", "--is-ancestor", &reference, &local]).is_ok();
     Some(if holds_origin { local } else { reference })
+}
+
+/// [`walked_ref`] for the check of what landed: a git that did not answer is a failure, not another ref.
+pub(crate) fn checked_walked_ref(repo: &Path) -> Result<Option<String>, CheckFailed> {
+    let Some((reference, local)) = checked_default_ref(repo)?.map(with_local) else {
+        return Ok(None);
+    };
+    let Some(local) = local else {
+        return Ok(Some(reference));
+    };
+    let holds_origin = ["merge-base", "--is-ancestor", &reference, &local];
+    match asked_git(repo, &local, &holds_origin) {
+        Ok(Some(_)) => Ok(Some(local)),
+        Ok(None) => Ok(Some(reference)),
+        // A local branch that is not there is an answer too, which git gives as a failure.
+        Err(why) => match asked_git(repo, &local, &["rev-parse", "--verify", "-q", &local])? {
+            Some(_) => Err(why),
+            None => Ok(Some(reference)),
+        },
+    }
 }
 
 /// Reads `repo`'s map, with no user state yet, from the first source that has one (#753, "Reading the map"):
