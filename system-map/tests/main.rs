@@ -11,6 +11,7 @@ mod facts;
 mod go;
 mod imports;
 mod java;
+mod kotlin;
 mod laws;
 mod map_file;
 mod ownership;
