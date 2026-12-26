@@ -215,6 +215,7 @@ pub struct EraseFacts {
 pub fn erase_session(app: &App, id: &str) -> Result<(), String> {
     let read = read_others(app, id);
     let mut files = app.session_files();
+    let open = app.core().selection().is_some();
     let deleted = begin(app, &mut files, id, &read).map(|mut deletion| {
         let failed = finish(app, &mut files, &mut deletion);
         let this = (deletion.id.clone(), deletion.at);
@@ -224,6 +225,12 @@ pub fn erase_session(app: &App, id: &str) -> Result<(), String> {
         (failed, this)
     });
     drop(files);
+    let selected = crate::selected(app);
+    if open && selected.is_null() {
+        // The page closes its panel. The read loop sends only what differs from what it sent, and it doesn't know what a page
+        // opened since.
+        app.events.emit("selected", selected);
+    }
     app.list_changed();
     let deleted = deleted.map(|(mut failed, (id, at))| {
         failed.extend(cut_states(app, |deletion| deletion.is(&id, at)));

@@ -332,3 +332,17 @@ pub(crate) fn one_id_met_again(hidden: bool) -> Folder {
 pub(crate) fn hide(id: &str, at: u64) -> Value {
     line(id, "StudioDelete", at, json!({}))
 }
+
+/// Keeps what the server sends the page.
+#[derive(Default)]
+pub(crate) struct Sent(pub(crate) Mutex<Vec<(String, Value)>>);
+
+impl studio_server::Sink for Sent {
+    fn emit(&self, name: &str, payload: Value) {
+        self.0.lock().unwrap().push((name.into(), payload));
+    }
+    fn focused(&self) -> bool {
+        false
+    }
+    fn replayed(&self) {}
+}
