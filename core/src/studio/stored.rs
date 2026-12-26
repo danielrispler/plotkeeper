@@ -19,6 +19,15 @@ pub struct StoredSession {
     conversation: Option<agy::Conversation>,
 }
 
+/// What an ended session out of memory tells the estimates of those that work on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredWork {
+    /// Its own id: one that came back is in memory too, and memory's copy counts.
+    pub id: String,
+    pub started_at: u64,
+    pub work: Work,
+}
+
 impl StoredSession {
     pub fn session(&self) -> &Session {
         &self.session
@@ -61,6 +70,60 @@ pub fn line_session(line: &str) -> Option<String> {
 }
 
 impl Studio {
+    /// Session `id`'s row in memory, by any of its ids; `None` for one in its file, also while it is in the viewing slot.
+    pub fn in_memory(&self, id: &str) -> Option<&Session> {
+        self.sessions
+            .get(self.rows.get(id).map_or(id, String::as_str))
+    }
+
+    /// The stored session in the viewing slot, which Daniel has open.
+    pub fn in_slot(&self) -> Option<&Session> {
+        self.slot.as_ref().map(StoredSession::session)
+    }
+
+    /// Opens `stored` in the viewing slot, in place of the one there, and selects it. It is in no list and not in the
+    /// saved state, and the next selection drops it.
+    pub fn view_stored(&mut self, stored: StoredSession) {
+        let id = stored.session.agent.id.clone();
+        self.slot = Some(stored);
+        self.select(&id);
+    }
+
+    /// Moves the session `id`, its own id, from the viewing slot to memory. Returns whether it was there.
+    pub fn slot_comes_back(&mut self, id: &str) -> bool {
+        let stored = self.slot.take_if(|s| s.session.agent.id == id);
+        let there = stored.is_some();
+        if let Some(stored) = stored {
+            self.come_back(stored);
+        }
+        there
+    }
+
+    /// The sessions in memory and the one in the viewing slot.
+    pub(super) fn known(&self) -> impl Iterator<Item = &Session> {
+        self.sessions.values().chain(self.in_slot())
+    }
+
+    pub(super) fn known_mut(&mut self) -> impl Iterator<Item = &mut Session> {
+        let slot = self.slot.as_mut().map(StoredSession::session_mut);
+        self.sessions.values_mut().chain(slot)
+    }
+
+    /// `Studio::session`, to change.
+    pub(super) fn session_mut(&mut self, id: &str) -> Option<&mut Session> {
+        let own = self.session(id)?.agent.id.clone();
+        self.known_mut().find(|s| s.agent.id == own)
+    }
+
+    /// Keeps the work of every ended session out of memory, in place of what it had, for the estimates.
+    pub fn keep_stored_work(&mut self, work: Vec<StoredWork>) {
+        self.stored_work = work;
+    }
+
+    pub fn stored_work(&self) -> &[StoredWork] {
+        &self.stored_work
+    }
+
     /// The sessions that may leave memory, by their own ids: ended or hidden ones whose last event came before `before`,
     /// but the one open on the page, one in a turn and one with something pending. A turn whose files are still to be found
     /// is of the last 7 days, so a caller that asks for older sessions meets none.

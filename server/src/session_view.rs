@@ -1,6 +1,7 @@
 //! The session view's commands: the list, the selection, the subagent log, the brief and its risk notes (spec #720).
 
 use super::*;
+use std::cmp::Reverse;
 
 // The session view's commands.
 
@@ -55,10 +56,223 @@ pub fn hidden_session(session: &Session) -> serde_json::Value {
     })
 }
 
+/// The sessions a view of History holds.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryView {
+    /// The ended and the cleared ones.
+    Ended,
+    /// The hidden ones.
+    Hidden,
+}
+
+/// One session of History, in memory or in a file of its own (#1530).
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct HistoryRow {
+    pub id: String,
+    /// What the page calls it.
+    pub name: String,
+    pub project: String,
+    /// The folder it worked in last.
+    pub folder: String,
+    pub branch: Option<String>,
+    pub agent: String,
+    pub last_event_at: u64,
+    /// How many turns it has.
+    pub turns: usize,
+    pub hidden: bool,
+    /// Whether an unhide puts it in History, not in the list.
+    pub in_history: bool,
+    /// Its file is damaged, or a newer plotkeeper's, so it can't be opened.
+    pub unreadable: bool,
+}
+
+/// How many sessions each view of History holds: the page's "History · N" and "Hidden · N".
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
+pub struct HistoryCounts {
+    pub history: usize,
+    pub hidden: usize,
+}
+
+/// One page of a view of History, newest first.
+#[derive(Debug, serde::Serialize)]
+pub struct SessionHistory {
+    pub rows: Vec<HistoryRow>,
+    /// Whether rows come after these.
+    pub more: bool,
+    #[serde(flatten)]
+    pub counts: HistoryCounts,
+}
+
+/// Where a page of History goes on: after its last row.
+#[derive(Debug, serde::Deserialize)]
+pub struct HistoryPlace {
+    pub last_event_at: u64,
+    pub id: String,
+}
+
+/// How many rows a page of History has at most.
+const HISTORY_PAGE: usize = 100;
+
+/// A session a view of History holds: in memory, or stored, with whether its file is damaged.
+enum Kept<'a> {
+    Memory(&'a Session),
+    Stored(&'a session_files::Summary, bool),
+}
+
+/// The sessions of both views, in no order: memory's, then the stored ones memory has none of.
+fn kept<'a>(files: &'a SessionFiles, studio: &'a Studio) -> impl Iterator<Item = Kept<'a>> {
+    let listed = (studio.sessions().into_iter()).filter(|s| s.has_ended() || s.off_list);
+    (listed.chain(studio.hidden_sessions()).map(Kept::Memory)).chain(
+        files
+            .beside(studio)
+            .map(|(s, damaged)| Kept::Stored(s, damaged)),
+    )
+}
+
+impl Kept<'_> {
+    fn view(&self) -> HistoryView {
+        let hidden = match self {
+            Kept::Memory(session) => session.is_deleted(),
+            Kept::Stored(summary, _) => summary.hidden,
+        };
+        if hidden {
+            HistoryView::Hidden
+        } else {
+            HistoryView::Ended
+        }
+    }
+
+    fn has_id(&self, id: &str) -> bool {
+        match self {
+            Kept::Memory(session) => session.agent.id == id,
+            Kept::Stored(summary, _) => summary.ids.iter().any(|own| own == id),
+        }
+    }
+
+    fn row(&self) -> HistoryRow {
+        let hidden = self.view() == HistoryView::Hidden;
+        match self {
+            Kept::Memory(session) => HistoryRow {
+                id: session.agent.id.clone(),
+                name: session_files::shown_name(session),
+                project: session.project.clone(),
+                folder: session.cwd.clone(),
+                branch: session_files::shown_branch(session).cloned(),
+                agent: session.capabilities.agent.into(),
+                last_event_at: session.agent.last_event_at,
+                turns: session.turns.len(),
+                hidden,
+                in_history: session.has_ended() || session.off_list,
+                unreadable: false,
+            },
+            Kept::Stored(summary, damaged) => HistoryRow {
+                id: summary.id().into(),
+                name: summary.name.clone(),
+                project: summary.project.clone(),
+                folder: summary.folder.clone(),
+                branch: summary.branch.clone(),
+                agent: summary.agent.clone(),
+                last_event_at: summary.last_event_at,
+                turns: summary.turns,
+                hidden,
+                in_history: summary.ended || summary.off_list,
+                unreadable: *damaged,
+            },
+        }
+    }
+}
+
+impl HistoryCounts {
+    fn of(files: &SessionFiles, studio: &Studio) -> Self {
+        let mut counts = Self::default();
+        for session in kept(files, studio) {
+            match session.view() {
+                HistoryView::Ended => counts.history += 1,
+                HistoryView::Hidden => counts.hidden += 1,
+            }
+        }
+        counts
+    }
+}
+
+/// How many sessions each view of History holds, as the page is sent them when they change.
+pub fn history_counts(app: &App) -> HistoryCounts {
+    let files = app.session_files();
+    HistoryCounts::of(&files, &app.core())
+}
+
+impl HistoryRow {
+    /// Whether the row's name, its project's name or its branch holds `needle`, which is in lower case.
+    fn matches(&self, needle: &str) -> bool {
+        let project = self.project.split('/').rfind(|part| !part.is_empty());
+        let fields = [
+            &self.name,
+            project.unwrap_or("~"),
+            self.branch.as_deref().unwrap_or_default(),
+        ];
+        needle.is_empty()
+            || fields
+                .iter()
+                .any(|field| field.to_lowercase().contains(needle))
+    }
+}
+
+/// The rows of `view` that `query` matches, newest first by their last event, at most [`HISTORY_PAGE`] of them, after the row
+/// at `before`, if any. A stored session is not loaded (#1530).
+pub fn session_history(
+    app: &App,
+    query: &str,
+    view: HistoryView,
+    before: Option<&HistoryPlace>,
+) -> SessionHistory {
+    let needle = query.trim().to_lowercase();
+    let files = app.session_files();
+    let studio = app.core();
+    let counts = HistoryCounts::of(&files, &studio);
+    let mut rows: Vec<HistoryRow> = kept(&files, &studio)
+        .filter(|session| session.view() == view)
+        .map(|session| session.row())
+        .collect();
+    drop(studio);
+    drop(files);
+    let after = before.map(|place| (Reverse(place.last_event_at), place.id.as_str()));
+    rows.retain(|row| {
+        after.is_none_or(|after| (Reverse(row.last_event_at), row.id.as_str()) > after)
+            && row.matches(&needle)
+    });
+    rows.sort_by(|a, b| (Reverse(a.last_event_at), &a.id).cmp(&(Reverse(b.last_event_at), &b.id)));
+    let more = rows.len() > HISTORY_PAGE;
+    rows.truncate(HISTORY_PAGE);
+    SessionHistory { rows, more, counts }
+}
+
+/// The row of session `id`, any of its ids, in the view that holds it; `None` for one in no view. What memory has of a session
+/// goes before its damaged file.
+pub fn history_row(app: &App, id: &str) -> Option<HistoryRow> {
+    let files = app.session_files();
+    let studio = app.core();
+    let own = studio.in_memory(id).map_or(id, |s| s.agent.id.as_str());
+    let found = kept(&files, &studio).find(|session| session.has_id(own));
+    let row = found.map(|session| session.row());
+    drop(studio);
+    drop(files);
+    row
+}
+
 /// Daniel clicked session `id`'s row, or, with no `id`, went back to the bare map; returns the selection,
 /// which no longer names a subagent, and is `null` with none selected. While summaries are written on open, opening a
 /// session writes its behaviour lines (#1019, D4), on its queue.
-pub fn select(app: &App, id: Option<String>) -> serde_json::Value {
+///
+/// A stored session is opened from its file, and its task looked up as a listed one's is. When its file can't be read, that is
+/// the error and the selection stays (#1530).
+pub fn select(app: &Arc<App>, id: Option<String>) -> Result<serde_json::Value, String> {
+    let known = |id: &String| app.core().session(id).is_some();
+    if let Some(id) = id.as_ref().filter(|id| !known(id))
+        && app.session_files().open_in_slot(app, id)?
+    {
+        refresh_landed(app, Some(id.clone()));
+    }
     let mut studio = app.core();
     match &id {
         Some(id) => studio.select(id),
@@ -69,7 +283,7 @@ pub fn select(app: &App, id: Option<String>) -> serde_json::Value {
     if let Some(id) = id {
         app.writing.selected(&id);
     }
-    shown
+    Ok(shown)
 }
 
 /// Daniel opened subagent `agent_id`'s line; returns the selection, which names it. The card store
@@ -157,7 +371,8 @@ pub fn rename(id: String, name: String) -> Result<(), String> {
 
 /// Daniel hid session `id` (the page's Hide): a `StudioDelete` line in the event log, which hides its row now and
 /// after a restart, and puts it in the Hidden view ([`hidden_sessions`]).
-pub fn delete_session(id: String) -> Result<(), String> {
+pub fn delete_session(app: &App, id: String) -> Result<(), String> {
+    app.session_files().changeable(app, &id)?;
     append(&[serde_json::json!({
         "session_id": id,
         "hook_event_name": studio_core::DELETE,
@@ -166,8 +381,10 @@ pub fn delete_session(id: String) -> Result<(), String> {
 }
 
 /// Daniel unhid session `id` (#1536): a `StudioUnhide` line in the event log, which puts it back in the list or in History,
-/// by its state, now and after a restart.
-pub fn unhide_session(id: String) -> Result<(), String> {
+/// by its state, now and after a restart. The line brings a stored one back to memory, and the next cleanup writes its file
+/// again (#1530).
+pub fn unhide_session(app: &App, id: String) -> Result<(), String> {
+    app.session_files().changeable(app, &id)?;
     append(&[serde_json::json!({
         "session_id": id,
         "hook_event_name": studio_core::UNHIDE,

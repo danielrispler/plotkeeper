@@ -10,7 +10,7 @@ mod turn_files;
 
 pub(crate) use roots::Roots;
 pub use selection::Selection;
-pub use stored::{StoredSession, line_session};
+pub use stored::{StoredSession, StoredWork, line_session};
 pub use tasks::{BranchQuery, TaskFacts, TaskQuery};
 
 use crate::{
@@ -107,6 +107,12 @@ pub struct Studio {
     /// What the `Stop`s of turns whose files `turn_diffs` gave up on held, until `released` takes it (spec #967).
     #[serde(skip)]
     pub(crate) released: Vec<Output>,
+    /// The viewing slot: the one session out of memory that Daniel has open (`Studio::view_stored`, #1530).
+    #[serde(skip)]
+    pub(crate) slot: Option<StoredSession>,
+    /// The work of the sessions out of memory (`Studio::keep_stored_work`).
+    #[serde(skip)]
+    pub(crate) stored_work: Vec<StoredWork>,
 }
 
 impl Studio {
@@ -187,7 +193,8 @@ impl Studio {
     /// transcript may not exist before. Returns whether any session's transcript changed.
     pub fn follow_transcripts(&mut self, mut log: impl FnMut(String)) -> bool {
         let mut changed = false;
-        for session in self.sessions.values_mut() {
+        let slot = self.slot.as_mut().map(StoredSession::session_mut);
+        for session in self.sessions.values_mut().chain(slot) {
             let shown = self.selected.as_ref() == Some(&session.agent.id);
             // shortcut: after a `/clear` the row keeps its old step, so the new transcript may read as
             // gone for one poll (one stderr line); track a step per transcript if that shows.
@@ -236,7 +243,8 @@ impl Studio {
     /// with none uses the default list. Every turn's checks are read again against them.
     pub fn set_check_lists(&mut self, projects: impl IntoIterator<Item = (String, Vec<String>)>) {
         self.check_lists.set(projects);
-        for session in self.sessions.values_mut() {
+        let slot = self.slot.as_mut().map(StoredSession::session_mut);
+        for session in self.sessions.values_mut().chain(slot) {
             let list = self.check_lists.of(&session.cwd);
             for turn in 0..session.turns.len() {
                 session.recheck(turn, list, &self.roots, &self.durations);
@@ -257,7 +265,7 @@ impl Studio {
     /// The whole final reply of turn `index` of session `session_id` (danielrispler/Falinks#574), which the rail shows
     /// folded; `None` when there is no such turn.
     pub fn turn_reply(&self, session_id: &str, index: usize) -> Option<String> {
-        let turn = self.sessions.get(session_id)?.turns.get(index)?;
+        let turn = self.session(session_id)?.turns.get(index)?;
         Some(turn.reply.clone())
     }
 

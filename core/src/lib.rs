@@ -56,7 +56,7 @@ pub use session::{
     prompt_text,
 };
 pub use studio::{
-    BranchQuery, Selection, StoredSession, Studio, TaskFacts, TaskQuery, line_session,
+    BranchQuery, Selection, StoredSession, StoredWork, Studio, TaskFacts, TaskQuery, line_session,
 };
 pub use terminal::Terminal;
 pub use transcript::{Context, Cut, LogEntry, SubagentLog, SubagentLogFile, Transcript, cuts};

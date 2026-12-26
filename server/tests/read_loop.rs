@@ -500,7 +500,7 @@ fn a_finished_turn_is_seen_only_when_the_page_sees_its_session() {
     let (app, sink) = app(&log);
     let mut follower = Follower::start_at(&app, &log, NOW);
     follower.pass();
-    studio_server::select(&app, Some(FIRST.into()));
+    studio_server::select(&app, Some(FIRST.into())).unwrap();
     let mut file = std::fs::OpenOptions::new().append(true).open(&day).unwrap();
     writeln!(
         file,
