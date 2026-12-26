@@ -1,5 +1,5 @@
-// `npm run snap:all` (#1579): the browser it downloads, with a stand-in for the installer, and what it says and how it exits when the
-// browser fails it, with a DevTools address this test serves. No test here starts a browser or uses the network.
+// `npm run snap:all` (#1579): the browser it downloads, with a stand-in for the installer, how its folder is deleted, and what it says
+// and how it exits when the browser fails it, with a DevTools address this test serves. No test here starts a browser or uses the network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

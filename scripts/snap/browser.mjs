@@ -1,6 +1,7 @@
 // The browser `npm run snap:all` renders in: `chrome-headless-shell`, Chrome's own headless build, at one exact version, so every clone
 // and CI draw with the same one. The first call downloads it (about 100 MB) into plotkeeper's per-user cache folder, which every worktree
-// shares; later calls only give its path. `CHROME=<path>` skips all of this and names another browser.
+// shares; later calls only give its path. `CHROME=<path>` skips all of this and names another browser. `removeProfile` deletes the folder a
+// browser ran in, for the demo's tools too.
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -69,9 +70,9 @@ export async function browserPath({ chrome = process.env.CHROME, cache = cacheFo
 }
 
 /**
- * Deletes a browser's profile folder, and throws when it is still there after `tries`, about 9 s. A helper that outlives the browser can
- * write one more file into it meanwhile, and `rmSync`'s own `maxRetries` never looks again at what is in the folder (#1667).
- * It waits without a promise, since an exit handler can't wait for one.
+ * Deletes a browser's profile folder, or a folder that holds one, and throws when it is still there after `tries`, about 9 s. A helper that
+ * outlives the browser can write one more file into it meanwhile, and `rmSync`'s own `maxRetries` never looks again at what is in the
+ * folder (#1667). It waits without a promise, since an exit handler can't wait for one.
  * @param {string} profile
  */
 export function removeProfile(profile, tries = 10) {
