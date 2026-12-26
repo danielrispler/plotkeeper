@@ -1,7 +1,7 @@
 //! Times the replay of the real event log, as a launch runs it (danielrispler/plotkeeper#132): reading
 //! the lines, the core's replay with no root lookup, and with the shell's `git` lookup. It reads the log
 //! and prints times and counts, nothing of the log's content. Run it with
-//! `cargo run --release -p studio-understanding --example replay_time`.
+//! `sh scripts/check/muzzle.sh replay-time cargo run --release -p studio-understanding --example replay_time`.
 
 use std::{
     sync::atomic::{AtomicUsize, Ordering},

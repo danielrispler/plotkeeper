@@ -2,8 +2,8 @@
 //! the sessions named as arguments, or of every session when none is named, to stdout. Each event
 //! keeps its shape and loses its content (danielrispler/Falinks#369, "Further Notes", "Fixtures and Daniel's data").
 //!
-//!     cargo run -q -p studio-hook --example day_lines -- <the events folder> \
-//!         | cargo run -p studio-core --bin scrub -- <session-id>... > fixture.jsonl
+//!     sh scripts/check/muzzle.sh scrub sh -c 'cargo run -q -p studio-hook --example day_lines -- "<the events folder>" \
+//!         | cargo run -q -p studio-core --bin scrub -- <session-id>...' > fixture.jsonl
 
 use serde_json::{Map, Value};
 use std::fmt::Write as _;

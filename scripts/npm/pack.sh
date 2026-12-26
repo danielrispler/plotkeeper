@@ -40,7 +40,7 @@ export CC_x86_64_unknown_linux_musl=musl-gcc CC_aarch64_unknown_linux_musl=musl-
 
 npm run build
 for target in $targets; do
-  cargo build --locked --release --target "$target" -p studio-server -p studio-hook
+  sh scripts/check/muzzle.sh pack-npm cargo build --locked --release --target "$target" -p studio-server -p studio-hook
 done
 package=target/npm/plotkeeper-$platform
 rm -rf "$package"

@@ -4,6 +4,7 @@
 //! retry ran, the figures, and the arguments the calls ran with (the writer's and the retry's, then the claim check's, which
 //! runs at claude's own effort). `dry=1` builds the facts only, calls nothing and costs nothing.
 //!
+//!   sh scripts/check/muzzle.sh trial cargo build --release -p studio-understanding --example writer_bench
 //!   cargo run --release -p studio-understanding --example writer_bench -- catch-up repo=<repo> part=<id> fog=<c1,c2,...> \
 //!       out=<dir> label=<name> [effort=low] [model=opus] [entries=<json>] [briefs=<dir>] [dry=1]
 //!   cargo run --release -p studio-understanding --example writer_bench -- brief repo=<repo> pr=<n> head=<sha> \
