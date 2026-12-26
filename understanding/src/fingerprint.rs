@@ -616,7 +616,7 @@ pub(crate) fn git(folder: &Path, args: &[&str]) -> Option<Vec<u8>> {
 }
 
 /// The longest a read of a worktree may take.
-const GIT_LIMIT: Duration = Duration::from_secs(30);
+pub(crate) const GIT_LIMIT: Duration = Duration::from_secs(30);
 
 #[cfg(test)]
 mod tests {

@@ -8,7 +8,7 @@
 //!   are loose, unreferenced objects, which `git gc` prunes after two weeks (at once with
 //!   `--prune=now`); a ref keeps the tree and every blob it holds, so a turn's hunks stay readable.
 
-use crate::fingerprint::{git, is_own, names, reflog};
+use crate::fingerprint::{GIT_LIMIT, git, is_own, names, reflog};
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -64,9 +64,11 @@ pub fn numstat(root: &Path, start: &str, end: &str) -> Option<Vec<Numstat>> {
 }
 
 /// The files that differ between trees `start` and `end`, no two paired as a rename, each with whether its contents are
-/// kept. Those of a secret-named file are not. Nor are those of a deleted file where a secret-named one came or changed, or
-/// of a new file where one went: either may be the same text under another name. Older versions recorded the text of such
-/// files, so this goes by the names and not only by the stand-ins.
+/// kept. Those of a secret-named file are not. Nor are those of a file that may hold the same text under another name: a
+/// deleted one where a secret-named one came or changed, a new one where one went, and one whose newer side has the size of
+/// a secret-named file's older text, or its older side that of a newer one. Older versions recorded the text of such files,
+/// so this goes by the names and not only by the stand-ins.
+/// A limit: a file moved over or away and then edited in the same turn has another size, so its lines can show.
 fn changed_files(root: &Path, start: &str, end: &str) -> Option<HashMap<String, bool>> {
     let args = [
         "diff",
@@ -95,13 +97,76 @@ fn changed_files(root: &Path, start: &str, end: &str) -> Option<HashMap<String, 
         };
         came |= secret && status != "D";
         went |= secret && status == "D";
-        files.push((path, status, secret));
+        files.push((path, status, secret, older, newer));
     }
-    let kept = files.into_iter().map(|(path, status, secret)| {
-        let moved = came && status == "D" || went && status == "A";
+    let (secrets, ordinary): (Vec<_>, Vec<_>) =
+        files.iter().partition(|(_, _, secret, ..)| *secret);
+    let ids = |files: &[&(_, _, _, &str, &str)]| -> String {
+        let ids = files.iter().flat_map(|(.., older, newer)| [*older, *newer]);
+        ids.filter(|id| id.bytes().any(|b| b != b'0'))
+            .fold(String::new(), |ids, id| ids + id + "\n")
+    };
+    let secret_sizes = sizes(root, "--batch", &ids(&secrets))?;
+    let ordinary_sizes = if secret_sizes.is_empty() {
+        HashMap::new()
+    } else {
+        sizes(root, "--batch-check", &ids(&ordinary))?
+    };
+    let older_texts: HashSet<_> = (secrets.iter())
+        .filter_map(|(.., older, _)| secret_sizes.get(*older))
+        .collect();
+    let newer_texts: HashSet<_> = (secrets.iter())
+        .filter_map(|(.., newer)| secret_sizes.get(*newer))
+        .collect();
+    let as_long = |id: &str, texts: &HashSet<&u64>| {
+        (ordinary_sizes.get(id)).is_some_and(|size| texts.contains(size))
+    };
+    let kept = files.iter().map(|&(path, status, secret, older, newer)| {
+        let moved = came && status == "D"
+            || went && status == "A"
+            || as_long(newer, &older_texts)
+            || as_long(older, &newer_texts);
         (path.to_owned(), !secret && !moved)
     });
     Some(kept.collect())
+}
+
+/// The size of the text of each object in `ids`, a line each, with no entry for an empty or a missing one; a stand-in
+/// counts as the text it stands for. `how` is `--batch`, or `--batch-check` for objects known to be no stand-ins, whose
+/// text `git` then does not give.
+fn sizes(root: &Path, how: &str, ids: &str) -> Option<HashMap<String, u64>> {
+    let mut sizes = HashMap::new();
+    if ids.is_empty() {
+        return Some(sizes);
+    }
+    let mut command = run::git(root);
+    command.args(["cat-file", how]);
+    let out = run::run_until_with_input(&mut command, ids.as_bytes(), GIT_LIMIT).ok()?;
+    let mut rest = &out.stdout[..];
+    // `id type size`, then with `--batch` the text and a line break; a missing object's line ends in no size.
+    while let Some(end) = rest.iter().position(|b| *b == b'\n') {
+        let header = String::from_utf8_lossy(&rest[..end]).into_owned();
+        rest = &rest[end + 1..];
+        let mut fields = header.split(' ');
+        let (id, size) = (fields.next()?, fields.nth(1).and_then(|s| s.parse().ok()));
+        let Some(mut size) = size else { continue };
+        if how == "--batch" {
+            let text = rest.get(..usize::try_from(size).ok()?)?;
+            rest = rest.get(text.len() + 1..)?;
+            size = stood_for(text).unwrap_or(size);
+        }
+        if size > 0 {
+            sizes.insert(id.to_owned(), size);
+        }
+    }
+    Some(sizes)
+}
+
+/// The size of the text that `text` stands for, when it is a stand-in.
+fn stood_for(text: &[u8]) -> Option<u64> {
+    let text = std::str::from_utf8(text).ok()?;
+    let rest = text.strip_prefix(STAND_IN)?.strip_prefix("\nsize ")?;
+    rest.lines().next()?.parse().ok()
 }
 
 /// Whether the object `id` is a version of the file at `path` that a commit of a branch, a tag or `HEAD` has.

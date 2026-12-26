@@ -313,7 +313,7 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
         Change,
         &'static [(&'static str, bool)],
     );
-    let rows: [Row; 17] = [
+    let rows: [Row; 21] = [
         (
             "changed",
             |r| save(r, ".env.local", "K=before\n"),
@@ -391,6 +391,48 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
                 fs::rename(r.join(".env"), r.join("config/app.txt")).unwrap();
             },
             &[(".env", false), ("config", true), ("config/app.txt", false)],
+        ),
+        (
+            "a secret-named file renamed to an ordinary name and written again",
+            |r| save(r, ".env", "K=hidden\nL=2\nM=3\n"),
+            |r| {
+                fs::rename(r.join(".env"), r.join("config.txt")).unwrap();
+                save(r, ".env", "K=hidden too\n");
+            },
+            &[(".env", false), ("config.txt", false)],
+        ),
+        (
+            "a secret-named file moved over an ordinary one",
+            |r| {
+                save(r, ".env", "K=hidden\nL=2\nM=3\n");
+                save(r, "config.txt", "K=app\n");
+            },
+            |r| fs::rename(r.join(".env"), r.join("config.txt")).unwrap(),
+            &[(".env", false), ("config.txt", false)],
+        ),
+        (
+            "an ordinary file moved over a secret-named one and written again",
+            |r| {
+                save(r, "config.txt", "K=hidden\nL=2\nM=3\n");
+                save(r, ".env", "K=hidden too\n");
+            },
+            |r| {
+                fs::rename(r.join("config.txt"), r.join(".env")).unwrap();
+                save(r, "config.txt", "K=app\n");
+            },
+            &[(".env", false), ("config.txt", false)],
+        ),
+        (
+            "an ordinary file of another size changed beside a changed secret-named one",
+            |r| {
+                save(r, ".env.local", "K=hidden\n");
+                save(r, "app.txt", "K=1\n");
+            },
+            |r| {
+                save(r, ".env.local", "K=hidden too\n");
+                save(r, "app.txt", "K=1\nL=2\n");
+            },
+            &[(".env.local", false), ("app.txt", true)],
         ),
         (
             "ordinary files new and renamed beside a changed secret-named one",
