@@ -880,7 +880,8 @@ pub struct Output {
 }
 
 /// Reads `row`'s output from the event log at `log`, through the ledger's offset: one seek and one
-/// read, with no scan. A failed command's output is in its `error`, after its exit code's line, but for Codex's and agy's.
+/// read, with no scan. A failed command's output is in its `error`, after its exit code's line, but Codex and agy have
+/// their own places for it.
 /// With no end event in the log, as when its day was deleted, the tail is empty.
 pub fn output(row: &Row, log: &Path) -> io::Result<Output> {
     Ok(logged_output(row, log)?.unwrap_or_else(|| Output {
@@ -894,13 +895,12 @@ pub(crate) fn logged_output(row: &Row, log: &Path) -> io::Result<Option<Output>>
     let Some(end) = row.details(log)?.end else {
         return Ok(None);
     };
-    // agy sends an empty `error` with every end.
-    let error = end["error"].as_str().filter(|e| !e.is_empty());
-    let whole = error
-        // Codex's response is the output itself.
-        .or_else(|| end["tool_response"].as_str())
-        .or_else(|| end["result"].as_str().map(crate::agy::command_output));
-    let text = match whole {
+    let said = match end["studio_agent"].as_str() {
+        Some("codex") => crate::codex::command_output(&end),
+        Some("agy") => crate::agy::command_output(&end),
+        _ => end["error"].as_str(),
+    };
+    let text = match said {
         Some(text) => text.to_string(),
         None => ["stdout", "stderr"]
             .iter()

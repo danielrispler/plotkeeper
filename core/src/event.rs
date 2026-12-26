@@ -123,7 +123,7 @@ pub(crate) enum Happened {
     },
     /// A notice that the agent waits for input.
     IdlePrompt,
-    /// The files a command said were not there, as it named them: Codex's, for a command whose exit code is not known (#1588).
+    /// The files a command said were not there, as it named them: Codex's, whose exit code may not be known (#1588).
     NotFound(Vec<String>),
     /// The shell's line for a turn Daniel interrupted, by its prompt id (`crate::INTERRUPTED`).
     Interrupted,
@@ -144,7 +144,7 @@ pub(crate) enum Happened {
     TasksReported(Vec<(String, String)>),
     /// A failed command that ran and exited with a code.
     ExitedNonZero,
-    /// The exit code a failed command's error names.
+    /// The exit code of a failed command, when its agent names one.
     ExitCode(i32),
     /// The command ended, and nothing its agent sent says with what code: Codex's and agy's (#1670).
     CodeUnknown,

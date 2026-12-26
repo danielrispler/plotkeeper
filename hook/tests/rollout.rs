@@ -87,33 +87,11 @@ fn a_codex_stop_carries_the_latest_token_counts_input_tokens_as_the_context_size
     }
 }
 
-#[test]
-fn a_null_transcript_path_or_an_event_but_a_stop_adds_no_context_size() {
-    let home = scratch("rollout-null");
-    let path = home.join("rollout.jsonl");
-    fs::write(&path, count(777) + "\n").unwrap();
-    let mut post_tool = stop(&home, path.to_str().unwrap().into());
-    post_tool["hook_event_name"] = "PostToolUse".into();
-    let events = [stop(&home, Value::Null), post_tool];
-    for event in events {
-        let lines = logged(&home, &event);
-        let line = lines.last().unwrap();
-        assert!(line.get("context_tokens").is_none(), "{event}");
-    }
-    assert_eq!(
-        crate::common::logged_text(&studio_hook::event_log(&home))
-            .lines()
-            .count(),
-        2
-    );
-    fs::remove_dir_all(&home).ok();
-}
-
 const ENDS: &str = include_str!("../../core/tests/fixtures/codex/exit-codes/raw.jsonl");
 const LOGGED: &str = include_str!("../../core/tests/fixtures/codex/exit-codes/logged.jsonl");
 const RECORDS: &str = include_str!("../../core/tests/fixtures/codex/exit-codes/rollout.jsonl");
 
-/// The payload of a command's end, `line` of `ENDS`, in `home` with the session file at `rollout`.
+/// The payload of a command's end, `line` of `ENDS`, in `home` with its rollout at `rollout`.
 fn command_end(home: &Path, line: usize, rollout: &Path) -> Value {
     let mut event: Value = serde_json::from_str(ENDS.lines().nth(line).unwrap()).unwrap();
     event["cwd"] = home.to_str().unwrap().into();
@@ -122,7 +100,7 @@ fn command_end(home: &Path, line: usize, rollout: &Path) -> Value {
 }
 
 #[test]
-fn a_codex_commands_end_carries_the_exit_code_of_its_own_record_in_the_session_file() {
+fn a_codex_commands_end_carries_the_exit_code_of_its_own_record_in_the_rollout() {
     let codes: Vec<Value> = (LOGGED.lines())
         .map(|l| serde_json::from_str::<Value>(l).unwrap()["exit_code"].clone())
         .collect();
@@ -201,24 +179,27 @@ fn a_codex_commands_end_carries_the_exit_code_of_its_own_record_in_the_session_f
 }
 
 #[test]
-fn only_a_codex_commands_end_is_given_an_exit_code() {
-    let home = scratch("rollout-exit-others");
+fn a_codex_line_with_a_null_path_or_of_another_event_or_tool_is_given_nothing_from_the_rollout() {
+    let home = scratch("rollout-null");
     let path = home.join("rollout.jsonl");
-    fs::write(&path, RECORDS).unwrap();
+    fs::write(&path, format!("{RECORDS}{}\n", count(777))).unwrap();
+    let stop = stop(&home, path.to_str().unwrap().into());
     let end = command_end(&home, 0, &path);
-    let changed = |key: &str, value: Value| {
-        let mut event = end.clone();
+    let rows = [
+        (&stop, "transcript_path", Value::Null),
+        (&stop, "hook_event_name", "PostToolUse".into()),
+        (&end, "transcript_path", Value::Null),
+        (&end, "hook_event_name", "PreToolUse".into()),
+        (&end, "tool_name", "apply_patch".into()),
+        (&end, "tool_use_id", Value::Null),
+    ];
+    for (at, (event, key, value)) in rows.into_iter().enumerate() {
+        let mut event = event.clone();
         event[key] = value;
-        event
-    };
-    for event in [
-        changed("hook_event_name", "PreToolUse".into()),
-        changed("tool_name", "apply_patch".into()),
-        changed("transcript_path", Value::Null),
-        changed("tool_use_id", Value::Null),
-    ] {
         let lines = logged(&home, &event);
-        assert!(lines.last().unwrap().get("exit_code").is_none(), "{event}");
+        assert_eq!(lines.len(), at + 1);
+        assert!(lines[at].get("context_tokens").is_none(), "{event}");
+        assert!(lines[at].get("exit_code").is_none(), "{event}");
     }
     fs::remove_dir_all(&home).ok();
 }

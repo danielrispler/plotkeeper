@@ -202,6 +202,11 @@ fn returned(questions: &Value, response: &Value) -> Vec<crate::Answered> {
     replies.collect()
 }
 
+/// What the command whose end is `line` printed: Codex's response is the output itself.
+pub(crate) fn command_output(line: &Value) -> Option<&str> {
+    line["tool_response"].as_str()
+}
+
 fn adapt(raw: Raw) -> Event {
     let id = raw.tool_use_id.clone();
     let mut happened = Vec::new();

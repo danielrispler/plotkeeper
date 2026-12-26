@@ -381,11 +381,14 @@ fn exit_code(result: &str) -> Option<i32> {
     Some(code as i32)
 }
 
-/// What the command of `result` printed: all of `result` when agy marks no output in it.
-pub(crate) fn command_output(result: &str) -> &str {
-    result.split_once(OUTPUT).map_or(result, |(_, output)| {
-        output.trim_start_matches(['\r', '\n'])
-    })
+/// What the command whose end is `line` printed: all of its `result` when agy marks no output in it, and its `error` when
+/// it has no `result`.
+pub(crate) fn command_output(line: &Value) -> Option<&str> {
+    let Some(result) = line["result"].as_str() else {
+        return line["error"].as_str();
+    };
+    let output = result.split_once(OUTPUT).map(|(_, output)| output);
+    Some(output.map_or(result, |output| output.trim_start_matches(['\r', '\n'])))
 }
 
 /// The string fields of the object `value`.

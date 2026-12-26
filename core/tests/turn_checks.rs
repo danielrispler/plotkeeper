@@ -1018,21 +1018,84 @@ fn one_check(end: &str) -> (tempfile::TempDir, Studio, String) {
     (log, studio, id.to_owned())
 }
 
-/// #1670: Codex's exit code is the one the hook adds from its session file, agy's the one its `result` names before the
-/// command's own output. The page's row and Ask read the same code and the same last lines.
-#[test]
-fn a_codex_or_agy_check_ends_by_its_exit_code_and_its_row_and_ask_open_on_its_words() {
+/// The end of a real agy check with its `result` and `error` written over: a shape that no recorded run has.
+fn agy_said(result: &str, error: &str) -> String {
+    let mut end: Value = serde_json::from_str(AGY_ENDS.lines().next().unwrap()).unwrap();
+    end["result"] = result.into();
+    end["error"] = error.into();
+    end.to_string()
+}
+
+fn made_up_ends() -> Vec<End> {
+    let (failed, ran) = (CheckStatus::Failed, CheckStatus::Ran);
+    vec![
+        (
+            "agy, a minus code and no output",
+            agy_said("Command exited with code -1.\n", ""),
+            (failed, Some(-1)),
+            (
+                "Command exited with code -1.",
+                "Command exited with code -1.",
+            ),
+        ),
+        (
+            "agy, a Windows code over i32's",
+            agy_said(
+                "Command exited with code 3221225786.\r\n\r\nCommand output:\r\nx",
+                "",
+            ),
+            (failed, Some(-1_073_741_510)),
+            ("x", "x"),
+        ),
+        (
+            "agy, a code only in what the command printed",
+            agy_said(
+                "Command was terminated by signal or canceled.\n\nCommand output:\nexited with code 0",
+                "",
+            ),
+            (ran, None),
+            ("exited with code 0", "exited with code 0"),
+        ),
+        (
+            "agy, no number",
+            agy_said("Command exited with code unknown.", ""),
+            (ran, None),
+            (
+                "Command exited with code unknown.",
+                "Command exited with code unknown.",
+            ),
+        ),
+        (
+            "agy, an error beside a failing code",
+            agy_said(
+                "Command exited with code 2.\n\nCommand output:\nboom",
+                "exit status 2",
+            ),
+            (failed, Some(2)),
+            ("boom", "boom"),
+        ),
+    ]
+}
+
+/// An end, how its check ended, its exit code, and the first and the last line of its output.
+type End = (
+    &'static str,
+    String,
+    (CheckStatus, Option<i32>),
+    (&'static str, &'static str),
+);
+
+fn recorded_ends() -> Vec<End> {
     let codex: Vec<&str> = CODEX_ENDS.lines().collect();
     let agy: Vec<&str> = AGY_ENDS.lines().collect();
     let (failed, passed, ran) = (CheckStatus::Failed, CheckStatus::Passed, CheckStatus::Ran);
     let rerun = "error: test failed, to rerun pass `--lib`";
     let runner = "error: test failed, to rerun pass `-p studio-server --test runner`";
     let finished = "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.41s";
-    // Each end, how its check ended, its code, and the first and the last line of its output.
-    let rows = [
+    vec![
         (
             "Codex 0.179.0, failed",
-            codex[0],
+            codex[0].into(),
             (failed, Some(101)),
             (
                 "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s",
@@ -1041,13 +1104,13 @@ fn a_codex_or_agy_check_ends_by_its_exit_code_and_its_row_and_ask_open_on_its_wo
         ),
         (
             "Codex 0.180.0, passed",
-            codex[1],
+            codex[1].into(),
             (passed, Some(0)),
             (finished, finished),
         ),
         (
-            "Codex, no record in its session file",
-            codex[2],
+            "Codex, no record in its rollout",
+            codex[2].into(),
             (ran, None),
             (
                 "zsh:1: operation not permitted: cargo",
@@ -1056,35 +1119,48 @@ fn a_codex_or_agy_check_ends_by_its_exit_code_and_its_row_and_ask_open_on_its_wo
         ),
         (
             "agy, its code on the first line",
-            agy[0],
+            agy[0].into(),
             (failed, Some(1)),
             ("running 1 test", rerun),
         ),
         (
             "agy, under its duration",
-            agy[1],
+            agy[1].into(),
             (failed, Some(1)),
             ("running 1 test", rerun),
         ),
         (
             "agy, of a cut output, with a note of its own",
-            agy[2],
+            agy[2].into(),
             (failed, Some(1)),
             ("running 1 test", rerun),
         ),
         (
             "agy, passed",
-            agy[3],
+            agy[3].into(),
             (passed, Some(0)),
             (
                 "test result: ok. 1 passed; 0 failed",
                 "test result: ok. 1 passed; 0 failed",
             ),
         ),
-        ("agy before it sent a result", agy[4], (ran, None), ("", "")),
-    ];
-    for (case, end, (status, exit_code), (first, last)) in rows {
-        let (log, studio, id) = one_check(end);
+        (
+            "agy before it sent a result",
+            agy[4].into(),
+            (ran, None),
+            ("", ""),
+        ),
+    ]
+}
+
+/// #1670: Codex's exit code is the one the hook adds from its rollout, agy's the one its `result` names before the
+/// command's own output. The page's row, Ask and the summary writer's facts read the same.
+#[test]
+fn a_codex_or_agy_check_ends_by_its_exit_code_and_its_row_and_ask_open_on_its_words() {
+    for (case, end, (status, exit_code), (first, last)) in
+        [recorded_ends(), made_up_ends()].concat()
+    {
+        let (log, studio, id) = one_check(&end);
         let session = studio.session(&id).unwrap();
 
         let checks = &session.turns[0].checks;
@@ -1110,11 +1186,13 @@ fn a_codex_or_agy_check_ends_by_its_exit_code_and_its_row_and_ask_open_on_its_wo
             call: run.call.clone(),
         };
         let asked = studio.ask_facts(&id, &anchor, log.path()).unwrap();
-        let said = format!("{asked:?}");
-        assert!(
-            said.contains(&format!("{:?}", output.tail)),
-            "{case}: {said}"
-        );
+        let said = |label: &str| {
+            let section = asked.sections.iter().find(|s| s.label == label);
+            section.map(|s| s.facts[0].text.clone())
+        };
+        let code = exit_code.map_or("The log does not say".to_owned(), |c| c.to_string());
+        assert_eq!(said("Exit code"), Some(code), "{case}");
+        assert_eq!(said("End of the output"), Some(output.tail), "{case}");
 
         // The summary writer's facts.
         let turn = TurnDiff {
@@ -1134,7 +1212,7 @@ fn a_codex_or_agy_check_ends_by_its_exit_code_and_its_row_and_ask_open_on_its_wo
     }
 
     // One that agy cancelled is no run.
-    let (_log, studio, id) = one_check(agy[5]);
+    let (_log, studio, id) = one_check(AGY_ENDS.lines().nth(5).unwrap());
     let session = studio.session(&id).unwrap();
     assert_eq!(session.ledger.rows().len(), 1);
     assert_eq!(session.turns[0].checks, []);
@@ -1152,44 +1230,5 @@ fn a_codex_check_that_failed_or_whose_code_is_not_known_has_no_typical_duration(
         let studio = Studio::replayed([start.to_string(), end.to_owned()]);
         let command = start["tool_input"]["command"].as_str().unwrap();
         assert_eq!(studio.typical("", command), kept[at], "{command}");
-    }
-}
-
-/// #1670: the ways a `result` reads that no recorded run has.
-#[test]
-fn an_agy_results_code_is_the_first_it_names_before_the_commands_output() {
-    let end = AGY_ENDS.lines().next().unwrap();
-    let rows = [
-        (
-            "a minus code",
-            "Command exited with code -1.\n",
-            CheckStatus::Failed,
-            Some(-1),
-        ),
-        (
-            "a Windows code over i32's",
-            "Command exited with code 3221225786.\r\n\r\nCommand output:\r\nx",
-            CheckStatus::Failed,
-            Some(-1_073_741_510),
-        ),
-        (
-            "a code only in what the command printed",
-            "Command was terminated by signal or canceled.\n\nCommand output:\nexited with code 0",
-            CheckStatus::Ran,
-            None,
-        ),
-        (
-            "no number",
-            "Command exited with code unknown.",
-            CheckStatus::Ran,
-            None,
-        ),
-    ];
-    for (case, result, status, exit_code) in rows {
-        let mut end: Value = serde_json::from_str(end).unwrap();
-        end["result"] = result.into();
-        let (_log, studio, id) = one_check(&end.to_string());
-        let run = &studio.session(&id).unwrap().turns[0].checks[0].runs[0];
-        assert_eq!((run.status, run.exit_code), (status, exit_code), "{case}");
     }
 }

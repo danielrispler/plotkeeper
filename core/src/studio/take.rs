@@ -1389,7 +1389,7 @@ impl Take<'_> {
         if !failed {
             self.touch(tool, turn);
         }
-        self.decided_in_terminal(tool, failed);
+        self.decided_in_terminal(tool);
         self.question_answered(tool, failed);
         // A denied or interrupted call, or a failed Edit or Write, changed nothing: only a
         // command that ran and failed has its exit code in its error.
@@ -1441,18 +1441,18 @@ impl Take<'_> {
     }
 
     /// A plan or a permission that still waited on Daniel was decided in the terminal: allowed if
-    /// its call went on, denied if Daniel rejected it. Its block resolves either way.
-    fn decided_in_terminal(&mut self, tool: &Tool, failed: bool) {
+    /// its call went on, a command that exited non-zero included, denied if Daniel rejected it. Its block resolves either way.
+    fn decided_in_terminal(&mut self, tool: &Tool) {
         let (session, event, id) = (&mut *self.session, self.event, &self.id);
         // shortcut: a call that failed for another reason, such as an Edit whose text was
         // not found, records no decision; read its error if that loses real ones.
         let held = session.blocks.iter().find(|w| {
             w.tool == tool.name && w.calls.iter().any(|(call, _)| Some(call) == id.as_ref())
         });
-        let answer = match failed {
-            false => Some("allow"),
-            true if event.rejected() => Some("deny"),
-            true => None,
+        let answer = match event.ran() {
+            true => Some("allow"),
+            false if event.rejected() => Some("deny"),
+            false => None,
         };
         if let (Some(block), Some(answer), Some(call)) = (held, answer, id)
             && tool.kind != ToolKind::Question
