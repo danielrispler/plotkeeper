@@ -1,20 +1,30 @@
-// The page's whole time in one hand (spec danielrispler/plotkeeper#1608, "The film"). `film.mjs` puts this function's source in the page before
-// its own code, so it uses nothing from outside itself.
+// The page's whole time in one hand (spec danielrispler/plotkeeper#1608, "The film"). `film.mjs` puts these functions' source in the page before
+// its own code, so each uses nothing from outside itself.
+
+/**
+ * Pauses each animation at the start of the browser's own next frame. Chrome would draw one that has just begun as running, and what it then
+ * keeps shows in later pictures; whether such a frame comes before the clock takes the animation hangs on the machine (#1666).
+ */
+function holdAnimations() {
+  const frame = window.requestAnimationFrame.bind(window);
+  const hold = () => {
+    for (const each of document.getAnimations()) if (each.timeline === document.timeline && each.playState === "running") each.pause();
+    frame(hold);
+  };
+  frame(hold);
+}
 
 /**
  * Stands in for `performance.now`, the timers, the animation frames and the time of every running CSS and Web Animation. They stand still
  * until `film.to(ms)` takes them to a time, which comes back once all that was due is done and drawn. `film.drawn()` comes back once the page
  * is drawn as it is. The player's `Date` follows `performance.now`.
  */
-export function filmClock() {
+function filmClock() {
   const real = { timeout: window.setTimeout.bind(window), frame: window.requestAnimationFrame.bind(window), json: Response.prototype.json };
   let [now, last, reading] = [0, 0, 0];
   const [timers, frames, begun] = [new Map(), new Map(), new WeakMap()];
   performance.now = () => now;
-  window.setTimeout = (run, ms = 0, ...given) => {
-    timers.set(++last, { at: now + Math.max(0, ms), run: () => run(...given) });
-    return last;
-  };
+  window.setTimeout = (run, ms = 0, ...given) => { timers.set(++last, { at: now + Math.max(0, ms), run: () => run(...given) }); return last; };
   window.setInterval = (run, ms = 0, ...given) => {
     const id = ++last;
     const again = () => timers.set(id, { at: now + Math.max(1, ms), run: () => { again(); run(...given); } });
@@ -58,6 +68,8 @@ export function filmClock() {
       }
       now = ms;
       for (const [id, run] of [...frames]) if (frames.delete(id)) attempt(() => run(now));
+      // What was asked for is read before an animation ends: else its end and the answer reach the page in either order (#1666).
+      do await new Promise((done) => real.timeout(done)); while (reading);
       // Once for what is there, and once for what the drawing and the answers brought.
       for (let i = 0; i < 2; i++) {
         placeAnimations();
@@ -66,3 +78,6 @@ export function filmClock() {
     },
   };
 }
+
+/** What runs in the page before its own code. */
+export const clockScript = `(${holdAnimations})(); (${filmClock})();`;
