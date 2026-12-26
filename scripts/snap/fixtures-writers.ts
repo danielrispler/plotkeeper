@@ -7,7 +7,7 @@ import { busySessions, confirmFirst, list, mapScanOf, mapState } from "./fixture
 // The writer section (#363) in the Settings panel (#387), opened by the top bar's gear: Claude and agy, plus Cursor refused in `writersList`; `check` runs
 // after it has drawn, and a script that presses Test waits for its outcome. The list runs at 1000x800 too (`writersListNarrow`).
 const claudeWriter = { kind: "claude" as const, name: "Claude", found: true, models: ["haiku", "sonnet", "opus", "fable"], efforts: ["", "low", "medium", "high"] };
-const agyWriter = { kind: "agy" as const, name: "agy", found: true, models: ["gemini-4-neon-low"], efforts: [] };
+const agyWriter = { kind: "agy" as const, name: "Antigravity", found: true, models: ["gemini-4-neon-low"], efforts: [] };
 // What the server sends for Cursor on native Windows: listed, never found, with why.
 const cursorWriter = { kind: "cursor" as const, name: "Cursor", found: false, reason: "not on native Windows yet", models: ["auto"], efforts: [] };
 const codexWriter = { kind: "codex" as const, name: "Codex", found: true, models: ["gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-terra"], efforts: ["", "low", "medium", "high"] };
@@ -46,11 +46,11 @@ const writersOpen = (extra: Partial<Fixture>, check: string, press = false): Fix
   snapDone: "writers ok",
 });
 
-/** Unconfigured, with Claude and agy found and Cursor refused: preset to Claude, summaries off until a Test passes; picking agy tells of its copies. */
+/** Unconfigured, with Claude and agy found and Cursor refused: preset to Claude, summaries off until a Test passes; picking agy tells of its copies and of Google's terms. */
 export const writersList = () =>
   writersOpen({ writers: { writers: [claudeWriter, agyWriter, cursorWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the Windows Credential Manager" } }, `
     const picks = [...document.querySelectorAll("#writer-pick option")].map((o) => o.textContent + (o.disabled ? "!" : ""));
-    if (picks.join() !== "Claude,agy,Cursor (not on native Windows yet)!") log("snap:fail the writers listed: " + picks.join());
+    if (picks.join() !== "Claude,Antigravity,Cursor (not on native Windows yet)!") log("snap:fail the writers listed: " + picks.join());
     if (document.getElementById("writer-pick").value !== "claude") log("snap:fail the preset is not Claude");
     if (document.getElementById("writer-model").value !== "haiku") log("snap:fail the preset model is not haiku");
     if (!document.querySelector("#writer-toast p")?.textContent.startsWith("Summaries are off: ")) log("snap:fail the gate's notice is not shown");
@@ -60,7 +60,9 @@ export const writersList = () =>
     pick.value = "agy";
     pick.dispatchEvent(new Event("change"));
     await wait(100);
-    if (!document.getElementById("writer-copies")?.textContent.startsWith("agy may keep its own copy")) log("snap:fail agy's copies are not told");
+    const note = document.getElementById("writer-copies");
+    if (!note?.textContent.startsWith("Antigravity may keep its own copy")) log("snap:fail agy's copies are not told");
+    if (note?.querySelector("a")?.href !== "https://antigravity.google/terms") log("snap:fail Google's terms are not linked");
     if (!document.getElementById("writer-pick").getAttribute("aria-describedby")?.split(" ").includes("writer-copies")) log("snap:fail the note does not describe the picker");`);
 /** A passed Test of Codex, the first writer found. */
 export const writersPassed = () =>
@@ -126,13 +128,16 @@ export const writersOpenAI = (): Fixture => ({
     ${confirmFirst(`document.getElementById("writer-openai-remove").click()`, "remove_api_key", "Remove", ["http://localhost:11434/v1", "Keychain"])}`, true),
   contrast: true,
 });
-/** No claude: Codex writes the summaries, and the section says PR briefs need Claude. */
+/** Only Codex: it writes the summaries, the section says PR briefs need Claude, and the plan row and the status line are gone (#1673). */
 export const writersBriefsNeedClaude = () =>
   writersOpen({
-    writers: { writers: [{ ...claudeWriter, found: false }, codexWriter, agyWriter], summaries_on: true, briefs: false, keys: [], base_url: null, key_store: "the macOS Keychain" },
+    writers: { writers: [{ ...claudeWriter, found: false }, codexWriter, { ...agyWriter, found: false }], summaries_on: true, briefs: false, keys: [], base_url: null, key_store: "the macOS Keychain" },
     settings_files: { settings: '{ "summaries": { "writer": "codex", "model": "gpt-5.6-terra" } }', keymap: null },
   }, `
     if (!document.getElementById("writer-briefs")?.textContent.includes("briefs need Claude")) log("snap:fail no briefs need Claude line");
+    if (document.getElementById("writer-plan-state") || document.getElementById("writer-plan-pick")) log("snap:fail the plan row shows without Claude Code");
+    if (document.querySelector(".switchboard-status-line")?.checkVisibility() ?? true) log("snap:fail Claude Code's status line shows without Claude Code");
+    if (!document.getElementById("open-files-in")?.checkVisibility()) log("snap:fail the rest of the Switchboard is gone too");
     if (document.getElementById("writer-model").value !== "gpt-5.6-terra") log("snap:fail the model in effect is not shown");`);
 /** The writer list cannot be read (spec #1035): the section says so, with Try again, in place of "Looking for writers…". */
 export const writersUnread = () =>

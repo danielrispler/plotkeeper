@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 23 December 2026
+Last updated: 26 December 2026
 
 plotkeeper runs on your computer. It has no account, no telemetry, no analytics, no crash reports and no update check, and the project runs no server that receives your data.
 
@@ -34,7 +34,7 @@ The writer you pick decides who gets them:
 | --- | --- |
 | `claude` (preselected unless you set an API key) | The provider your Claude Code uses, normally [Anthropic](https://www.anthropic.com/legal/privacy) |
 | `codex` | The provider of your Codex login, [OpenAI](https://openai.com/policies/privacy-policy/) |
-| Antigravity CLI (`agy`) | [Google](https://policies.google.com/privacy). Its web search stays on, so it could also send a search |
+| Antigravity CLI (`agy`) | [Google](https://policies.google.com/privacy). By [Antigravity's terms](https://antigravity.google/terms), on a personal plan Google may use it to improve its products and AI models, unless you turn that off in Antigravity's settings. Its web search stays on, so it could also send a search |
 | Copilot CLI | [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) |
 | Cursor CLI | [Cursor](https://cursor.com/privacy) |
 | Anthropic API key | Anthropic, at `api.anthropic.com` |

@@ -6,7 +6,7 @@ import { fakeDocument, Field, tauri } from "./dom.mjs";
 import { planLine, briefsLine, choiceOptions, keyLine, keySet, preset, testLine } from "../../dist/writers.js";
 
 const claude = (found) => ({ kind: "claude", name: "Claude", found, models: ["haiku", "sonnet", "opus", "fable"], efforts: ["", "low", "medium", "high"] });
-const agy = (found) => ({ kind: "agy", name: "agy", found, models: ["gemini-4-neon-low", "gemini-4-neon-high"], efforts: [] });
+const agy = (found) => ({ kind: "agy", name: "Antigravity", found, models: ["gemini-4-neon-low", "gemini-4-neon-high"], efforts: [] });
 const copilot = (found) => ({ kind: "copilot", name: "Copilot", found, models: ["claude-haiku-4.5", "gpt-6-astra"], efforts: [] });
 const cursor = (found) => ({ kind: "cursor", name: "Cursor", found, models: ["auto", "gpt-5.6-luna"], efforts: [] });
 const codex = (found) => ({ kind: "codex", name: "Codex", found, models: ["gpt-6-luna", "gpt-5.6-luna"], efforts: ["", "low", "medium", "high"] });
@@ -21,9 +21,9 @@ const settings = (writer = "claude", model = "haiku", effort = "") => ({ model, 
 
 test("the list shows every writer, and one that was not found cannot be picked", () => {
   const options = choiceOptions(list([claude(false), agy(true)]));
-  assert.deepEqual(options.map((o) => [o.kind, o.label, o.disabled]), [["claude", "Claude (not found)", true], ["agy", "agy", false]]);
+  assert.deepEqual(options.map((o) => [o.kind, o.label, o.disabled]), [["claude", "Claude (not found)", true], ["agy", "Antigravity", false]]);
   const windows = choiceOptions(list([{ ...claude(false), reason: "Install Claude Code's native build (claude.exe)." }, { ...agy(false), reason: "not on native Windows yet" }]));
-  assert.deepEqual(windows.map((o) => [o.label, o.disabled]), [["Claude (Install Claude Code's native build (claude.exe).)", true], ["agy (not on native Windows yet)", true]]);
+  assert.deepEqual(windows.map((o) => [o.label, o.disabled]), [["Claude (Install Claude Code's native build (claude.exe).)", true], ["Antigravity (not on native Windows yet)", true]]);
 });
 
 test("unconfigured, the choice is preset to the first writer found, in order, at its first model", () => {
@@ -42,7 +42,7 @@ test("with summaries on, the choice is the writer that writes now, with its mode
 
 test("Codex is listed and picked as the others are, and a model it does not take is its first", () => {
   const options = choiceOptions(list([claude(false), agy(false), codex(true)]));
-  assert.deepEqual(options.map((o) => [o.kind, o.label, o.disabled]), [["claude", "Claude (not found)", true], ["agy", "agy (not found)", true], ["codex", "Codex", false]]);
+  assert.deepEqual(options.map((o) => [o.kind, o.label, o.disabled]), [["claude", "Claude (not found)", true], ["agy", "Antigravity (not found)", true], ["codex", "Codex", false]]);
   assert.deepEqual(preset(list([claude(false), agy(false), codex(true)]), settings()), { writer: "codex", model: "gpt-6-luna", effort: "" });
   assert.deepEqual(preset(list([claude(true), codex(true)], true), settings("codex", "haiku", "low")), { writer: "codex", model: "gpt-6-luna", effort: "low" });
   assert.deepEqual(preset(list([claude(true), codex(true)], true), settings("codex", "gpt-5.6-luna", "high")), { writer: "codex", model: "gpt-5.6-luna", effort: "high" });
@@ -207,7 +207,8 @@ test("only the writers that may keep a copy of what they are sent say so, and th
   const writers = [anthropic(true), openai(true), claude(true), codex(true), agy(true), copilot(true), cursor(true)];
   const { box } = await section((command) => (command === "writers" ? list(writers) : "{}"));
   await later();
-  const noted = [];
+  /** @type {string[][]} */
+  const [noted, termed] = [[], []];
   for (const { kind, name } of writers) {
     const pick = under(box, "select", "writer-pick");
     pick.value = kind;
@@ -218,8 +219,10 @@ test("only the writers that may keep a copy of what they are sent say so, and th
     if (!note) continue;
     assert.ok(note.text.startsWith(`${name} may keep its own copy`), note.text);
     noted.push(kind);
+    if (note.find("a").length) termed.push(kind);
   }
   assert.deepEqual(noted, ["agy", "copilot", "cursor"]);
+  assert.deepEqual(termed, ["agy"], "Google's terms are Antigravity's alone");
 });
 
 // Each row's failure has its own words, so a line left from an earlier row never passes for this one's: the writers module is one per run.
@@ -273,4 +276,31 @@ test("a plan saved from anywhere, as detection writes it in the background, redr
   assert.equal(under(box, "p", "writer-plan-state")?.text, "Plan: Max, detected, not confirmed.");
   under(box, "button", "writer-plan-confirm").listeners.click();
   assert.deepEqual(calls.at(-1), ["set_plan", { kind: "max", expected: "{}" }]);
+});
+
+// What is only about Claude Code follows whether it was found, and Google's terms whether Antigravity is the writer picked (#1673).
+test("the plan row, the status line and the cost lines show only with Claude Code found, and Google's terms only under Antigravity", async () => {
+  const { estimateLine, updateUsage } = await import("../../dist/run-cost.js");
+  const figure = { text: "about 1–3% of the 5-hour window", measured: "2026-12-02", api: false };
+  /** @type {[string, any[], boolean, boolean][]} */
+  const rows = [
+    ["only Codex", [claude(false), codex(true), agy(false)], false, false],
+    ["only Antigravity", [claude(false), codex(false), agy(true)], false, true],
+    ["Claude Code", [claude(true), codex(true), agy(true)], true, false],
+  ];
+  for (const [name, writers, about, google] of rows) {
+    const { box } = await section((command) => (command === "writers" ? list(writers, false, about) : "{}"));
+    // The section keeps its list between openings, so its first draw here is the earlier row's until this one is read.
+    await later();
+    (await import("../../dist/writers.js")).writersIn(box);
+    assert.equal(under(box, "p", "writer-plan-state") !== undefined, about, `${name}: the plan row`);
+    const only = [...box.find("div"), ...box.find("span")].filter((one) => one.className.split(" ").includes("switchboard-claude-only"));
+    assert.deepEqual(only.map((one) => !one.hidden), [about, about], `${name}: the status line, and what automatic PR explanations cost`);
+    assert.equal(estimateLine(figure)?.textContent ?? null, about ? "Uses your Claude subscription" : null, `${name}: a run's cost`);
+    const { words, hover, warning } = updateUsage({ estimate: null, plan: "max", parts: Array.from({ length: 16 }, () => ({ id: "a", new: false, files: 1 })) });
+    assert.deepEqual([words !== "", hover !== null, warning !== null], [about, about, about], `${name}: Update map's cost`);
+    const terms = box.find("a").find((one) => one.href === "https://antigravity.google/terms");
+    assert.equal(terms !== undefined, google, `${name}: Google's terms`);
+    if (google) assert.match(under(box, "p", "writer-copies").textContent, / By Antigravity's terms, on a personal plan Google may use it /);
+  }
 });

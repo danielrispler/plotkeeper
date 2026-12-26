@@ -348,7 +348,7 @@ fn write_whole(file: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
 
 /// The program `name` in a folder of `path` (a PATH value), as `command -v` finds it: the first file with an execute bit.
 #[cfg(unix)]
-fn on_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
+pub(crate) fn on_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
     std::env::split_paths(path?)
@@ -358,7 +358,7 @@ fn on_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
 
 /// The program `name` in a folder of `path` (a PATH value), as Windows finds it: `name` with each of `PATHEXT`'s extensions.
 #[cfg(windows)]
-fn on_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
+pub(crate) fn on_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     studio_workbench::windows_path_program_in(
         name,
         &std::env::current_dir().ok()?,
@@ -660,17 +660,22 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// What install and a first start say of what leaves the machine (#1206, #1486), the privacy policy's address last.
-const PRIVACY_NOTICE: [&str; 3] = [
-    "the record stays on this machine, in plotkeeper's data folder",
-    "PR briefs and map text reviews send a PR's code to the provider behind Claude Code only when you ask, or turn them on for a project",
-    "privacy policy: https://plotkeeper.dev/privacy.html",
-];
-
-fn privacy_notice(out: &mut dyn Write) {
-    for line in PRIVACY_NOTICE {
-        say(out, line);
+/// What install and a first start say of what leaves the machine (#1206, #1486), the privacy policy's address last. Without
+/// Claude Code nothing sends a PR's code, so the line is of the turn summaries: `summaries`, the caller's words (#1673).
+fn privacy_notice(home: &Path, path: Option<&OsStr>, summaries: &str, out: &mut dyn Write) {
+    say(
+        out,
+        "the record stays on this machine, in plotkeeper's data folder",
+    );
+    if Harness::Claude.found(home, path) {
+        say(
+            out,
+            "PR briefs and map text reviews send a PR's code to the provider behind Claude Code only when you ask, or turn them on for a project",
+        );
+    } else {
+        say(out, summaries);
     }
+    say(out, "privacy policy: https://plotkeeper.dev/privacy.html");
 }
 
 /// The terminal a question is asked in: where its answers are read, and where it is written. That is stderr, so
@@ -680,23 +685,38 @@ pub type Terminal<'a> = (&'a mut dyn BufRead, &'a mut dyn Write);
 /// `plotkeeper install` for `home`, with the hook binaries taken from `beside` and the harnesses found on `path`.
 /// Wires the harnesses `names`, and leaves every other answer alone; one not found is an error before anything is said or
 /// changed. With no names it asks on `terminal` which of those found to wire ([`choose`]), and with no terminal it wires
-/// each one found that the user has not declined. Prints each step to `out`. A harness that fails is said on its line and
+/// each one found that the user has not declined. Prints each step to `out`, and `summaries` in its privacy notice. A harness that fails is said on its line and
 /// the others are still wired, each recorded for uninstall as it succeeds, and the error names the failed ones.
 pub fn install(
     home: &Path,
     beside: &Path,
     path: Option<&OsStr>,
+    summaries: &str,
     names: &[Harness],
     terminal: Option<Terminal>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    install_on(home, beside, path, names, cfg!(windows), terminal, out)
+    install_on(
+        home,
+        beside,
+        path,
+        summaries,
+        names,
+        cfg!(windows),
+        terminal,
+        out,
+    )
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "`install`'s own inputs and the platform, which its tests choose"
+)]
 fn install_on(
     home: &Path,
     beside: &Path,
     path: Option<&OsStr>,
+    summaries: &str,
     names: &[Harness],
     windows: bool,
     terminal: Option<Terminal>,
@@ -712,7 +732,7 @@ fn install_on(
         return Err(nothing_changed(&missing.join("; ")));
     }
     say_line(out, "plotkeeper install");
-    privacy_notice(out);
+    privacy_notice(home, path, summaries, out);
     let terminal = terminal.filter(|_| names.is_empty() && !found.is_empty());
     // With no question to wait for, the answers are read once no other plotkeeper changes them.
     let held = terminal.is_none().then(|| hold_record(home, out));
@@ -1420,6 +1440,7 @@ pub fn wire_on_start(
     home: &Path,
     beside: &Path,
     path: Option<&OsStr>,
+    summaries: &str,
     windows: bool,
     terminal: Option<&mut dyn BufRead>,
     out: &mut dyn Write,
@@ -1448,7 +1469,7 @@ pub fn wire_on_start(
             "plotkeeper shows your coding agents on a map of your code.\n\
              To see them, it adds its hooks to each agent you connect.",
         );
-        privacy_notice(out);
+        privacy_notice(home, path, summaries, out);
         say(out, "to undo it: plotkeeper uninstall");
         say_not_found(home, path, windows, out);
         let listed: Vec<_> = unasked.iter().map(|h| (*h, None)).collect();
@@ -3210,7 +3231,7 @@ mod tests {
             state.harnesses.get_mut(harness.id()).unwrap().fingerprint = None;
             save(&home, &state).unwrap();
             let mut out = Vec::new();
-            wire_on_start(&home, &tools, path, windows, None, &mut out).unwrap();
+            wire_on_start(&home, &tools, path, "", windows, None, &mut out).unwrap();
             let said = String::from_utf8(out).unwrap();
             assert!(
                 said.contains(&format!("renewed {}", harness.label())),
@@ -3254,9 +3275,10 @@ mod tests {
                 let mut out = Vec::new();
                 if start {
                     let mut yes = &b"y\n"[..];
-                    wire_on_start(&home, &tools, path, windows, Some(&mut yes), &mut out).unwrap();
+                    wire_on_start(&home, &tools, path, "", windows, Some(&mut yes), &mut out)
+                        .unwrap();
                 } else {
-                    install_on(&home, &tools, path, &[], windows, None, &mut out).ok();
+                    install_on(&home, &tools, path, "", &[], windows, None, &mut out).ok();
                 }
                 let said = String::from_utf8(out).unwrap();
 
@@ -3320,6 +3342,7 @@ mod tests {
             home.path(),
             tools.path(),
             Some(tools.path().as_os_str()),
+            "",
             &[],
             true,
             None,
@@ -3356,6 +3379,7 @@ mod tests {
             home.path(),
             tools.path(),
             Some(shims.path().as_os_str()),
+            "",
             &[],
             true,
             None,
@@ -3505,23 +3529,25 @@ mod tests {
         );
     }
 
+    const SUMMARIES: &str = "turn summaries, once a writer passes its Test in Settings, send your prompts, your agents' replies and parts of your diffs to Google (writer: Antigravity)";
+    const BRIEFS: &str = "PR briefs and map text reviews send a PR's code to the provider behind Claude Code only when you ask, or turn them on for a project";
+    const LEFT_OUT: &str =
+        "Any you leave out stay off, and plotkeeper won't ask about them again.\n";
+
+    /// The rows a question takes at 80 columns, where a longer line wraps; the last is the `>`.
+    fn terminal_rows(question: &str) -> usize {
+        let rows = |line: &str| line.chars().count().div_ceil(80).max(1);
+        question.lines().map(rows).sum::<usize>() + 1
+    }
+
     #[test]
     fn the_question_names_the_agents_and_fits_a_small_terminal() {
         use Harness::{Agy, Claude, Codex, Copilot, Cursor};
-        const NOTICES: &str = "\
-plotkeeper shows your coding agents on a map of your code.
-To see them, it adds its hooks to each agent you connect.
-  the record stays on this machine, in plotkeeper's data folder
-  PR briefs and map text reviews send a PR's code to the provider behind Claude Code only when you ask, or turn them on for a project
-  privacy policy: https://plotkeeper.dev/privacy.html
-  to undo it: plotkeeper uninstall
-";
-        const LEFT_OUT: &str =
-            "Any you leave out stay off, and plotkeeper won't ask about them again.\n";
-        for (windows, found, rest) in [
+        for (windows, found, sent, rest) in [
             (
                 false,
                 &[Claude, Agy, Codex][..],
+                BRIEFS,
                 format!(
                     "  Not found: Cursor, Copilot, Qwen Code, OpenCode, Cline
 
@@ -3537,6 +3563,7 @@ Connect them? Enter = all · 1 3 or claude = only those · n = none · ? = what 
             (
                 false,
                 &HARNESSES,
+                BRIEFS,
                 format!(
                     "
   1  Claude Code
@@ -3556,6 +3583,7 @@ Connect them? Enter = all · 1 3 or claude = only those · n = none · ? = what 
             (
                 true,
                 &[Codex, Cursor, Copilot],
+                SUMMARIES,
                 format!(
                     "  Claude Code: `claude.exe` not found (install Claude Code's native build), skipped
   Not found: Antigravity CLI, Qwen Code, OpenCode, Cline
@@ -3572,6 +3600,7 @@ Connect them? Enter = all · 1 3 or codex = only those · n = none · ? = what c
             (
                 false,
                 &[Claude, Codex],
+                BRIEFS,
                 format!(
                     "  Not found: Antigravity CLI, Cursor, Copilot, Qwen Code, OpenCode, Cline
 
@@ -3586,6 +3615,7 @@ Connect them? Enter = all · 1 or claude = only that one · n = none · ? = what
             (
                 false,
                 &[Agy],
+                SUMMARIES,
                 format!(
                     "  Not found: Claude Code, Codex, Cursor, Copilot, Qwen Code, OpenCode, Cline
 
@@ -3605,16 +3635,18 @@ Connect it? Enter = yes · n = no · ? = what changes
             let mut out = Vec::new();
             let mut closed = &b""[..];
             let path = Some(tools.as_os_str());
-            wire_on_start(&home, &tools, path, windows, Some(&mut closed), &mut out).unwrap();
+            wire_on_start(&home, &tools, path, SUMMARIES, windows, Some(&mut closed), &mut out).unwrap();
             let said = String::from_utf8(out).unwrap();
             let (question, _) = said.split_once("> ").unwrap();
-            assert_eq!(question, format!("{NOTICES}{rest}"));
-            // A line over 80 columns wraps; the last row is the `>`.
-            let rows = question
-                .lines()
-                .map(|line| line.chars().count().div_ceil(80).max(1))
-                .sum::<usize>()
-                + 1;
+            assert_eq!(question, format!("\
+plotkeeper shows your coding agents on a map of your code.
+To see them, it adds its hooks to each agent you connect.
+  the record stays on this machine, in plotkeeper's data folder
+  {sent}
+  privacy policy: https://plotkeeper.dev/privacy.html
+  to undo it: plotkeeper uninstall
+{rest}"));
+            let rows = terminal_rows(question);
             assert!(rows <= 24, "{rows} rows:\n{question}");
         }
     }

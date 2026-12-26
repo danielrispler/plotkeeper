@@ -8,11 +8,12 @@ use jsonc_parser::{
 };
 use std::fmt::Write as _;
 use std::{
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use studio_understanding::WriterKind;
+use studio_understanding::{FoundWriter, WriterKind};
 
 const NAMES: [&str; 2] = ["settings.json", "keymap.json"];
 
@@ -303,10 +304,7 @@ pub fn summary_writer() -> studio_understanding::WriterKind {
 }
 
 fn summary_writer_in(text: &str) -> studio_understanding::WriterKind {
-    serde_json::from_str::<serde_json::Value>(&plain_json(text))
-        .ok()
-        .and_then(|json| serde_json::from_value(json["summaries"]["writer"].clone()).ok())
-        .unwrap_or_default()
+    named_writer(text).unwrap_or_default()
 }
 
 /// The OpenAI-compatible writer's base URL, `summaries.base_url` in `settings.json` (#367), read from the file on each call;
@@ -354,7 +352,7 @@ pub fn summaries_open(data: &Path) -> bool {
             open
         }
     };
-    open || names_writer(&fs::read_to_string(data.join(NAMES[0])).unwrap_or_default())
+    open || named_writer(&text_in(data)).is_some()
 }
 
 /// The file that keeps whether summaries are written without a Test, beside the settings.
@@ -368,17 +366,43 @@ pub fn open_summaries(data: &Path) -> Result<(), String> {
     )
 }
 
-/// Whether `settings.json`'s text names a writer in `summaries.writer`.
-fn names_writer(text: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(&plain_json(text))
-        .ok()
-        .and_then(|json| {
-            serde_json::from_value::<studio_understanding::WriterKind>(
-                json["summaries"]["writer"].clone(),
-            )
-            .ok()
-        })
-        .is_some()
+/// The writer `settings.json`'s text names in `summaries.writer`, if any.
+fn named_writer(text: &str) -> Option<studio_understanding::WriterKind> {
+    let json: serde_json::Value = serde_json::from_str(&plain_json(text)).ok()?;
+    serde_json::from_value(json["summaries"]["writer"].clone()).ok()
+}
+
+/// The text of the `settings.json` in the data folder `data`, empty when it cannot be read.
+fn text_in(data: &Path) -> String {
+    fs::read_to_string(data.join(NAMES[0])).unwrap_or_default()
+}
+
+/// What install and a first start without Claude Code say of the turn summaries (#1673): who gets their text, by the writer
+/// `settings.json` names, else by the first program found on `path` that can write.
+pub fn summaries_notice(home: &Path, path: Option<&OsStr>, windows: bool) -> String {
+    let text = text_in(&studio_hook::data_dir(home));
+    let named = named_writer(&text).filter(|kind| *kind != WriterKind::Claude);
+    let writer = named.or_else(|| {
+        let installed = |kind: WriterKind| {
+            !kind.http() && crate::install::on_path(kind.program(), path).is_some()
+        };
+        WriterKind::ALL
+            .into_iter()
+            .find(|kind| FoundWriter::detect(*kind, windows, || installed(*kind)).found)
+    });
+    let when = match named {
+        Some(_) => "",
+        None => ", once a writer passes its Test in Settings,",
+    };
+    let to = match writer {
+        Some(WriterKind::OpenAI) if base_url_in(&text).is_some() => "the address you set",
+        Some(kind) => kind.provider(),
+        None => "the provider of the writer you pick",
+    };
+    let by = writer.map_or(String::new(), |kind| format!(" (writer: {})", kind.name()));
+    format!(
+        "turn summaries{when} send your prompts, your agents' replies and parts of your diffs to {to}{by}"
+    )
 }
 
 /// The brief backfill at start from `settings.json`: `briefBackfill.hours` (default 2), how far back a ready PR's head may have moved
