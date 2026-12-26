@@ -1896,6 +1896,42 @@ fn the_part_budget_cuts_each_repository_shape() {
         vec![named("Core", &["lib/Core/"])],
     ));
     rows.push((
+        "a vendored folder below the top level is still ignored beside .NET projects, a project in it included",
+        files(&[
+            code("src/Api", 1),
+            code("src/Bus", 1),
+            code("src/vendor/Json", 1),
+            code("src/vendor/Yaml", 1),
+            vec![
+                project("src/Api/Api.csproj"),
+                project("src/Bus/Bus.csproj"),
+                project("src/vendor/Json/Json.csproj"),
+            ],
+        ]),
+        vec![
+            named("Api", &["src/Api/"]),
+            named("Bus", &["src/Bus/"]),
+        ],
+    ));
+    rows.push((
+        "a folder of F# and Visual Basic projects that no code outside it names is no suspected copy",
+        files(&[
+            code("src/Api", 1),
+            code("src/Bus", 1),
+            code("web", 2),
+            vec![
+                manifest("web"),
+                project("src/Api/Api.fsproj"),
+                project("src/Bus/Bus.vbproj"),
+            ],
+        ]),
+        vec![
+            named("Api", &["src/Api/"]),
+            named("Bus", &["src/Bus/"]),
+            named("Web", &["web/"]),
+        ],
+    ));
+    rows.push((
         "an unrecognised extension at the root and in a folder gives no part",
         vec![("main.xyz".into(), "x\n"), ("lib/a.xyz".into(), "x\n")],
         vec![],

@@ -388,9 +388,10 @@ fn go_looks_away(file: &str) -> bool {
         .any(|e| e == "testdata" || e == "vendor" || e.starts_with(['_', '.']))
 }
 
-/// The folders of `dirs` that hold a tracked .NET project file, none holding another, but not under a top-level folder placed off
-/// by name ([`OFF_NAMES`]).
-fn dotnet_projects(files: &[String], dirs: &BTreeSet<String>) -> Vec<String> {
+/// The boundaries .NET projects declare: the folders over `code` (tests apart) that hold a tracked project file, the innermost where
+/// one holds another, and none under a top-level folder placed off by name ([`OFF_NAMES`]).
+fn dotnet_projects(files: &[String], code: &[&str]) -> Vec<String> {
+    let dirs = folders_of(code.iter().copied().filter(|f| !is_test(f)));
     let projects: BTreeSet<&str> = files
         .iter()
         .filter(|file| is_project_file(file))
@@ -408,9 +409,8 @@ fn dotnet_projects(files: &[String], dirs: &BTreeSet<String>) -> Vec<String> {
         .collect()
 }
 
-/// The declared boundaries: the members of a tracked workspace manifest, the folders of Go `main` packages and those of .NET
-/// projects, none inside another: the outermost is kept, but the innermost of .NET projects.
-fn boundaries_of(root: &Path, files: &[String], pool: &[&str]) -> Vec<String> {
+/// The boundaries declared by a tracked workspace manifest (its members) and by Go `main` packages (their folders).
+fn boundaries_of(root: &Path, files: &[String], pool: &[&str]) -> BTreeSet<String> {
     let (include, exclude) = workspace_patterns(root, files);
     let dirs = folders_of(pool.iter().copied());
     let excluded: BTreeSet<String> = exclude.iter().flat_map(|p| matching(&dirs, p)).collect();
@@ -436,7 +436,11 @@ fn boundaries_of(root: &Path, files: &[String], pool: &[&str]) -> Vec<String> {
             declared.insert(format!("{dir}/"));
         }
     }
-    declared.extend(dotnet_projects(files, &dirs));
+    declared
+}
+
+/// The folders of `declared` inside no other.
+fn outermost(declared: &BTreeSet<String>) -> Vec<String> {
     declared
         .iter()
         .filter(|d| !declared.iter().any(|o| o != *d && under(d, o)))
@@ -522,7 +526,7 @@ fn unbuilt_unimported(
 ) -> Vec<String> {
     let is_manifest = |f: &str| {
         let name = f.rsplit('/').next().unwrap_or(f);
-        MANIFESTS.contains(&name) || name.ends_with(".csproj")
+        MANIFESTS.contains(&name) || is_project_file(name)
     };
     if !files.iter().any(|f| is_manifest(f) && !is_hidden(f)) {
         return vec![];
@@ -608,7 +612,7 @@ pub fn scan_files(root: &Path, files: &[String]) -> Scan {
         .filter(|f| !is_hidden(f))
         .collect();
 
-    // Reference copies, among the top-level folders and, with no declared boundary, at each step of the walk below.
+    // Reference copies, among the top-level folders and, with no workspace member or Go program, at each step of the walk below.
     let mut candidates: BTreeMap<String, bool> = BTreeMap::new();
     let mut ticked: Vec<String> = Vec::new();
     note_copies("", &all, &mut candidates, &mut ticked);
@@ -624,11 +628,14 @@ pub fn scan_files(root: &Path, files: &[String]) -> Scan {
         .into_iter()
         .filter(|f| !is_test(f))
         .collect();
-    let declared = boundaries_of(root, files, &pool);
+    let mut declared = boundaries_of(root, files, &pool);
     if declared.is_empty() {
         look_for_nested_copies(pool, &all, &mut candidates, &mut ticked);
     }
     let playing = playing_now(&ticked);
+    // After the walk, so a repository whose only boundaries are .NET projects still has its nested copies found.
+    declared.extend(dotnet_projects(files, &playing));
+    let declared = outermost(&declared);
 
     let unbuilt = unbuilt_unimported(root, files, &code, &candidates);
     candidates.extend(unbuilt.into_iter().map(|folder| (folder, false)));
