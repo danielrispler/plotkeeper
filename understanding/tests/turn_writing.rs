@@ -1850,6 +1850,12 @@ fn a_round_skipped_while_its_session_is_hidden_reads_as_failed_once_it_is_unhidd
             true,
             vec![&RoundStatus::Open],
         ),
+        (
+            "a wake-up's round, hidden before its turn ended",
+            true,
+            true,
+            vec![&RoundStatus::Open],
+        ),
     ] {
         let mut day = Day::outside_git();
         let mut prompt = "/grilling";

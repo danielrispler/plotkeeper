@@ -188,7 +188,10 @@ impl TurnWriting {
         if !self.state.on.load(Ordering::Acquire) {
             return;
         }
-        let session = self.state.present(&request.session_id);
+        // A hidden session's too: its turn's round is then left out of the store, as the open one stays (#1536).
+        let core = self.state.core.lock().unwrap();
+        let session = core.session(&request.session_id).cloned();
+        drop(core);
         let store = self.state.store.lock().unwrap();
         let joins = (session.as_ref()).is_some_and(|s| joining(&store, s, &request.id).is_some());
         // A round still read may open before this one's job runs.
