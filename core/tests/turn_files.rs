@@ -456,6 +456,58 @@ fn an_ended_turns_kept_files_answer_it_after_a_restart_while_its_trees_are_the_s
     assert!(!kept.recent(AT + 9_000 + week + 1));
 }
 
+/// A stored session that is open reads as in memory for a turn whose files were never listed: each file with its agent, less the one a
+/// worker of the turn before it edited meanwhile.
+#[test]
+fn an_open_stored_sessions_turn_has_the_facts_it_has_in_memory() {
+    let second = |name: &str, ms: u64, extra: Value| {
+        let extra: Value =
+            serde_json::from_str(&common::with(json!({ "prompt_id": "p2" }), extra)).unwrap();
+        line(name, ms, extra)
+    };
+    let mut studio = Studio::replayed([
+        prompt(json!({ ROOT: "s1" })),
+        line("SubagentStart", 500, json!({ "agent_id": "agent-1" })),
+        stop(json!({ ROOT: "e1" })),
+        second(
+            "UserPromptSubmit",
+            10_000,
+            json!({ "prompt": "go on", "studio_turn_start": { ROOT: "e1" } }),
+        ),
+        edit(11_000, "e2", "/w/repo/src/worker.rs", Some("agent-1")),
+        second(
+            "PostToolUse",
+            12_000,
+            json!({ "tool_name": "Edit", "tool_use_id": "e3", "tool_response": {},
+            "tool_input": { "file_path": "/w/repo/src/own.rs" } }),
+        ),
+        second("Stop", 19_000, json!({ "studio_turn_end": { ROOT: "e2" } })),
+    ]);
+    let id = studio.session(SESSION).unwrap().turns[1]
+        .id
+        .clone()
+        .unwrap();
+    let facts = |studio: &Studio| {
+        let ask = studio.summary_ask(&id).unwrap();
+        let diff = vec![RootDiff {
+            root: ROOT.into(),
+            moved: vec![],
+            files: vec![stat("src/own.rs", 1, 0), stat("src/worker.rs", 1, 0)],
+        }];
+        let found = compute_turn_files(&studio.turn_files_snapshot(&ask, &diff), diff);
+        studio.facts_of(&ask, Some(found)).files
+    };
+    let before = facts(&studio);
+    let named: Vec<_> = (before.iter())
+        .map(|f| (f.file.path.as_str(), f.file.agent.is_some()))
+        .collect();
+    assert_eq!(named, [("src/own.rs", true)]);
+    let stored = studio.stored(SESSION).unwrap();
+    studio.let_go(&[SESSION.into()]);
+    studio.view_stored(stored);
+    assert_eq!(facts(&studio), before);
+}
+
 #[test]
 fn a_turn_whose_trees_could_not_be_diffed_has_no_files() {
     let mut studio = Studio::replayed([prompt(json!({ ROOT: "s1" })), stop(json!({ ROOT: "e1" }))]);

@@ -20,7 +20,7 @@ use studio_understanding::{
 /// The groups of each part-lines call, as `(part, paths, turns)`, and the hunks it was given, by path.
 type Asked = Arc<Mutex<Vec<(Vec<(String, Vec<String>, Vec<usize>)>, Vec<String>)>>>;
 
-/// A writer that keeps what each part-lines call was asked and answers one line per part.
+/// A writer that keeps what each part-lines call was asked and answers one line per part. A call with the part `away` fails.
 struct Recorded(Asked);
 
 impl CardWriter for Recorded {
@@ -34,6 +34,9 @@ impl CardWriter for Recorded {
             .collect();
         let hunks = request.hunks.iter().map(|h| h.path.clone()).collect();
         self.0.lock().unwrap().push((groups, hunks));
+        if request.groups.iter().any(|g| g.part == "away") {
+            return Err("the writer is away".into());
+        }
         let lines: Vec<Value> = (request.groups.iter())
             .map(|g| json!({ "part": g.part, "line": format!("{} does it differently now", g.part) }))
             .collect();
@@ -348,6 +351,68 @@ fn a_stored_session_left_before_its_job_runs_gets_its_lines_when_it_opens_again(
     day.open_stored();
     day.writing.run_queued();
     assert_eq!(day.calls(), 1, "nothing is left to send");
+}
+
+/// Two jobs that were queued before he left, the second from a later turn, are owed from the first one's turn. The next opening sends
+/// the turns once, and they are owed no more, also when the writer failed: he has seen them.
+#[test]
+fn a_stored_session_left_before_two_jobs_run_is_owed_the_turns_of_both() {
+    let mut day = Day::new();
+    let setup = day.writing.setup();
+    day.writing.settings(setup, true);
+    day.turn(&["away/a.rs"]);
+    day.turn(&["away/b.rs"]);
+    day.store_away();
+    day.open_stored();
+    let change = |act: fn(&mut Studio)| act(&mut day.core.lock().unwrap());
+    change(|core| drop(core.see_session("s1")));
+    change(|core| drop(core.mark_unseen("s1")));
+    day.open_queued();
+    change(|core| drop(core.see_session("s1")));
+    day.store_away();
+    day.writing.run_queued();
+    assert_eq!(day.calls(), 0, "it is nowhere");
+    for opening in ["the next", "a later one"] {
+        day.open_stored();
+        day.writing.run_queued();
+        let asked = day.asked.lock().unwrap().clone();
+        let groups: Vec<_> = asked.into_iter().map(|(groups, _)| groups).collect();
+        let both = group("away", &["away/a.rs", "away/b.rs"], &[0, 1]);
+        assert_eq!(groups, [vec![both]], "{opening}");
+    }
+}
+
+/// A stored session that he leaves while its job reads its turns gets no line from the part of them that was read, and its lines at
+/// its next opening.
+#[test]
+fn a_stored_session_left_while_its_turns_are_read_gets_its_lines_when_it_opens_again() {
+    let mut day = Day::new();
+    let setup = day.writing.setup();
+    day.writing.settings(setup, true);
+    day.turn(&["core/a.rs"]);
+    day.store_away();
+    day.open_stored();
+    day.core.lock().unwrap().see_session("s1").unwrap();
+    day.stored = {
+        let mut core = day.core.lock().unwrap();
+        core.slot_comes_back("s1");
+        let stored = core.stored("s1").unwrap();
+        core.let_go(&["s1".into()]);
+        core.view_stored(stored.clone());
+        Some(stored)
+    };
+    // The job finds the session, then waits for the store before it reads the turns.
+    let store = day.store.lock().unwrap();
+    std::thread::scope(|threads| {
+        threads.spawn(|| day.writing.run_queued());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        day.core.lock().unwrap().select_none();
+        drop(store);
+    });
+    assert_eq!((day.calls(), day.lines()), (0, vec![]), "it left");
+    day.open_stored();
+    day.writing.run_queued();
+    assert_eq!((day.calls(), day.lines()), (1, vec![line("core", 0)]));
 }
 
 /// A case of `no_call_when_summaries_are_off_or_no_part_changed`.

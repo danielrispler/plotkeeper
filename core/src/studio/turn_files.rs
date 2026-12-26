@@ -196,7 +196,8 @@ impl Studio {
     /// too large: it is not asked again until a new tree lands.
     pub fn settle_turn_files(&mut self, ask: &TurnDiff) {
         let turn = self
-            .session_mut(&ask.session_id)
+            .sessions
+            .get_mut(&ask.session_id)
             .and_then(|s| s.turns.get_mut(ask.turn));
         if let Some(turn) = turn {
             turn.files_asked = Some((0, true));
