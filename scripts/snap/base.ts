@@ -236,6 +236,7 @@ export const base = {
   select: noSelection,
   selected: noSelection,
   sessions: [],
+  hidden_sessions: [],
   remove_api_key: null,
   set_api_key: null,
   set_explanations: "{}",

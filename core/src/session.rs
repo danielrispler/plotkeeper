@@ -72,7 +72,7 @@ pub struct Session {
     pub state: State,
     /// Its task has landed; the shell sets it from `Studio::landed` as it sends the list.
     pub landed: bool,
-    /// Daniel deleted it: the list leaves it out until it starts again.
+    /// Daniel deleted it: the list leaves it out until it starts again or he unhides it (#1536).
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) deleted: bool,
     /// Daniel cleared it off the list (#1523): only History shows it until its next prompt or start.
@@ -1824,7 +1824,7 @@ impl Session {
         }
     }
 
-    /// Whether Daniel deleted it, and it has not started again.
+    /// Whether Daniel deleted it, and it has not started again nor been unhidden.
     pub fn is_deleted(&self) -> bool {
         self.deleted
     }

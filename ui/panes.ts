@@ -2,7 +2,6 @@
 // whole diff and a worker's log. The column itself is gone, since the map is the page's base (#386), and Home with it (#388).
 
 import { diffRequest, drawDiff } from "./diff.js";
-import { drawHistory } from "./history.js";
 import { sessionName } from "./list-model.js";
 import { followLog, showLog, showMissing } from "./log.js";
 import { followPanelLog, panelShown, showPanel } from "./panel.js";
@@ -36,8 +35,7 @@ diffRequest.open = (id, turn) => {
   showPanel({ kind: "diff", session: id, turn });
 };
 
-/** The left panel's History, diff and worker's log, drawn in the panel's box. */
-export const historyIn = (place: HTMLElement) => drawHistory(place, studio.listed);
+/** The left panel's diff and worker's log, drawn in the panel's box. */
 export function diffIn(place: HTMLElement, id: string, turn: number) {
   const session = studio.listed.find((s) => s.id === id);
   if (session) drawDiff(place, session, turn, () => void select(id));

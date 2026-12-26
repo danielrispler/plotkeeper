@@ -2,7 +2,7 @@
 // in the list and those leaving it. Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { branchOf, drawHistory, historyRows, matches, projectName } from "../../dist/history.js";
+import { branchOf, drawHistory, hiddenUnread, historyRows, matches, projectName, showHidden } from "../../dist/history.js";
 import { CLEAR_WINDOW_MS, sidebarSessions } from "../../dist/list-model.js";
 import { listOrder, showSessions, startList } from "../../dist/list.js";
 import { studio } from "../../dist/state.js";
@@ -51,7 +51,7 @@ function clearPage() {
       showSessions([session("s1", state, 1, {
         landed: true, off_list: false, unseen: false, agents: [], questions: [], turns: [], blocked_commands: [], transcript: {}, capabilities: { agent: "claude" }, ...extra,
       })]);
-      drawHistory(history, studio.listed);
+      drawHistory(history);
     },
     shows: () => ({ list: ids(listOrder()), link: links.querySelector(".history-link")?.textContent ?? null, history: history.querySelectorAll(".session-row").length, chip: document.getElementById("needs-you")?.textContent }),
     button: () => links.querySelector(".clear-landed"),
@@ -120,6 +120,138 @@ test("a landed session that ended is in History already, so Clear landed is not 
   page.sent("ended");
   assert.deepEqual(page.shows(), { list: [], link: "History · 1", history: 1, chip: "" });
   assert.equal(page.button(), null);
+});
+
+// A hidden session as the server sends it (#1536).
+/** @returns {import("../../dist/types.js").HiddenSession} */
+const hidden = (id, name, extra = {}) => ({
+  id, agent: "claude", name, prompt_name: null, identity: { issue: null, branch: null, pr: null, worktree: "", name: "" }, folder_name: "ui", project: "/w/plotkeeper",
+  turns: [], transcript: { branch: null }, last_event_at: 1, state: "ended", off_list: false, ...extra,
+});
+
+// The open History with `listed` in the list and `gone` hidden, and what it and the list's link show. The page asks nothing of the server at a draw.
+function historyPage(listed, gone) {
+  const page = clearPage();
+  const box = /** @type {any} */ (connect(new El("div")));
+  const draw = () => drawHistory(box);
+  if (gone) showHidden(gone);
+  showSessions(listed);
+  draw();
+  const view = (name) => box.querySelector(`[data-key="view ${name}"]`);
+  return Object.assign(page, {
+    box, draw, view,
+    // Another tab's hide or unhide, or a hidden session that started again: what the server sends then.
+    sent(gone) {
+      showHidden(gone);
+      draw();
+    },
+    open(name) {
+      view(name).focus();
+      view(name).click();
+    },
+    type(words) {
+      const search = box.querySelector("input");
+      search.value = words;
+      search.oninput();
+    },
+    link: () => /** @type {any} */ (document.getElementById("history-link")).querySelector(".history-link")?.textContent ?? null,
+    names: () => box.querySelectorAll(".name").map((/** @type {any} */ node) => node.textContent),
+    unhide: (id) => box.querySelector(`[data-key="${id} unhide"]`),
+    empty: () => box.querySelector(".empty")?.textContent ?? null,
+    pressed: () => box.querySelectorAll("[aria-pressed]").filter((/** @type {any} */ node) => node.dataset.key.startsWith("view ")).map((/** @type {any} */ node) => [node.textContent, node.getAttribute("aria-pressed")]),
+  });
+}
+const full = { agents: [], questions: [], turns: [], blocked_commands: [], unseen: false, landed: false, capabilities: { agent: "claude" } };
+
+test("History says nothing of the hidden sessions but their count, and its search finds none; the Hidden view has them (#1536)", () => {
+  const page = historyPage([session("a", "ended", 1, { ...full, name: "Fix the parser" })], [
+    hidden("h1", "Parser rewrite", { transcript: { branch: "feature/login" } }),
+    hidden("h2", null, { turns: [{ prompt: "Stop sending the deleted shapes to everyone in the room" }] }),
+  ]);
+  assert.deepEqual([page.link(), page.pressed(), page.names()], ["History · 1", [["History", "true"], ["Hidden · 2", "false"]], ["Fix the parser"]]);
+  page.type("parser");
+  assert.deepEqual(page.names(), ["Fix the parser"]);
+  page.type("rewrite");
+  assert.deepEqual([page.names(), page.empty()], [[], "No session matches"]);
+  page.type("");
+
+  page.open("hidden");
+  assert.deepEqual([page.pressed(), page.names()], [[["History", "false"], ["Hidden · 2", "true"]], ["Parser rewrite", "Stop sending the deleted shapes to"]]);
+  assert.equal(page.box.querySelector(".l2").textContent, "plotkeeper · feature/login");
+  page.type("LOGIN");
+  assert.deepEqual(page.names(), ["Parser rewrite"]);
+  page.type("");
+});
+
+test("a press on the switch keeps the keyboard on it, over the list's updates too, and each view keeps its own query (#1536)", () => {
+  const page = historyPage([session("a", "ended", 1, { ...full, name: "Fix the parser" })], [hidden("h1", "Parser rewrite"), hidden("h2", "Login")]);
+  page.type("fix");
+  for (const [to, query, names] of /** @type {const} */ ([["hidden", "", ["Parser rewrite", "Login"]], ["history", "fix", ["Fix the parser"]], ["hidden", "log", ["Login"]]])) {
+    const button = page.view(to);
+    page.open(to);
+    if (query === "log") page.type("log");
+    page.draw();
+    assert.equal(/** @type {any} */ (document.activeElement), button, `${to}: the focus`);
+    assert.ok(button.isConnected, to);
+    assert.deepEqual([page.box.querySelector("input").value, page.names()], [query, names], to);
+  }
+  page.type("");
+  page.open("history");
+  page.type("");
+});
+
+test("Unhide asks the server, and the keyboard goes to the row that takes its place, else to the switch (#1536)", async () => {
+  const rows = [hidden("h1", "One"), hidden("h2", "Two"), hidden("h3", "Three")];
+  const page = historyPage([], rows);
+  page.open("hidden");
+  assert.equal(page.unhide("h2")?.getAttribute("aria-label"), "Unhide Two");
+  const press = async (id) => {
+    page.unhide(id).focus();
+    page.unhide(id).click();
+    await new Promise((done) => setImmediate(done));
+  };
+  // The row goes once the server says so, as another tab's unhide or a start of the session does.
+  for (const [id, left, focus] of /** @type {const} */ ([["h2", ["h1", "h3"], "h3 unhide"], ["h3", ["h1"], "h1 unhide"], ["h1", [], "view hidden"]])) {
+    await press(id);
+    assert.deepEqual(page.calls.at(-1), ["unhide_session", { id }]);
+    page.sent(rows.filter((row) => /** @type {readonly string[]} */ (left).includes(row.id)));
+    assert.equal(/** @type {any} */ (document.activeElement).dataset.key, focus, id);
+  }
+  assert.deepEqual([page.pressed()[1], page.empty()], [["Hidden", "true"], "No hidden sessions"]);
+  // A row that goes with the keyboard elsewhere leaves it there.
+  page.sent(rows);
+  page.view("history").focus();
+  page.sent([]);
+  assert.equal(/** @type {any} */ (document.activeElement), page.view("history"));
+});
+
+test("the list's link opens History while there is a hidden session alone, and says no count (#1536)", () => {
+  const page = historyPage([], []);
+  assert.equal(page.link(), null);
+  page.sent([hidden("h1", "One")]);
+  assert.equal(page.link(), "History");
+  page.sent([]);
+  assert.equal(page.link(), null);
+});
+
+test("hidden sessions that did not read say so with Try again, never that there are none (#1536)", () => {
+  studio.hidden = null;
+  const page = historyPage([], null);
+  page.open("hidden");
+  assert.deepEqual([page.pressed()[1], page.empty()], [["Hidden", "true"], null], "not read yet");
+  let asked = 0;
+  hiddenUnread(() => asked++);
+  page.draw();
+  assert.match(page.empty(), /^The hidden sessions could not be read\./);
+  page.box.querySelector(".status-again").click();
+  assert.equal(asked, 1);
+  page.sent([]);
+  assert.equal(page.empty(), "No hidden sessions");
+  // A later read that fails leaves what is known.
+  page.sent([hidden("h1", "One")]);
+  hiddenUnread(() => {});
+  page.draw();
+  assert.deepEqual([page.names(), page.empty()], [["One"], null]);
 });
 
 test("the project is the name of the session's project folder, not of the folder it ended in", () => {
