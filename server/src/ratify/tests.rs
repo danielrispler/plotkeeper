@@ -820,8 +820,9 @@ mod git_repo {
 
     /// `pending` once the landed commits' changes were read.
     fn pending_read(cache: &ChangesCache, repo: &Path, project: &Project) -> Vec<Pending> {
-        read_changes(cache, repo, project).unwrap();
-        let (found, known) = pending(cache, repo, project);
+        let refs = Refs::read(repo);
+        read_changes(cache, repo, &refs, project).unwrap();
+        let (found, known) = pending(cache, repo, &refs, project);
         assert!(known, "every landed commit's changes were read");
         found
     }

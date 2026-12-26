@@ -162,7 +162,8 @@ fn more_map_versions_commits_and_tagged_files_start_no_more_gits_than_their_batc
         let (_dir, main) = grown(versions, rewritten, now);
         let shown = map(versions, versions, rewritten);
         let wanted = ["a", "late", "nobody"].map(String::from);
-        let (born, births) = trace.of(|| history::part_births(Path::new(&main), &wanted).unwrap());
+        let (born, births) =
+            trace.of(|| history::part_births(Path::new(&main), "main", &wanted).unwrap());
         let first = now - 60 * (versions - 1) as u64;
         assert_eq!(
             born,
@@ -193,7 +194,7 @@ fn more_map_versions_commits_and_tagged_files_start_no_more_gits_than_their_batc
     // All that is asked for is in the first versions each walk reads: the oldest for births, the newest for drift.
     let (_dir, main) = grown(200, 200, now);
     let wanted = ["a", "b"].map(String::from);
-    let (_, births) = trace.of(|| history::part_births(Path::new(&main), &wanted));
+    let (_, births) = trace.of(|| history::part_births(Path::new(&main), "main", &wanted));
     let text = map(200, 200, 200).replace(r#""purpose":"p""#, r#""purpose":"rewritten""#);
     fs::write(Path::new(&main).join("system-map.json"), &text).unwrap();
     git(Path::new(&main), &["add", "system-map.json"]);

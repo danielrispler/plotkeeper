@@ -194,7 +194,7 @@ fn the_map_reads_the_default_branch_else_the_checkout_else_a_pending_pr() {
             let file = serde_json::json!({ "number": 12, "branch": "first-map/1", "map": text });
             std::fs::write(&pending, file.to_string()).unwrap();
         }
-        let state = read_checked(&repo, |_| Some(pending.clone()));
+        let state = read_checked(&repo, &Refs::read(&repo), |_| Some(pending.clone()));
         let name = c.name;
         assert_eq!(state.status, c.status, "{name}: status");
         assert_eq!(state.from, c.from, "{name}: from");
@@ -926,7 +926,7 @@ fn the_checkout_banner_lists_untracked_files_that_are_not_gitignored() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, "x").unwrap();
         }
-        let state = read_checked(&o.main, |_| None);
+        let state = read_checked(&o.main, &Refs::read(&o.main), |_| None);
         let name = c.name;
         match c.problem {
             Some(word) => assert!(
@@ -1362,6 +1362,24 @@ fn a_walk_that_another_one_overtook_goes_on_from_there_to_the_tip() {
 }
 
 #[test]
+fn a_check_that_another_walk_passed_does_not_go_back_to_the_tip_it_read() {
+    let rig = Landing::new();
+    rig.land(2, "a");
+    let held = rig.hold("a/x\nsystem-map.json\n");
+    assert_eq!(rig.read(false)["landed_check"]["state"], "checking");
+    rig.until("the walk", || rig.walks() == 1);
+    rig.land(3, "b");
+    // What a walk to the newer tip leaves, once its mist was marked as caught up.
+    update_user(&state_file().unwrap(), &rig.project(), |user| {
+        user.fog.processed = Some(head(&rig.dir));
+    })
+    .unwrap();
+    std::fs::remove_file(held).unwrap();
+    assert_eq!(misted(&rig.settled()), [""; 0], "it came back");
+    assert_eq!(rig.processed(), Some(head(&rig.dir)));
+}
+
+#[test]
 fn a_failed_check_starts_again_only_by_a_fetch_a_new_tip_or_the_end_of_a_turn() {
     type Trigger = fn(&Landing, u64) -> serde_json::Value;
     let triggers: [(&str, Trigger); 3] = [
@@ -1432,7 +1450,8 @@ fn a_git_that_fails_while_map_changes_are_read_fails_the_check() {
                 code: 128,
                 ..Default::default()
             };
-            rig.git_with(&[(&["--format=%H%x09%P%x09%ct%x09%s", "main"], failing)]);
+            let tip = head(&rig.dir);
+            rig.git_with(&[(&["--format=%H%x09%P%x09%ct%x09%s", &tip], failing)]);
             Box::new(|| rig.answering())
         } else {
             Box::new(rig.lose("main~1:system-map.json"))
@@ -1462,48 +1481,401 @@ fn a_git_that_fails_while_map_changes_are_read_fails_the_check() {
     }
 }
 
-#[test]
-fn a_first_open_says_nothing_of_a_check_and_starts_clear_at_the_fetched_tip() {
-    let o = origin();
-    let seed = o.seed.clone();
-    let land = |name: &str, text: &str| {
-        std::fs::create_dir_all(seed.join("a")).unwrap();
-        commit_file(&seed, name, text);
-        git(&seed, &["push", "-q", "origin", "trunk"]);
-    };
-    land("system-map.json", LANDED);
-    git(&o.main, &["pull", "-q", "--ff-only"]);
-    land("a/x", "2");
-    let tip = head(&seed);
-    let rig = Landing::over(o.main.clone(), Box::new(o), false);
-    let first = rig.read(true);
-    assert_eq!(first["landed_check"], serde_json::Value::Null);
-    rig.until("the fetch", || rig.processed().is_some());
-    assert_eq!(rig.processed(), Some(tip));
-    let next = rig.settled();
-    assert_eq!(next["landed_check"], serde_json::Value::Null);
-    assert_eq!(misted(&next), [""; 0]);
-    assert_eq!(rig.walks(), 0);
+impl Landing {
+    /// A map read held once it read the refs, at the map's text, while `meanwhile` runs.
+    fn read_while(&self, tip: &str, meanwhile: impl FnOnce()) -> serde_json::Value {
+        use studio_test_support::fake::{Behaviour, Helper, helper_pid};
+        let held = self.home.path().join("held");
+        std::fs::write(&held, "").unwrap();
+        let text = Behaviour {
+            stdout: git(&self.dir, &["show", &format!("{tip}:system-map.json")]),
+            hold_while: Some(held.clone()),
+            // Its id says that the read is there.
+            helper: Some(Helper {
+                program: self.git.clone(),
+                holds_output: false,
+            }),
+            ..Behaviour::default()
+        };
+        self.git_with(&[(&["show", &format!("{tip}:system-map.json")], text)]);
+        let fake = self.bin.path().join(self.git.file_name().unwrap());
+        let (app, project) = (&self.app, self.project());
+        let state = std::thread::scope(|scope| {
+            let read = scope.spawn(move || map_state(project, false, app).unwrap());
+            self.until("the read of the map's text", || helper_pid(&fake).is_some());
+            // The held one goes on by what it was told; every later git is the real one.
+            self.answering();
+            meanwhile();
+            std::fs::remove_file(&held).unwrap();
+            read.join().unwrap()
+        });
+        serde_json::to_value(state).unwrap()
+    }
 }
 
-/// Tips named for the test, as [`landed_tips`] reads them.
-fn tips(walked: &str) -> Tips {
-    Some(Some((walked.into(), walked.into())))
+#[test]
+fn a_check_that_ends_while_the_map_is_read_is_not_started_again_by_that_read() {
+    // Whether a commit landed before the read, and whether git fails on the one that lands during it.
+    for (before, fails) in [(false, false), (true, false), (true, true)] {
+        let case = format!("landed before: {before}, fails: {fails}");
+        let rig = Landing::new();
+        if before {
+            rig.land(2, "a");
+        }
+        let state = rig.read_while(&head(&rig.dir), || {
+            rig.land(3, "b");
+            if fails {
+                // Never put back.
+                drop(rig.lose("main:system-map.json"));
+            }
+            rig.turn_ends();
+            assert_eq!(rig.walks(), 1, "{case}");
+        });
+        let said = &state["landed_check"];
+        if fails {
+            assert_eq!(said["state"], "failed", "{case}");
+        } else {
+            assert_eq!(*said, serde_json::Value::Null, "{case}");
+            assert_eq!(rig.processed(), Some(head(&rig.dir)), "{case}");
+        }
+        // The next read is of the newer tip, and says the same.
+        assert_eq!(rig.read(false)["landed_check"], *said, "{case}");
+        assert_eq!(rig.walks(), 1, "{case}: a check was started");
+    }
+}
+
+#[test]
+fn a_first_open_says_nothing_of_a_check_and_starts_clear_at_the_fetched_tip() {
+    // Whether the fetch's thread starts the mist, at the newer tip, for sure while the map is read; else whenever it comes to it.
+    for during in [true, false] {
+        let o = origin();
+        let seed = o.seed.clone();
+        let land = |name: &str, text: &str| {
+            std::fs::create_dir_all(seed.join("a")).unwrap();
+            commit_file(&seed, name, text);
+            git(&seed, &["push", "-q", "origin", "trunk"]);
+        };
+        land("system-map.json", LANDED);
+        git(&o.main, &["pull", "-q", "--ff-only"]);
+        land("a/x", "2");
+        let tip = head(&seed);
+        let rig = Landing::over(o.main.clone(), Box::new(o), false);
+        let first = if during {
+            rig.read_while(&head(&rig.dir), || {
+                git(&rig.dir, &["fetch", "-q", "origin"]);
+                landed(&rig.app, &rig.project(), true);
+            })
+        } else {
+            rig.read(true)
+        };
+        let none = serde_json::Value::Null;
+        assert_eq!(first["landed_check"], none, "during: {during}");
+        rig.until("the fetch", || rig.processed().is_some());
+        assert_eq!(rig.processed(), Some(tip), "during: {during}");
+        let next = rig.settled();
+        assert_eq!(next["landed_check"], none, "during: {during}");
+        assert_eq!(misted(&next), [""; 0], "during: {during}");
+        assert_eq!(rig.walks(), 0, "during: {during}");
+    }
+}
+
+/// Which question about the default branch `git`, a line of git's trace, asks: `origin/HEAD`, a branch's tip, or whether the local
+/// branch holds `origin`'s; none for a git that asks nothing of a branch by its name.
+fn branch_question(git: &str) -> Option<String> {
+    let named = ["trunk", "main", "master"]
+        .into_iter()
+        .find(|name| git.contains(name));
+    if git.contains("refs/remotes/origin/HEAD") {
+        Some("origin/HEAD".into())
+    } else if git.contains("--is-ancestor") {
+        Some("holds".into())
+    } else {
+        let side = if git.contains("origin/") {
+            "origin's"
+        } else {
+            "local"
+        };
+        named.map(|name| format!("{side} {name}"))
+    }
+}
+
+impl Landing {
+    /// How often each question about the default branch was asked since the trace was last cleared, and clears it.
+    fn questions(&self) -> BTreeMap<String, usize> {
+        let trace = self.home.path().join("git-trace");
+        let mut asked = BTreeMap::new();
+        for question in std::fs::read_to_string(&trace)
+            .unwrap()
+            .lines()
+            .filter_map(|line| branch_question(line.split_once("built-in: git ")?.1))
+        {
+            *asked.entry(question).or_default() += 1;
+        }
+        std::fs::write(trace, "").unwrap();
+        asked
+    }
+}
+
+/// A case: its name, what it does to the clone, the ref the map is read from, and the commits it and the mist are at, by name.
+type BranchCase = (
+    &'static str,
+    fn(&Path),
+    Option<&'static str>,
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+fn branch_cases() -> [BranchCase; 8] {
+    fn unset(main: &Path) {
+        git(main, &["remote", "set-head", "origin", "-d"]);
+    }
+    fn local(main: &Path) {
+        commit_file(main, "local", "1");
+    }
+    fn behind(main: &Path) {
+        git(main, &["reset", "-q", "--hard", "HEAD~1"]);
+    }
+    let origins = Some("refs/remotes/origin/trunk");
+    [
+        ("equal", |_| {}, Some("origin/trunk"), origins, origins),
+        (
+            "ahead",
+            local,
+            Some("origin/trunk"),
+            origins,
+            Some("refs/heads/trunk"),
+        ),
+        ("behind", behind, Some("origin/trunk"), origins, origins),
+        (
+            "diverged",
+            |main| {
+                behind(main);
+                local(main);
+            },
+            Some("origin/trunk"),
+            origins,
+            origins,
+        ),
+        (
+            "missing",
+            |main| {
+                git(main, &["checkout", "-q", "--detach"]);
+                git(main, &["branch", "-q", "-D", "trunk"]);
+            },
+            Some("origin/trunk"),
+            origins,
+            origins,
+        ),
+        (
+            "origin/HEAD unset, a local main",
+            |main| {
+                unset(main);
+                local(main);
+                git(main, &["branch", "-q", "-m", "main"]);
+            },
+            Some("main"),
+            Some("refs/heads/main"),
+            Some("refs/heads/main"),
+        ),
+        (
+            "origin/HEAD unset, a local master",
+            |main| {
+                unset(main);
+                git(main, &["branch", "-q", "-m", "master"]);
+            },
+            Some("master"),
+            Some("refs/heads/master"),
+            Some("refs/heads/master"),
+        ),
+        ("no default branch", unset, None, None, None),
+    ]
+}
+
+#[test]
+fn a_map_read_and_a_check_each_ask_once_where_the_default_branch_is() {
+    for (name, change, reference, read_at, walked_at) in branch_cases() {
+        let o = origin();
+        std::fs::create_dir(o.seed.join("a")).unwrap();
+        commit_file(&o.seed, "system-map.json", LANDED);
+        commit_file(&o.seed, "a/x", "1");
+        git(&o.seed, &["push", "-q", "origin", "trunk"]);
+        git(&o.main, &["pull", "-q", "--ff-only"]);
+        change(&o.main);
+        let rig = Landing::over(o.main.clone(), Box::new(o), false);
+        landed(&rig.app, &rig.project(), false);
+        // The free check has run, so the read works out the drifted parts too.
+        check_on_focus(&rig.app, &rig.project())
+            .unwrap()
+            .join()
+            .unwrap();
+        rig.questions();
+        let state = rig.read(false);
+        let asked = rig.questions();
+        assert!(asked.values().all(|times| *times == 1), "{name}: {asked:?}");
+        assert_eq!(asked.get("origin/HEAD"), Some(&1), "{name}");
+        let at = |branch: Option<&str>| {
+            branch.map_or(serde_json::Value::Null, |branch| {
+                git(&rig.dir, &["rev-parse", branch]).into()
+            })
+        };
+        assert_eq!(state["reference"], serde_json::json!(reference), "{name}");
+        assert_eq!(state["commit"], at(read_at), "{name}: the map's commit");
+        assert_eq!(
+            state["history"]["head"],
+            at(walked_at),
+            "{name}: the mist's"
+        );
+        assert_eq!(state["status"], "loaded", "{name}");
+        let from = if reference.is_some() {
+            "default-branch"
+        } else {
+            "checkout"
+        };
+        assert_eq!(state["from"], from, "{name}");
+        let note = match reference {
+            Some("origin/trunk") => serde_json::Value::Null,
+            Some(local) => format!("origin/HEAD is not set, so this is the local {local}").into(),
+            None => "this repository has no default branch to read".into(),
+        };
+        assert_eq!(state["note"], note, "{name}");
+        assert_eq!(state["landed_check"], serde_json::Value::Null, "{name}");
+
+        // A read that starts a check: one set of questions each.
+        if !["equal", "ahead", "origin/HEAD unset, a local main"].contains(&name) {
+            continue;
+        }
+        rig.land(9, "a");
+        rig.questions();
+        let told = rig.told();
+        assert_eq!(
+            rig.read(false)["landed_check"]["state"],
+            "checking",
+            "{name}"
+        );
+        rig.until("the end of the check", || rig.told() > told);
+        let asked = rig.questions();
+        assert!(asked.values().all(|times| *times == 2), "{name}: {asked:?}");
+        assert_eq!(rig.processed(), Some(head(&rig.dir)), "{name}");
+        assert_eq!(misted(&rig.settled()), ["a"], "{name}");
+    }
+}
+
+#[test]
+fn a_map_read_while_the_branch_moves_is_all_about_the_commit_read_first() {
+    let (repo, main) = repo();
+    let rig = Landing::over(PathBuf::from(main), Box::new(repo), false);
+    let now = crate::ratify::now();
+    let weeks_ago = |weeks: u64| now - weeks * crate::staleness::WEEK;
+    let git_at = |at: u64, args: &[&str]| {
+        let mut git = run::git(&rig.dir);
+        git.args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .env("GIT_COMMITTER_DATE", format!("@{at} +0000"));
+        let out = run_until(&mut git, GIT_READ_LIMIT).unwrap();
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .trim_end()
+            .to_string()
+    };
+    let commit = |at: u64, files: &[(&str, &str)]| {
+        for (name, text) in files {
+            std::fs::create_dir_all(rig.dir.join(name).parent().unwrap()).unwrap();
+            std::fs::write(rig.dir.join(name), text).unwrap();
+        }
+        git_at(at, &["add", "-A"]);
+        git_at(at, &["commit", "-q", "-m", "Work"]);
+        head(&rig.dir)
+    };
+    // On `first`, part a's file changed since its text, and a is older than the engagement with it.
+    commit(weeks_ago(40), &[("system-map.json", LANDED), ("a/x", "1")]);
+    let first = commit(weeks_ago(39), &[("a/x", "2")]);
+    // On `moved`, a history of one commit, a's text is as new as its file, and a came after the engagement.
+    let reworded = LANDED.replace("First.", "Moved.");
+    commit(now, &[("system-map.json", &reworded)]);
+    let moved = git_at(now, &["commit-tree", "HEAD^{tree}", "-m", "Moved"]);
+    git(&rig.dir, &["reset", "-q", "--hard", &first]);
+    let (file, project) = (state_file().unwrap(), rig.project());
+    update_user(&file, &project, |user| {
+        user.staleness.since = Some(weeks_ago(40));
+        let read = crate::staleness::Activity::Refresher;
+        crate::staleness::touch(user, "a", read, weeks_ago(4));
+    })
+    .unwrap();
+    check_on_focus(&rig.app, &project).unwrap().join().unwrap();
+
+    // The branch moves once git has said where it is.
+    let held = rig.home.path().join("held");
+    std::fs::write(&held, "").unwrap();
+    let answers = studio_test_support::fake::Behaviour {
+        stdout: first.clone(),
+        hold_while: Some(held.clone()),
+        ..Default::default()
+    };
+    rig.git_with(&[(&["--verify", "-q", "refs/heads/main"], answers)]);
+    rig.questions();
+    let state = std::thread::scope(|scope| {
+        let (app, project) = (&rig.app, project.clone());
+        let read = scope.spawn(move || map_state(project, false, app).unwrap());
+        let trace = rig.home.path().join("git-trace");
+        rig.until("the read", || {
+            std::fs::read_to_string(&trace).is_ok_and(|said| said.contains("origin/HEAD"))
+        });
+        git(&rig.dir, &["update-ref", "refs/heads/main", &moved]);
+        std::fs::remove_file(&held).unwrap();
+        serde_json::to_value(read.join().unwrap()).unwrap()
+    });
+    let told = |state: &serde_json::Value| {
+        let of = |field: &str| state[field].clone();
+        [
+            of("commit"),
+            of("source"),
+            of("drifted"),
+            state["history"]["head"].clone(),
+        ]
+    };
+    let about = |commit: &str, map: &str, drifted: &[&str]| {
+        [
+            commit.into(),
+            map.into(),
+            serde_json::json!(drifted),
+            commit.into(),
+        ]
+    };
+    assert_eq!(told(&state), about(&first, LANDED, &["a"]));
+    assert_eq!(state["stale"], serde_json::json!({ "a": 1 }));
+    rig.answering();
+    assert_eq!(told(&rig.read(false)), about(&moved, &reworded, &[]));
+}
+
+/// Refs whose tips are named for the test.
+fn refs(walked: &str) -> Refs {
+    let default = DefaultBranch {
+        reference: "main".into(),
+        note: None,
+        commit: Some(walked.into()),
+    };
+    Refs {
+        default: Some(default),
+        local: None,
+        walked: Some(walked.into()),
+        failed: None,
+        read: Instant::now(),
+    }
 }
 
 #[test]
 fn a_check_whose_thread_panics_or_never_runs_frees_its_project() {
     let checks = Arc::new(LandedChecks::default());
-    let looks = |again| checks.look("p", &tips("1"), true, again);
+    let looks = |again| checks.look("p", &refs("1"), true, again);
     // Its thread was never started: the next look has the check.
     drop(looks(false));
     let (said, claim) = looks(false);
     assert_eq!(said, Some(LandedCheck::Checking));
     let claim = claim.unwrap();
-    let broken = std::thread::spawn(|| claim.run(|| tips("1"), || panic!("the check broke")));
+    let broken = std::thread::spawn(|| claim.run(|| refs("1"), |_| panic!("the check broke")));
     assert!(broken.join().is_err());
-    looks(false).1.unwrap().run(|| tips("1"), || None);
-    assert_eq!(checks.look("p", &tips("1"), false, false).0, None);
+    looks(false).1.unwrap().run(|| refs("1"), |_| None);
+    assert_eq!(checks.look("p", &refs("1"), false, false).0, None);
     // A check that ended well is not started again at the same tips, whatever a look finds still missing.
     let (said, claim) = looks(false);
     assert!(said.is_none() && claim.is_none());
@@ -1515,8 +1887,8 @@ fn a_tip_that_moves_just_as_a_check_ends_is_checked() {
     for round in 0..500 {
         let checks = Arc::new(LandedChecks::default());
         let (tip, checked) = (AtomicU64::new(1), AtomicU64::new(0));
-        let now = || tips(&tip.load(Ordering::SeqCst).to_string());
-        let check = || {
+        let now = || refs(&tip.load(Ordering::SeqCst).to_string());
+        let check = |_| {
             checked.store(tip.load(Ordering::SeqCst), Ordering::SeqCst);
             None
         };

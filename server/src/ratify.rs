@@ -674,7 +674,7 @@ pub fn rows(
 // ---------------------------------------------------------------------------------------------------------------
 // The map's changes in git.
 
-use crate::map::{CheckFailed, checked_default_ref, checked_git, default_ref, git, is_shallow};
+use crate::map::{CheckFailed, Refs, checked_git, default_ref, git, is_shallow};
 use studio_workbench::run::RunError;
 
 /// An item the part sheet says is not yet ratified.
@@ -990,14 +990,15 @@ fn pr_changes_in(
     }
 }
 
-/// The commits whose map changes wait for a decision: the PRs that landed on the default branch after the project's first run.
-fn waiting(repo: &Path, project: &Project) -> Result<Vec<Landed>, CheckFailed> {
-    let Some((reference, _)) = checked_default_ref(repo)? else {
+/// The commits whose map changes wait for a decision: the PRs that landed on the default branch, up to its commit in `refs`, after the
+/// project's first run.
+fn waiting(repo: &Path, refs: &Refs, project: &Project) -> Result<Vec<Landed>, CheckFailed> {
+    let Some(tip) = refs.commit() else {
         return Ok(vec![]);
     };
     // Keep the sheet's squash-only rule. Reading an old merge must not create pending items. Commit times do not only grow along the
     // first-parent line (a rebase or a backdated commit), so an old one is passed over, not the end of the walk.
-    let mut landed = checked_first_parents(repo, &reference, WALK, pr_of)?;
+    let mut landed = checked_first_parents(repo, tip, WALK, pr_of)?;
     landed.retain(|landed| landed.at > project.since && landed.pr.is_some());
     Ok(landed)
 }
@@ -1008,6 +1009,7 @@ fn waiting(repo: &Path, project: &Project) -> Result<Vec<Landed>, CheckFailed> {
 pub(crate) fn pending(
     cache: &ChangesCache,
     repo: &Path,
+    refs: &Refs,
     project: &Project,
 ) -> (Vec<Pending>, bool) {
     let mut seen = std::collections::HashSet::new();
@@ -1026,7 +1028,10 @@ pub(crate) fn pending(
             add(r.item());
         }
     }
-    let Ok(waiting) = waiting(repo, project) else {
+    if !refs.is_answered() {
+        return (found, false);
+    }
+    let Ok(waiting) = waiting(repo, refs, project) else {
         return (found, false);
     };
     let mut known = true;
@@ -1050,23 +1055,26 @@ pub(crate) fn pending(
 pub(crate) fn read_changes(
     cache: &ChangesCache,
     repo: &Path,
+    refs: &Refs,
     project: &Project,
 ) -> Result<(), CheckFailed> {
-    let read = waiting(repo, project)?.into_iter().try_for_each(|landed| {
-        let key = (repo.display().to_string(), landed.commit.clone());
-        if cache.get(&key).is_some() {
-            return Ok(());
-        }
-        let old = match &landed.parent {
-            Some(parent) => checked_map_at(repo, parent)?,
-            // The history a shallow clone lacks is not "no map before": git fails on what is missing.
-            None if is_shallow(repo) => checked_map_at(repo, &format!("{}^", landed.commit))?,
-            None => None,
-        };
-        let new = checked_map_at(repo, &landed.commit)?;
-        cache.insert(key, map_items(old.as_deref(), new.as_deref()));
-        Ok(())
-    });
+    let read = waiting(repo, refs, project)?
+        .into_iter()
+        .try_for_each(|landed| {
+            let key = (repo.display().to_string(), landed.commit.clone());
+            if cache.get(&key).is_some() {
+                return Ok(());
+            }
+            let old = match &landed.parent {
+                Some(parent) => checked_map_at(repo, parent)?,
+                // The history a shallow clone lacks is not "no map before": git fails on what is missing.
+                None if is_shallow(repo) => checked_map_at(repo, &format!("{}^", landed.commit))?,
+                None => None,
+            };
+            let new = checked_map_at(repo, &landed.commit)?;
+            cache.insert(key, map_items(old.as_deref(), new.as_deref()));
+            Ok(())
+        });
     cache.save();
     read
 }

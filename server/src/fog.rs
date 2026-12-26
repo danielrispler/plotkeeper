@@ -23,8 +23,8 @@ use std::{
 use studio_workbench::run::{self, run_until_with_input};
 
 use crate::map::{
-    CheckFailed, Status, UserState, asked_git, checked_default_ref, checked_git,
-    checked_walked_ref, default_refs, git, is_shallow, read_map, read_user, readable, update_user,
+    CheckFailed, Refs, Status, UserState, asked_git, checked_git, git, is_shallow, read_map,
+    read_map_at, read_user, readable, update_user,
 };
 use crate::ratify::checked_map_at;
 
@@ -568,20 +568,20 @@ fn merge_base(repo: &Path, done: &str, head: &str) -> Result<Option<String>, Che
 
 /// The map `project` shows, for the walk; none when it has none that reads. [`read_map`] takes a git that failed for no map, so "none"
 /// is asked again.
-fn walked_map(repo: &Path, project: &str) -> Result<Option<String>, CheckFailed> {
-    let read = read_map(Path::new(project));
+fn walked_map(repo: &Path, refs: &Refs, project: &str) -> Result<Option<String>, CheckFailed> {
+    let read = read_map_at(Path::new(project), refs);
     if read.source.is_some() || read.status == Status::Unreadable {
         return Ok(read.source);
     }
-    let committed = match checked_default_ref(repo)? {
-        Some((reference, _)) => checked_map_at(repo, &reference)?,
+    let committed = match refs.commit() {
+        Some(commit) => checked_map_at(repo, commit)?,
         None => None,
     };
     match committed {
         Some(text) => Ok(readable(&text).ok()),
         None if read.status == Status::None => Ok(None),
         // Git found no repository, then answered.
-        None => Ok(read_map(Path::new(project)).source),
+        None => Ok(read_map_at(Path::new(project), refs).source),
     }
 }
 
@@ -678,20 +678,46 @@ fn walk(
 /// A git that does not answer fails the whole walk: nothing is filed and the mark stays, so the next walk reads the same commits again.
 /// A walk another one overtook starts again from the mark that one left, so `Ok` means that what landed is filed.
 pub fn refresh(repo: &Path, file: &Path, project: &str, open: bool) -> Result<(), CheckFailed> {
-    while !walk_to_tip(repo, file, project, open)? {}
+    while !walk_to_tip(repo, None, file, project, open)? {}
     Ok(())
 }
 
-/// One try of [`refresh`]; false when the mark moved meanwhile, so its walk was dropped.
-fn walk_to_tip(repo: &Path, file: &Path, project: &str, open: bool) -> Result<bool, CheckFailed> {
+/// [`refresh`] for the check of what landed, which read `refs`. A walk another one overtook reads them again: that one may have gone
+/// further than they say, and a walk to an older tip would file again what was cleared since.
+pub(crate) fn refresh_to(
+    repo: &Path,
+    refs: &Refs,
+    file: &Path,
+    project: &str,
+) -> Result<(), CheckFailed> {
+    if walk_to_tip(repo, Some(refs), file, project, false)? {
+        return Ok(());
+    }
+    refresh(repo, file, project, false)
+}
+
+/// One try of [`refresh`], at `refs` when they were read already; false when the mark moved meanwhile, so its walk was dropped.
+fn walk_to_tip(
+    repo: &Path,
+    refs: Option<&Refs>,
+    file: &Path,
+    project: &str,
+    open: bool,
+) -> Result<bool, CheckFailed> {
     let fog = read_user(file, project).fog;
     if fog.processed.is_none() && !open {
         return Ok(true);
     }
-    let Some(reference) = checked_walked_ref(repo)? else {
+    let read;
+    let refs = if let Some(refs) = refs {
+        refs
+    } else {
+        read = Refs::read(repo).answered()?;
+        &read
+    };
+    let Some(head) = refs.walked.clone() else {
         return Ok(true);
     };
-    let head = checked_git(repo, &reference, &["rev-parse", &reference])?;
     let Some(done) = fog.processed.clone() else {
         update_user(file, project, |u| {
             if u.fog.processed.is_some() {
@@ -711,7 +737,7 @@ fn walk_to_tip(repo: &Path, file: &Path, project: &str, open: bool) -> Result<bo
     // base; what was filed before stays, and `apply` files each commit once. One with no commit in common walks nothing.
     //
     // A project with no map yet files nothing, so a map made later starts clear instead of misting every commit since the first open.
-    let source = walked_map(repo, project)?;
+    let source = walked_map(repo, refs, project)?;
     let Walked { found, merged } = match &source {
         Some(source) => match merge_base(repo, &done, &head)? {
             Some(base) => walk(repo, &fog, &base, &head, source)?,
@@ -719,7 +745,7 @@ fn walk_to_tip(repo: &Path, file: &Path, project: &str, open: bool) -> Result<bo
         },
         None => Walked::default(),
     };
-    let vanished = vanished(repo, &fog);
+    let vanished = vanished(repo, refs, &fog);
     let source = source.as_deref().unwrap_or_default();
     // Every commit was read. A merge recorded by a walk whose mist is then not saved is recorded again, which changes nothing.
     let data = file.parent().unwrap_or(Path::new(""));
@@ -744,13 +770,11 @@ fn walk_to_tip(repo: &Path, file: &Path, project: &str, open: bool) -> Result<bo
 
 /// The commits `fog` holds entries of that neither the local default branch nor `origin`'s reaches any more (#1377): a rebased
 /// commit's old copy, one a reset dropped. None when the branches cannot be read.
-fn vanished(repo: &Path, fog: &FogState) -> HashSet<String> {
-    let Some((reference, local)) = default_refs(repo) else {
-        return HashSet::new();
-    };
-    let tips: Vec<String> = std::iter::once(reference)
-        .chain(local)
-        .filter(|tip| git(repo, &["rev-parse", "--verify", "-q", tip]).is_ok())
+fn vanished(repo: &Path, refs: &Refs, fog: &FogState) -> HashSet<String> {
+    let tips: Vec<&str> = refs
+        .commit()
+        .into_iter()
+        .chain(refs.local.as_deref())
         .collect();
     if tips.is_empty() {
         return HashSet::new();
@@ -767,7 +791,7 @@ fn vanished(repo: &Path, fog: &FogState) -> HashSet<String> {
     // is worse than a duplicate.
     let input: String = (stored.iter().map(|c| c.as_str()))
         .chain(std::iter::once("--not"))
-        .chain(tips.iter().map(String::as_str))
+        .chain(tips)
         .map(|line| format!("{line}\n"))
         .collect();
     let Ok(out) = run_until_with_input(
