@@ -257,17 +257,19 @@ export const mapFootprint = (): Fixture => {
 // each its number, Headline and age, under the section's explanation; Hook's says no turn changed it. With `older`, #311 also has a turn 9
 // days old, so "Turns older than 7 days aren't listed" shows under the section. Pressing turn 2 opens its row in the session panel, flashes
 // its outline and moves the focus to it; the screenshot is that frame. With no story open the section is not there.
+// Without `older`, #311's newest turn ended on an error (#1672).
 export const mapSheetHere = (older: boolean): Fixture => {
   const day = 24 * 3600e3;
   const turn = (ago: number, paths: string[], message: string) => ({
     started_at: Date.now() - ago - 60e3, ended_at: Date.now() - ago, prompt: "Draw it", id: null, message, checks: [], listed: [],
     files: { files: paths.map((path) => ({ root: "/w/plotkeeper", path, from: null, added: 3, removed: 1, agent: null })), merged: 0 },
   });
+  const chips = "Chips on the parts a turn touches";
   const sessions = busySessions().map((s) => (s.id === "s1" ? { ...s, turns: [
     ...(older ? [turn(9 * day, ["daemon/old.rs"], "The daemon's old socket")] : []),
     turn(2 * day, ["core/older.rs", "understanding/u.rs"], "Per-path placement in core"),
     turn(5 * 3600e3, ["understanding/u.rs"], "Turn files read in understanding"),
-    ...s.turns.map((t) => ({ ...t, message: "Chips on the parts a turn touches" })),
+    ...s.turns.map((t) => ({ ...t, ...(older ? { message: chips } : { message: null, error: "API Error: 400" }) })),
   ] } : s));
   const [newest, second] = older ? [4, 2] : [3, 1];
   const selected = Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }]));
@@ -283,8 +285,11 @@ export const mapSheetHere = (older: boolean): Fixture => {
       if (here().hidden) return log("snap:fail This session here is not shown beside the open story");
       if (here().querySelector(".sheet-fold-title")?.textContent !== "This session here" || here().querySelector("h3")) log("snap:fail the section's heading");
       if (here().querySelector(".sheet-fold-body > .explain")?.textContent !== "The open session's turns that changed this part, newest first.") log("snap:fail the section carries no explanation line");
-      const want = ["${newest} Chips on the parts a turn touches 10m", "${second} Per-path placement in core 2d"];
+      const want = ["${newest} ${older ? chips : "Stopped on an error · API Error: 400"} 10m", "${second} Per-path placement in core 2d"];
       if (JSON.stringify(rows()) !== JSON.stringify(want)) log("snap:fail the section's rows: " + JSON.stringify(rows()));
+      // Only a turn that ended on an error is in the colour of a failed check (#1672).
+      const red = [...here().querySelectorAll(".sheet-here-headline")].map((line) => getComputedStyle(line).color !== getComputedStyle(line.parentElement).color);
+      if (JSON.stringify(red) !== "[${!older},false]") log("snap:fail the rows in red: " + JSON.stringify(red));
       const footer = here().querySelector(".sheet-here-older")?.textContent;
       if (${older} ? footer !== "Turns older than 7 days aren't listed" : footer !== undefined) log("snap:fail the footer: " + footer);
       await plate("hook");
@@ -2323,7 +2328,7 @@ export const panelTurnCardFailed = (): Fixture =>
 
 /**
  * A turn that ended on an error (#1672): its row in the list, the turn card and the turn's row say "Stopped on an error" with the agent's
- * reason, in the colour of a failed check. A session whose agent waits for its usage limit says that instead of Running, with no spinner,
+ * reason, the card and the turn's row in the colour of a failed check. A session whose agent waits for its usage limit says that instead of Running, with no spinner,
  * and shows the agent's words in the plain colour. Both reasons are as long as the real ones.
  */
 export const panelTurnError = (): Fixture => {
@@ -2346,7 +2351,7 @@ export const panelTurnError = (): Fixture => {
       };
       const error = "Stopped on an error · " + ${JSON.stringify(reason)};
       const step = (id) => row(id).querySelector(".row-step");
-      says("the list's row", step("p1"), error, true);
+      says("the list's row", step("p1"), error, false);
       says("the turn card", panelNode.querySelector(".turn-card-line"), error, true);
       says("the turn's row", panelNode.querySelector(".since-turns .since-h > span"), error, true);
       const glyph = row("p2").querySelector(".glyph");

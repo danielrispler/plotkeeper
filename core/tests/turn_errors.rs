@@ -47,8 +47,12 @@ impl Trial {
 
     /// The transcript gains Claude Code's own notice `text`, and is read.
     fn notes(&mut self, text: &str) {
+        self.notes_at(text, "2026-12-26T10:00:48.435Z");
+    }
+
+    fn notes_at(&mut self, text: &str, at: &str) {
         let line = json!({ "type": "system", "subtype": "informational", "content": text, "isMeta": false,
-            "level": "notice", "timestamp": "2026-12-26T10:00:48.435Z" });
+            "level": "notice", "timestamp": at });
         let mut file = fs::OpenOptions::new()
             .append(true)
             .open(&self.transcript)
@@ -245,12 +249,90 @@ fn the_wait_ends_at_the_next_prompt_or_when_claude_code_waits_for_input() {
     }
 }
 
-/// The hours a session waits are no work of its agent's.
+/// A start replays every hook line and only then reads the transcript, whose old notice must not bring back a wait that a hook
+/// line ended. A row: the lines after the refused turn.
+#[test]
+fn a_restart_does_not_bring_back_a_wait_that_ended() {
+    let notice = |kind: &str| ("Notification", json!({ "notification_type": kind }));
+    let rows = [
+        vec![notice("idle_prompt")],
+        vec![notice("quota_auto_resume_stale")],
+        vec![notice("quota_auto_resume_disabled")],
+        vec![
+            ("SessionEnd", json!({ "reason": "prompt_input_exit" })),
+            ("SessionStart", json!({ "source": "resume" })),
+        ],
+    ];
+    for row in rows {
+        let mut trial = Trial::at_the_limit();
+        for (name, fields) in &row {
+            trial.send(name, 60_000, "p-1", fields.clone());
+        }
+        trial.notes(REACHED);
+        assert_eq!(trial.now(), (State::YourTurn, false), "{row:?}");
+        // A later limit still waits.
+        trial.send("UserPromptSubmit", 61_000, "p-2", json!({ "prompt": "go" }));
+        trial.send("StopFailure", 62_000, "p-2", limit());
+        trial.notes_at(REACHED, "2026-12-26T10:01:50.000Z");
+        assert_eq!(trial.now(), (State::Running, true), "{row:?}");
+    }
+}
+
+/// The limit resets a moment before Claude Code's own prompt says that it goes on: the session is not at your turn between.
+#[test]
+fn the_reset_shows_no_your_turn_before_claude_codes_own_prompt() {
+    let mut trial = Trial::at_the_limit();
+    trial.notes(REACHED);
+    trial.notes("Usage limit reset · Continuing automatically");
+    assert_eq!(trial.now(), (State::Running, false));
+}
+
+/// A `StopFailure` that lands once the next turn runs is its own turn's, as a late `Stop` is.
+#[test]
+fn a_late_stop_failure_tells_its_own_turns_error() {
+    let mut trial = Trial::new();
+    trial.send(
+        "UserPromptSubmit",
+        0,
+        "p-1",
+        json!({ "prompt": "say done" }),
+    );
+    trial.send(
+        "UserPromptSubmit",
+        100,
+        "p-2",
+        json!({ "prompt": "and again" }),
+    );
+    trial.send("StopFailure", 200, "p-1", limit());
+    let session = trial.studio.session(ID).unwrap();
+    assert_eq!(session.state, State::Running);
+    let errors: Vec<_> = session.turns.iter().map(|t| t.error.as_deref()).collect();
+    assert_eq!(errors, [Some(LIMIT), None]);
+}
+
+/// The hours a session waits are no work of its agent's, and what it worked before counts, whichever of the hook line and the
+/// transcript's notice is read first.
 #[test]
 fn the_wait_for_the_limit_is_no_work_time() {
-    let worked = |waits: bool| {
-        let mut trial = Trial::at_the_limit();
-        if waits {
+    let worked = |waits: bool, notice_first: bool| {
+        let mut trial = Trial::new();
+        trial.send(
+            "UserPromptSubmit",
+            0,
+            "p-1",
+            json!({ "prompt": "say done" }),
+        );
+        trial.send(
+            "PreToolUse",
+            50,
+            "p-1",
+            json!({ "tool_name": "Bash", "tool_use_id": "t", "tool_input": { "command": "ls" } }),
+        );
+        if notice_first {
+            trial.notes(REACHED);
+        }
+        trial.send("StopFailure", 600_000, "p-1", limit());
+        if waits && !notice_first {
             trial.notes(REACHED);
         }
         trial.send(
@@ -262,5 +344,6 @@ fn the_wait_for_the_limit_is_no_work_time() {
         let work = &trial.studio.session(ID).unwrap().work;
         serde_json::to_value(work).unwrap()
     };
-    assert_eq!(worked(true), worked(false));
+    assert_eq!(worked(true, false), worked(false, false));
+    assert_eq!(worked(true, true), worked(false, false));
 }

@@ -285,9 +285,11 @@ impl Take<'_> {
     fn track(&mut self, own_id: &str, continues: bool, command: Option<&str>) -> Before {
         let (session, event) = (&mut *self.session, self.event);
         // A replay never ticked a quiet session idle, so its stale end must not count the day it was
-        // quiet as work (#854). Nor does an agent work while it waits for its usage limit to reset (#1672).
+        // quiet as work (#854). Nor does an agent work while it waits for its usage limit to reset (#1672), once its turn ended:
+        // the notice of the wait can be read before the line that ends the turn.
+        let waits = session.transcript.limit_wait && !session.in_turn();
         let working = session.state == State::Running
-            && !session.transcript.limit_wait
+            && !waits
             && !event.has(|h| matches!(h, Happened::EndedStale));
         session.work.passes(event.studio_received_ms, working);
         let phases = session.work.phases.len();
@@ -718,11 +720,19 @@ impl Take<'_> {
                 self.question_replied(call, replies);
             }
             // Claude Code sends none while it waits for the usage limit to reset.
-            Happened::IdlePrompt => self.session.transcript.limit_wait = false,
+            Happened::IdlePrompt => self.session.transcript.end_limit_wait(self.at),
+            Happened::Failed(reason) => self.late_failure(reason),
             Happened::Interrupted if event.agent_id.is_none() => {
                 self.session.blocks.retain(|b| b.cause != Cause::Question);
             }
             _ => {}
+        }
+    }
+
+    /// A failure whose line landed once the next turn runs is its own turn's; `turn_end` keeps any other.
+    fn late_failure(&mut self, reason: &str) {
+        if let Some(turn) = self.past {
+            self.session.turns[turn].error = Some(reason.to_owned());
         }
     }
 
@@ -1216,7 +1226,7 @@ impl Take<'_> {
             session.turn_ended = true;
         }
         session.ended = true;
-        session.transcript.limit_wait = false;
+        session.transcript.end_limit_wait(self.at);
         session.ended_stale = stale;
         session.clearing = self.event.has(|h| matches!(h, Happened::EndedByClear));
     }
@@ -1227,7 +1237,7 @@ impl Take<'_> {
         session.ended = false;
         session.ended_stale = false;
         session.clearing = false;
-        session.transcript.limit_wait = false;
+        session.transcript.end_limit_wait(self.at);
         session.turn_ended |= self.event.started_from() != Some(Start::Compact);
     }
 

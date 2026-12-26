@@ -17,7 +17,7 @@ import { shortPaths } from "./paths.js";
 import { cameBack, groupLit, groupsOf, litOf, partAnchor, partRows, rowLine, snapshotOf, type Group, type Lit, type PartAnchor, type PartRows, type PartsOf, type TurnCard } from "./session-panel-model.js";
 import { enterTimeline, enterWanted, leaveTimeline, timelineNodes, timelineOn } from "./timeline.js";
 import { LIMIT_WAIT, stateLabels, type PartLine, type ReplyPrompt, type SendGuard, type Session, type Subagent, type SummaryLine, type Turn } from "./types.js";
-import { plural, shownState, stoppedOn, withoutAgentSays } from "./words.js";
+import { endedOn, plural, shownState, stoppedOn, withoutAgentSays } from "./words.js";
 
 /** What the story gives the panel to draw `session`, the server's own, its state not the held mode's. */
 export type PanelInput = {
@@ -574,16 +574,15 @@ function row(input: PanelInput, kept: Held, group: Group): HTMLElement {
   const parts = session.capabilities.turn_trees ? input.lit(lit) : [];
   const said = input.read(group.lead);
   const back = cameBack(session.agents, lead.wake_up ? turns : []);
-  const waits = shownState(session) === LIMIT_WAIT && members.includes(session.turns.length - 1);
-  const stopped = waits ? last.error || null : stoppedOn(last);
+  const stopped = endedOn(session, members.at(-1) ?? null);
   const line = stopped !== null
-    ? { words: stopped, made: false }
+    ? { words: stopped.line, made: false }
     : live && !group.wakes.length
     ? { words: session.transcript.intention ?? "Working…", made: false }
     : rowLine({ headline: said.headline, prompt: lead.prompt, wake: lead.wake_up === true, back, parts: parts.map(input.name), files: new Set(files.map((f) => f.path)).size });
   const failed = failedIn(turns).length;
   const open = kept.rows.has(group.lead);
-  const stamped = stamp(JSON.stringify([members, turns.map((turn) => [turn.files, turn.ended_at]), line, waits, failed, live]));
+  const stamped = stamp(JSON.stringify([members, turns.map((turn) => [turn.files, turn.ended_at]), line, stopped, failed, live]));
   const item = keyed(document.createElement("li"), `since-turn ${session.id} ${group.lead} ${stamped}`);
   item.className = `since-turn${live ? " live" : ""}${open ? " open" : ""}${input.flash !== null && members.includes(input.flash) ? " flash" : ""}`;
   item.dataset.turn = String(group.lead);
@@ -601,7 +600,7 @@ function row(input: PanelInput, kept: Held, group: Group): HTMLElement {
   }), `since-line ${session.id} ${group.lead}`);
   button.setAttribute("aria-expanded", String(open));
   const words = text("span", "", `since-h${line.made ? " made" : ""}`);
-  words.append(stopped !== null && !waits ? text("span", line.words, "turn-failed") : line.words);
+  words.append(stopped?.failed ? text("span", line.words, "turn-failed") : line.words);
   button.append(text("span", String(group.lead + 1), "since-n"), words);
   if (failed) button.append(failure("span", `${failed} failed`));
   item.append(hint(button, open ? "Hide this turn's detail" : "Show what was asked, said and changed in this turn", "end"));

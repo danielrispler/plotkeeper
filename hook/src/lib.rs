@@ -1012,16 +1012,13 @@ fn codex_shaped(event: &Line) -> Line {
 }
 
 /// Qwen Code line `event` in the names `claude_trees` reads: its payloads are Claude-shaped, with a
-/// `prompt_id` and `cwd` on every event; `write_file` and `edit` edit their `file_path`,
-/// `run_shell_command` is a command, and a `StopFailure` ends the turn as a `Stop` does.
+/// `prompt_id` and `cwd` on every event; `write_file` and `edit` edit their `file_path`, and
+/// `run_shell_command` is a command.
 // The tool names copy `kind` in core/src/qwen.rs, as the hook does not depend on core.
 fn qwen_shaped(event: &Line) -> Line {
     use serde_json::Value;
     let mut shaped = event.clone();
     shaped.remove("studio_agent");
-    if event.get("hook_event_name").and_then(Value::as_str) == Some("StopFailure") {
-        shaped.insert("hook_event_name".into(), "Stop".into());
-    }
     match event.get("tool_name").and_then(Value::as_str) {
         Some("write_file" | "edit") => {
             shaped.insert("tool_name".into(), "Edit".into());

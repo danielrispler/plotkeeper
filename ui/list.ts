@@ -15,7 +15,7 @@ import { closePanel, panelShown, redrawPanel, showHistory } from "./panel.js";
 import { isSelected, setListed, studio } from "./state.js";
 import { titled } from "./keys.js";
 import { stateLabels, type MarkWhy, type ProjectMark, type Session, type SessionState, type Subagent } from "./types.js";
-import { shownState, stoppedOn } from "./words.js";
+import { shownState } from "./words.js";
 import { hoverAgents, isFound, refreshAgents, rowNote } from "./map-agents.js";
 import { showTitle } from "./alerts.js";
 import { briefMarkFor, openBriefOnMap, waitingOf } from "./rail-brief.js";
@@ -212,7 +212,7 @@ export function row(session: Session, children: Children, token: string | null =
     [nameNode(session), markNode(session), ...(token ? [cut(text("span", token, "id token"))] : [])],
     line === null
       ? null
-      : [...done(children, children.get("session")), saysError(session, line) ? failedLine(line) : rowLine(line, session.id), ...(turn ? [hint(counts(clock, turn[1], `row ${session.id}`), turn[0], "start")] : [])],
+      : [...done(children, children.get("session")), rowLine(line, session.id), ...(turn ? [hint(counts(clock, turn[1], `row ${session.id}`), turn[0], "start")] : [])],
     session.unseen,
     session.landed,
     !session.pid,
@@ -226,11 +226,6 @@ export function row(session: Session, children: Children, token: string | null =
   first.prepend(logo(logoKey(session), noContextNote(session) || undefined, `row-${session.id}`, "start"));
   return button;
 }
-
-// Whether a row's line says that its last turn ended on an error (#1672), and that line, in the colour of a failed check and as the agent
-// wrote it.
-const saysError = (session: Partial<Pick<Session, "turns">>, line: string) => line === stoppedOn(session.turns?.at(-1));
-const failedLine = (line: string) => Object.assign(cut(text("span", line, "row-step turn-failed")), { dir: "auto" });
 
 // A row's line, such as a card summary stored in Hebrew, laid out by its own direction, its code spans
 // cleaned as a card's are (danielrispler/Falinks#434, decision 40), its paths shortened with the full line on hover (danielrispler/Falinks#571).

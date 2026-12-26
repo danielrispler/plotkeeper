@@ -30,6 +30,9 @@ test("one group per repository in listing order, its sessions by state, ended on
   ]);
   assert.deepEqual(groups.map((g) => [g.key, g.name, g.rollup]), [["/r/plotkeeper", "plotkeeper", "running"], ["/r/api", "api", "needs_you"]]);
   assert.deepEqual(groups[0].states.map((s) => [s.state, s.sessions.map((x) => x.id)]), [["running", ["b"]], ["idle", ["a"]]]);
+  // An agent that waits for its usage limit to reset works on nothing, so its project's header has no spinner (#1672).
+  const waits = Object.assign(at("f", "running", "/r/web"), { transcript: { limit_wait: true } });
+  assert.deepEqual([[waits], [waits, at("g", "running", "/r/web")]].map((sessions) => projectGroups(sessions)[0].rollup), [null, "running"]);
 });
 
 test("the sidebar's order is project by project, by state", () => {

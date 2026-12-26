@@ -182,7 +182,7 @@ test("a folded turn's line holds the prompt and Headline, drawn as Markdown with
     const model = foldedLine({ prompt, checks }, headline);
     if (line) assert.deepEqual(model, line);
     const turn = { id: null, prompt, message: headline, checks, error };
-    const node = foldedTurn(/** @type {import("../../dist/types.js").Session} */ ({ id: "s" }), /** @type {import("../../dist/story.js").FeedTurn} */ (/** @type {unknown} */ ({ index: 0, turn, cards: [] })));
+    const node = foldedTurn(/** @type {import("../../dist/types.js").Session} */ (/** @type {unknown} */ ({ id: "s", state: "your_turn", turns: [turn] })), /** @type {import("../../dist/story.js").FeedTurn} */ (/** @type {unknown} */ ({ index: 0, turn, cards: [] })));
     const drawn = node.querySelector(".headline-text");
     const markup = every(drawn).map((each) => each.innerHTML ?? "").join("");
     assert.equal(drawn.textContent, words, String(headline));
@@ -400,11 +400,13 @@ test("a woken turn reads \"Woken by\" with the returning task; Daniel's turn rea
   assert.equal(askedLabel({}), "You asked");
 
   studio.selection = null;
-  const past = (turn) =>
-    foldedTurn(
-      /** @type {import("../../dist/types.js").Session} */ ({ id: "s" }),
-      /** @type {import("../../dist/story.js").FeedTurn} */ (/** @type {unknown} */ ({ index: 0, turn: { id: null, message: null, checks: [], ...turn }, cards: [] })),
+  const past = (fields) => {
+    const turn = { id: null, message: null, checks: [], ...fields };
+    return foldedTurn(
+      /** @type {import("../../dist/types.js").Session} */ (/** @type {unknown} */ ({ id: "s", state: "your_turn", turns: [turn] })),
+      /** @type {import("../../dist/story.js").FeedTurn} */ (/** @type {unknown} */ ({ index: 0, turn, cards: [] })),
     );
+  };
   // A past row's prompt column: the returning task, marked as a wake-up; Daniel's prompt as it is.
   const promptOf = (node) => node.querySelector(".prompt").textContent;
   assert.equal(promptOf(past({ prompt: "worker bqv59 returned", wake_up: true })), "Woken by worker bqv59 returned");

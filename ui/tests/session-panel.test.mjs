@@ -428,6 +428,26 @@ const player = (first) => {
   return out;
 };
 
+// Timeline mode's card and neighbour rows say a turn's error as the panel's rows do (#1672).
+test("in Timeline mode a turn that ended on an error says so, and a wait for the limit is not a turn still running", async () => {
+  const limit_wait = { intention: null, steps_ago: 0, unavailable: null, responses: [], effort: null, context: null, limit_wait: true };
+  for (const [name, fields, title, red, end] of rows([
+    ["an error", {}, "Stopped on an error · API Error: 400", true, "Latest turn"],
+    ["waiting for the limit", { state: "running", transcript: limit_wait }, "API Error: 400", false, "Latest turn"],
+  ])) {
+    forgetPanel();
+    const p = player(sessionOf({ id: `tl-${name}`, seen: 0, seen_at_selection: 0, turns: [turn(0, null), turn(1, null, { error: "API Error: 400" })], ...fields }));
+    p.button("since-timeline").click();
+    assert.equal(p.button("tl-near.next").querySelector(".turn-failed") !== null, red, name);
+    p.button("tl-near.next").click();
+    assert.equal(p.at(), "Turn 2 of 2", name);
+    const heading = p.node.querySelector(".tl-title");
+    assert.deepEqual([heading.text, heading.classList.contains("turn-failed"), p.button("tl-near.next").text], [title, red, end], name);
+  }
+  forgetPanel();
+  await later();
+});
+
 test("▶ enters Timeline mode at the first unseen turn, else the latest; the panel shows that turn's card alone; ← → and the neighbour rows move; the last turn sends see_session once", async () => {
   /** @type {string[]} */
   const seen = [];

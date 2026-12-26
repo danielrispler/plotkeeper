@@ -52,7 +52,7 @@ import {
   type SummaryLine,
   type TurnSummary,
 } from "./types.js";
-import { shownState, stoppedOn, withoutAgentSays } from "./words.js";
+import { endedOn, shownState, withoutAgentSays } from "./words.js";
 
 // What a press on a subagent's history line does: select it (`selection.ts`, given by `main.ts`).
 let select: (id: string, agent: string | null) => unknown = () => {};
@@ -572,7 +572,7 @@ function summaryOf(id: string): TurnSummary | null {
 }
 
 /** The Headline of a session's latest turn, or the error it ended on (#1672), for the list's unseen rows; null when it has no turn. */
-export function lastHeadline(session: Pick<Session, "turns">): string | null {
+export function lastHeadline(session: Pick<Session, "state" | "turns" | "transcript">): string | null {
   return turnHeadline(session, session.turns.length - 1);
 }
 
@@ -739,8 +739,8 @@ function turnContent(session: Session, block: FeedTurn, now: Now | null): HTMLEl
   // An earlier turn's Body is derived as the folded line's Headline is, which that line already shows.
   const lines = (now ?? (turn ? headlineOf(summary, turn.message) : null))?.body ?? [];
   // The error a turn ended on comes before its Headline (#1672); a past row says it on its line.
-  const error = now && stoppedOn(turn);
-  if (error) node.append(text("p", error, "headline-text turn-failed"));
+  const error = now && endedOn(session, index);
+  if (error) node.append(text("p", error.line, `headline-text${error.failed ? " turn-failed" : ""}`));
   if (now) {
     if (now.headline) {
       node.append(rendered("p", now.headline, "headline-text"));
@@ -792,7 +792,7 @@ export function foldedTurn(session: Session, block: FeedTurn): HTMLElement {
   drawnPast.add(key);
   const open = opened.has(key);
   const line = foldedLine(turn, headline);
-  const error = stoppedOn(turn);
+  const error = endedOn(session, block.index);
   const button = pressable(keyed(document.createElement("button"), `turn-line ${key}`), null, () => {
     if (opened.has(key)) opened.delete(key);
     else opened.add(key);
@@ -812,7 +812,7 @@ export function foldedTurn(session: Session, block: FeedTurn): HTMLElement {
     hint(first, turn.prompt.trim() || line.prompt),
     // The Headline's Markdown, inline and with no link, so a press on it only folds or unfolds (#820, item E).
     // A turn that ended on an error says that instead, as the agent wrote it (#1672).
-    cut(error === null ? renderedInline("span", line.headline ?? "", "headline-text") : text("span", error, "headline-text turn-failed")),
+    cut(error === null ? renderedInline("span", line.headline ?? "", "headline-text") : text("span", error.line, `headline-text${error.failed ? " turn-failed" : ""}`)),
     // The ✕ is for the eye; assistive tech hears "failed" once (#456).
     ...(line.failed ? [hint(keyed(glyphOnly("✕", "mark check-failed"), `failed-${key}`), "A check ended failed"), unseenWords("failed")] : []),
   );
@@ -1141,9 +1141,9 @@ export function showCards(cards: SessionCards) {
 
 // "This session here" on a part's sheet (#561): a turn's Headline as the folded line shows it, and the press of a row, which scrolls the
 // story to the turn, unfolds it, flashes its outline once and pans its parts clear of the panel, `openCitation`'s way.
-export function turnHeadline(session: Pick<Session, "turns">, index: number): string | null {
+export function turnHeadline(session: Pick<Session, "state" | "turns" | "transcript">, index: number): string | null {
   const turn = session.turns[index];
-  return turn ? (stoppedOn(turn) ?? headlineOf(turn.id ? summaryOf(turn.id) : null, turn.message).headline) : null;
+  return turn ? (endedOn(session, index)?.line ?? headlineOf(turn.id ? summaryOf(turn.id) : null, turn.message).headline) : null;
 }
 
 // The turn whose outline flashes, when its flash ends, and the delay each node drawn for it got, by its key: a redraw meanwhile carries
