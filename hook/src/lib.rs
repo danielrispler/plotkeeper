@@ -2,9 +2,12 @@
 //! source of session state.
 
 pub mod answer;
+mod erase;
 mod paths;
 pub mod rollout;
 pub mod sys;
+
+pub use erase::erase_session;
 
 use std::{
     env, fs,
@@ -213,6 +216,13 @@ impl std::io::Write for Locked {
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.log.flush()
+    }
+}
+
+impl Locked {
+    /// Makes what was written to the log last through a power cut.
+    pub fn sync(&self) -> std::io::Result<()> {
+        self.log.sync_all()
     }
 }
 
