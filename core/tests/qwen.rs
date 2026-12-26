@@ -219,3 +219,59 @@ fn a_qwen_subagents_line_starts_no_turn_and_leaves_its_parents_to_end() {
     let replies: Vec<&str> = session.turns.iter().map(|t| t.reply.as_str()).collect();
     assert_eq!((session.state, replies), (State::YourTurn, vec!["Done."]));
 }
+
+/// A turn a `StopFailure` ended says the agent's reason in one line (#1672): the documented `error_details`, else the message
+/// the interactive UI sets, else the kind of error in words; one that finished or was interrupted has none. The fields are the
+/// hook docs' (read 2026-12-26); no real failed turn was recorded. A row: the case, the turn's last line and its error.
+#[test]
+fn a_qwen_turn_that_ended_on_an_error_says_the_agents_reason() {
+    let rows = [
+        (
+            "its details",
+            "StopFailure",
+            json!({ "error": "rate_limit", "error_details": "429 Too Many\n Requests", "last_assistant_message": "[API Error]" }),
+            Some("429 Too Many Requests"),
+        ),
+        (
+            "its message",
+            "StopFailure",
+            json!({ "error": "server_error", "last_assistant_message": "[API Error: 500]" }),
+            Some("[API Error: 500]"),
+        ),
+        (
+            "its kind alone",
+            "StopFailure",
+            json!({ "error": "loop_detected" }),
+            Some("loop detected"),
+        ),
+        ("nothing", "StopFailure", json!({}), Some("")),
+        (
+            "a turn that finished",
+            "Stop",
+            json!({ "last_assistant_message": "Done." }),
+            None,
+        ),
+        (
+            "an interrupted turn",
+            "StudioInterrupted",
+            json!({ "studio_agent": null }),
+            None,
+        ),
+    ];
+    for (case, name, fields, error) in rows {
+        let line = |name: &str, at: u64, extra: Value| {
+            let mut base = common::base(FIRST, name, "/w/repo", at);
+            base["studio_agent"] = "qwen".into();
+            base["prompt_id"] = "p-1".into();
+            common::with(base, extra)
+        };
+        let lines = [
+            line("UserPromptSubmit", 1, json!({ "prompt": "Go." })),
+            line(name, 2, fields),
+        ];
+        let studio = Studio::replayed(&lines);
+        let session = studio.session(FIRST).unwrap();
+        assert_eq!(session.state, State::YourTurn, "{case}");
+        assert_eq!(session.turns[0].error.as_deref(), error, "{case}");
+    }
+}

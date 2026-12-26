@@ -208,6 +208,8 @@ const standingCases = [
   { name: "with no last touch and nothing changed this turn, the turn before places it", want: [["a", "hook", "reading", []]],
     sessions: [session("a", "running", { turns: [turn(["hook/h.rs"], day), turn(null, 0, true)] })] },
   { name: "a turn older than 7 days places nobody", want: [], sessions: [session("a", "running", { turns: [turn(["hook/h.rs"], 8 * day)] })] },
+  { name: "one that waits for its usage limit to reset works on nothing", want: [["a", "core", "finished", ["core/x.rs"]]],
+    sessions: [session("a", "running", { ...edited("core/x.rs"), transcript: { limit_wait: true }, turns: [turn(["core/x.rs"])] })] },
   // Subagents.
   { name: "a running subagent stands by its own last touch, with its own files of every turn", want: [["a", "core", "editing", ["core/x.rs"]], ["a/w1", "window", "editing", ["ui/w.ts"]]],
     sessions: [session("a", "running", { ...edited("core/x.rs"), agents: [worker("w1", edited("ui/w.ts")), worker("w2", { status: "completed", ...edited("server/s.rs") })], turns: [turn(["core/x.rs", ["ui/w.ts", "w1"]], hour), turn(["core/x.rs", ["server/s.rs", "w2"]])] })] },

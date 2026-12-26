@@ -15,6 +15,7 @@ import { filesIn, privateInFiles, tapeIn, writePage, writePlayer } from "./page.
 import { cutLines, pairsFor, refusedExplanations, refusedPairs } from "./player/model.mjs";
 import { forFilms } from "./player/replies.mjs";
 import { serve } from "./serve.mjs";
+import { removeProfile } from "../snap/browser.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 // What the first visit may load, compressed.
@@ -54,7 +55,7 @@ async function writeStill(folder) {
   } finally {
     await chrome?.stop();
     close();
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    removeProfile(profile);
   }
 }
 

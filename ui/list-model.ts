@@ -1,10 +1,11 @@
 // The session list's pure parts (spec #548, Group 4): what a row, the strip and the chip say, which subagents are drawn under a row,
 // and Clear landed's window. `list.ts` draws them.
 
-import { blockedWaits, stateLabels, type BlockedCommand, type Context, type Session, type SessionState, type Subagent, type Turn } from "./types.js";
+import { blockedWaits, LIMIT_WAIT, stateLabels, type BlockedCommand, type Context, type Session, type SessionState, type Subagent, type Turn } from "./types.js";
 import { times, type Time } from "./times.js";
 import { shortPaths } from "./paths.js";
 import { NO_FOOTPRINT } from "./map-live.js";
+import { shownState } from "./words.js";
 
 // What the strip calls a session: the issue number of an `issue-<n>-…` folder, else its folder's
 // first letters.
@@ -78,9 +79,10 @@ export function status(state: string, unseen = false, landed = false, unwatched 
 
 // A row's second line (#382, the list holds what Home held): while it needs Daniel, the open question's first line, else who asks
 // (a plan or a permission); while it runs, its Intention, else its current step; once it finished unseen, its last turn's Headline
-// (`headline`). Null otherwise, and on a landed row, which reads as landed.
+// (`headline`). While its agent waits for its usage limit to reset, the agent's own words, which say until when (#1672). Null otherwise,
+// and on a landed row, which reads as landed.
 type Lined = Pick<Session, "state" | "line" | "questions"> &
-  Partial<Pick<Session, "unseen" | "landed" | "turns">> & { blocked_commands?: Pick<BlockedCommand, "status">[]; transcript?: { intention?: string | null } };
+  Partial<Pick<Session, "unseen" | "landed" | "turns">> & { blocked_commands?: Pick<BlockedCommand, "status">[]; transcript?: { intention?: string | null; limit_wait?: boolean } };
 export function secondLine<T extends Lined>(session: T, headline: (session: T) => string | null = () => null): string | null {
   const open = session.questions.filter((question) => question.answer === "open").at(-1);
   // Blocked commands that wait on Daniel until the session moves on (danielrispler/plotkeeper#173, #572).
@@ -88,6 +90,7 @@ export function secondLine<T extends Lined>(session: T, headline: (session: T) =
   if (waiting > 0 && session.state !== "ended" && !(session.state === "needs_you" && open)) {
     return `${waiting} blocked ${waiting === 1 ? "command" : "commands"} waiting`;
   }
+  if (shownState(session) === LIMIT_WAIT) return session.turns?.at(-1)?.error ?? null;
   if (session.state === "running") return session.transcript?.intention || (session.line ?? "");
   if (session.unseen && !showsLanded(session.state, !!session.landed) && (session.state === "your_turn" || session.state === "idle")) return headline(session);
   if (session.state !== "needs_you") return null;

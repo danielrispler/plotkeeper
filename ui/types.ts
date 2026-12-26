@@ -79,7 +79,7 @@ export type Step = { tool: string; detail: string | null; command?: string | nul
  * `model` and `effort`: what the session runs at, null when the transcript names none (danielrispler/Falinks#517, decision 8).
  */
 export type Context = { tokens: number };
-type Transcript = {
+export type Transcript = {
   intention: string | null;
   steps_ago: number;
   responses: string[];
@@ -88,6 +88,8 @@ type Transcript = {
   branch: string | null;
   model: string | null;
   effort: string | null;
+  // Claude Code waits for its usage limit to reset and then goes on alone (#1672), by its own notice; absent before 0.13.
+  limit_wait?: boolean;
 };
 // What names a session (danielrispler/Falinks#480): its issue, branch, PR and worktree, and the name derived from them.
 type Identity = { issue: number | null; branch: string | null; pr: number | null; worktree: string; name: string };
@@ -181,6 +183,8 @@ export type Turn = {
   wake_up?: boolean;
   id: string | null;
   message: string | null;
+  // Why it ended, when it ended on an error (#1672): the agent's own words on one line, "" when it gave none. Null or absent otherwise.
+  error?: string | null;
   checks: TurnCheck[];
   // The checks its feed block lists, newest first (the core's rule, not the window's).
   listed: ListedCheck[];
@@ -281,6 +285,15 @@ export type Session = {
   seen_at_selection?: number;
   // What happened after the turns he had seen when he selected it, from the core's `Session::since`, as `since_looked` (the agent has its own `since`): the banner's count.
   since_looked: Since;
+};
+/**
+ * A session Daniel hid, as History's Hidden view gets it (#1536): what names it, finds it and says where Unhide puts it. `agent` is its
+ * agent's name; `turns` holds its first prompt alone, and only while it has no other name.
+ */
+export type HiddenSession = Pick<Session, "id" | "name" | "prompt_name" | "identity" | "folder_name" | "project" | "last_event_at" | "state" | "off_list"> & {
+  agent: string;
+  turns: Pick<Turn, "prompt">[];
+  transcript: Pick<Transcript, "branch">;
 };
 /**
  * A session's terminal (spec #873): the host app's bundle id, `TERM_PROGRAM` and Herdr's terminal id, as its hook read
@@ -461,7 +474,10 @@ export type LogCall = { kind: "call"; id: string; tool: string; detail: string |
  */
 export type Selection = { session: Session; agent: string | null };
 
-export const stateLabels: Record<SessionState, string> = {
+/** What a session is while its agent waits for its usage limit to reset (#1672): `running` to the server, but not at work. */
+export const LIMIT_WAIT = "limit_wait";
+export const stateLabels: Record<SessionState | typeof LIMIT_WAIT, string> = {
+  [LIMIT_WAIT]: "Waiting for the limit to reset",
   needs_you: "Needs you",
   running: "Running",
   your_turn: "Your turn",
@@ -1256,6 +1272,8 @@ export interface Commands {
   check_output: { args: { session: string; agent?: string | null; call: string }; reply: CheckOutput | null };
   clear_session: { args: { id: string; lastEventAt: number }; reply: void };
   delete_session: { args: { id: string }; reply: void };
+  hidden_sessions: { args: None; reply: HiddenSession[] };
+  unhide_session: { args: { id: string }; reply: void };
   failed_check_name: { args: { tail: string; suite: string; worktree: string }; reply: string };
   // By the map text `map`, or without one by the project's own map.
   map_place: { args: Project & { groups: Record<string, string[]>; map?: string }; reply: Record<string, string[]> };

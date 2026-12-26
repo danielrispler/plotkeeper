@@ -7,7 +7,7 @@
 //! payload names no parent, so each conversation is a session of its own.
 
 use crate::event::{
-    Capabilities, Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat,
+    Capabilities, Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat, one_line,
 };
 use crate::ledger::Bytes;
 use serde::{Deserialize, Serialize};
@@ -186,6 +186,10 @@ impl Adapter {
                     event.happened.push(Happened::Reply(reply));
                 }
                 event.happened.push(Happened::TurnEnd);
+                if raw["terminationReason"] == "ERROR" {
+                    let error = raw["error"].as_str().unwrap_or_default();
+                    event.happened.push(Happened::Failed(reason(error)));
+                }
                 self.check_turn(&id, at);
                 self.scan(&id, at);
             }
@@ -365,6 +369,17 @@ impl Adapter {
         }
         conversation.scanned = lines.len();
     }
+}
+
+/// The reason a `Stop`'s `error` gives, once: agy says it twice, as `<what it was doing>: <reason>: <STATUS> (code 429):
+/// <reason>` (all six recorded). An error of another shape is given whole.
+fn reason(error: &str) -> String {
+    let coded = error
+        .rsplit_once(" (code ")
+        .and_then(|(_, rest)| rest.split_once("): "));
+    let said = coded.map(|(_, said)| one_line(said));
+    said.filter(|said| !said.is_empty())
+        .unwrap_or_else(|| one_line(error))
 }
 
 /// What a command's `result` says before the command's own output.

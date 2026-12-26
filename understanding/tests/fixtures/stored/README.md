@@ -141,3 +141,8 @@ loads it.
 (`code_unknown`, #1670): one Codex session whose turn ran a failed, a passed and such a check. `FORMAT` stayed 19, as every state saved
 before still reads; an older build can't read a state that holds the new outcome, and keeps it as a backup (#1522).
 `understanding/tests/stored_fixtures.rs` loads it.
+
+`state-v19-3/` holds `studio-state.json`, the saved state at format 19 as written once a turn keeps the error it ended on (`error`) and a
+transcript whether its agent waits for the usage limit to reset (`limit_wait`, and `limit_wait_over`, when a hook event last ended such a
+wait; #1672): two Claude Code sessions, one at your turn after an API error, one that waits. `FORMAT` stayed 19: the older samples, with
+none of the three, read with none. `understanding/tests/stored_fixtures.rs` loads it.

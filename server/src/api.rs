@@ -83,7 +83,8 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
     let arc = app;
     let app = &**app;
     match name {
-        "sessions" => out(crate::sessions(app)),
+        "sessions" => Ok(crate::sessions(app)),
+        "hidden_sessions" => Ok(crate::hidden_sessions(app)),
         "select" => out(crate::select(app, arg(a, "id")?)),
         "open" => out(crate::open(app, arg(a, "agent_id")?)),
         "selected" => out(crate::selected(app)),
@@ -119,6 +120,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         )),
         "rename" => res(crate::rename(arg(a, "id")?, arg(a, "name")?)),
         "delete_session" => res(crate::delete_session(arg(a, "id")?)),
+        "unhide_session" => res(crate::unhide_session(arg(a, "id")?)),
         "clear_session" => res(crate::clear_session(
             arg(a, "id")?,
             arg(a, "last_event_at")?,

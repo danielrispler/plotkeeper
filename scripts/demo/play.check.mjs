@@ -656,7 +656,7 @@ test("a build without a place goes into the site, whole, without what an older r
   ].map((line) => `${JSON.stringify(line)}\n`).join(""));
   // The tool of a repository of its own, so nothing is written into this one.
   const [own, root] = [resolve(import.meta.dirname, "../.."), join(scene.work, "repository")];
-  cpSync(import.meta.dirname, join(root, "scripts/demo"), { recursive: true });
+  for (const folder of ["scripts/demo", "scripts/snap"]) cpSync(join(own, folder), join(root, folder), { recursive: true });
   symlinkSync(join(own, "node_modules"), join(root, "node_modules"), "junction");
   const { status, stdout, stderr } = build(scene, { tool: join(root, "scripts/demo/build.mjs") }, older, "--longest-wait", "3");
   assert.equal(status, 0, stdout + stderr);

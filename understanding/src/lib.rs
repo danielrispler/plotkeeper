@@ -1164,7 +1164,7 @@ impl ClaudeWriter {
         self.call_running(kind, timeout, run, schema, tell, run_until_with_input)
     }
 
-    /// `call_as`, with the command run by `run`.
+    /// `call_as`, with the command run by `run`, a second time when an older Codex refused a switch at its start.
     fn call_running(
         &self,
         kind: WriterKind,
@@ -1172,7 +1172,7 @@ impl ClaudeWriter {
         (mut command, prompt): (Command, String),
         schema: bool,
         tell: bool,
-        run: impl FnOnce(&mut Command, &[u8], Duration) -> Result<Output, RunError>,
+        mut run: impl FnMut(&mut Command, &[u8], Duration) -> Result<Output, RunError>,
     ) -> Result<WriterReply, WriterError> {
         self.refuse(kind, tell)?;
         let tell_failed = |error: &WriterError| {
@@ -1193,7 +1193,12 @@ impl ClaudeWriter {
             }
             error
         };
-        let ran = run(&mut command, prompt.as_bytes(), timeout);
+        let mut ran = run(&mut command, prompt.as_bytes(), timeout);
+        if let Err(RunError::Failed(output)) = &ran
+            && let Some(mut again) = writer::without_refused_switch(kind, &command, output)
+        {
+            ran = run(&mut again, prompt.as_bytes(), timeout);
+        }
         let output = match ran {
             Ok(output) | Err(RunError::Failed(output)) => output,
             Err(RunError::TimedOut(_)) => return Err(timed_out()),

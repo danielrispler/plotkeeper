@@ -14,6 +14,7 @@ import { asSaved, replies } from "./player/replies.mjs";
 import { privateStrings } from "./private.mjs";
 import { tapEvents, tapReplies } from "./tap.js";
 import { startWalk } from "./walk.mjs";
+import { removeProfile } from "../snap/browser.mjs";
 
 // Every file the page has loaded, as the server gives it: [path, base64].
 const servedFiles = `(async () => {
@@ -138,8 +139,8 @@ function newTape() {
 function take(address, folder, over) {
   const { origin, searchParams } = new URL(address);
   const profile = mkdtempSync(join(tmpdir(), "plotkeeper-record-"));
-  const removeProfile = () => rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  process.on("exit", removeProfile);
+  const clear = () => removeProfile(profile);
+  process.on("exit", clear);
   const notSent = new Set();
   const tape = newTape();
   let chrome, walk;
@@ -181,8 +182,8 @@ function take(address, folder, over) {
   const stop = async () => {
     ended = true;
     await chrome?.stop();
-    removeProfile();
-    process.off("exit", removeProfile);
+    clear();
+    process.off("exit", clear);
     if (!tape.begun()) return;
     tape.close();
     if (walk) sayWalk(folder, walk.did, notSent);

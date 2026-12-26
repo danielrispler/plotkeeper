@@ -9,7 +9,9 @@
 //! `tool_use_id`; a failed call is its own event, `PostToolUseFailure`, and a call's events give
 //! `duration_ms`. Subagent events are not mapped yet; a subagent's tool calls count as its parent's.
 
-use crate::event::{Capabilities, Event, Happened, Start, Tool, ToolKind, TranscriptFormat};
+use crate::event::{
+    Capabilities, Event, Happened, Start, Tool, ToolKind, TranscriptFormat, failure_reason,
+};
 use crate::ledger::Bytes;
 use serde::Deserialize;
 use serde_json::Value;
@@ -68,6 +70,11 @@ struct Raw {
     duration_ms: Option<u64>,
     #[serde(default)]
     last_assistant_message: String,
+    /// On a `StopFailure`: the kind of error, such as `rate_limit`, and its message.
+    #[serde(default)]
+    error: Value,
+    #[serde(default)]
+    error_details: Value,
     /// The kind of a `Notification`, as its matcher names it: `permission_prompt`, `idle_prompt`, ….
     #[serde(default)]
     notification_type: String,
@@ -143,7 +150,15 @@ fn adapt(raw: Raw) -> Event {
             happened.extend(raw.input_tokens.map(Happened::Context));
         }
         // A turn that failed sends this instead of a `Stop` (#857).
-        "StopFailure" => happened.push(Happened::TurnEnd),
+        "StopFailure" => {
+            let text = |field: &Value| field.as_str().unwrap_or_default().to_owned();
+            let details = text(&raw.error_details);
+            happened.push(Happened::TurnEnd);
+            happened.push(Happened::Failed(failure_reason(
+                [&details, &raw.last_assistant_message],
+                &text(&raw.error),
+            )));
+        }
         "PreToolUse" => happened.push(Happened::ToolStart {
             tool: tool(&raw),
             id: id.clone(),

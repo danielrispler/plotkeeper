@@ -755,3 +755,58 @@ fn an_agy_question_or_permission_tool_needs_you_until_its_call_ends() {
         );
     }
 }
+
+/// A turn that ended on an error says so in one line, the agent's own words once (#1672): agy's `Stop` then has the
+/// `terminationReason` `ERROR` and an `error`, which says its reason twice, wrapped. The first row's is of a recorded turn. The
+/// other reasons are recorded ends of a turn that finished. A row: the case, its `Stop`'s fields and the turn's error.
+#[test]
+fn an_agy_turn_that_ended_on_an_error_says_the_agents_reason() {
+    let quota = "generating and executing: transport error (ResourceExhausted, HTTP 429): Individual quota reached. Please \
+                 upgrade your subscription to increase your limits. Resets in 1h10m5s.: RESOURCE_EXHAUSTED (code 429): \
+                 Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h10m5s.";
+    let rows = [
+        (
+            "a quota error",
+            json!({ "terminationReason": "ERROR", "error": quota, "fullyIdle": true }),
+            Some(
+                "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h10m5s.",
+            ),
+        ),
+        (
+            "an error of another shape, over two lines",
+            json!({ "terminationReason": "ERROR", "error": "the stream broke\n  (code 7): " }),
+            Some("the stream broke (code 7):"),
+        ),
+        (
+            "an error with no text",
+            json!({ "terminationReason": "ERROR" }),
+            Some(""),
+        ),
+        (
+            "a turn that finished",
+            json!({ "terminationReason": "NO_TOOL_CALL", "fullyIdle": true }),
+            None,
+        ),
+        (
+            "one that ended on a last step",
+            json!({ "terminationReason": "TERMINAL_STEP_TYPE", "fullyIdle": true }),
+            None,
+        ),
+    ];
+    for (case, stop, error) in rows {
+        let lines = [
+            line("s", "SessionStart", 1, json!({})),
+            line(
+                "s",
+                "PreInvocation",
+                2,
+                json!({ "invocationNum": 0, "initialNumSteps": 1, "lastUserInput": "go" }),
+            ),
+            line("s", "Stop", 3, stop),
+        ];
+        let studio = Studio::replayed(&lines);
+        let session = studio.session("s").unwrap();
+        assert_eq!(session.turns[0].error.as_deref(), error, "{case}");
+        assert_eq!(session.state, State::YourTurn, "{case}");
+    }
+}
