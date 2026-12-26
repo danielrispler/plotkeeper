@@ -79,6 +79,8 @@ struct Raw {
     /// The latest call's input tokens, cached ones included, which the hook reads from the rollout
     /// at a `Stop` (#856).
     context_tokens: Option<u64>,
+    /// The exit code of a `PostToolUse`'s command, which the hook reads from the rollout (#1670).
+    exit_code: Option<i32>,
     #[serde(default)]
     studio_received_ms: u64,
     studio_pid: Option<u32>,
@@ -235,17 +237,20 @@ fn adapt(raw: Raw) -> Event {
             tool: tool(&raw),
             id: id.clone(),
         }),
-        // Codex reports a command that exited non-zero here too, with no exit code the docs name.
+        // Codex reports a command that exited non-zero here too, and its payload has no exit code.
         "PostToolUse" => {
             let tool = tool(&raw);
-            let command = tool.command.is_some();
-            happened.push(Happened::ToolEnd {
-                tool,
-                id: id.clone(),
-                failed: false,
-            });
-            if let (true, Some(output)) = (command, raw.tool_response.as_str()) {
-                happened.push(Happened::NotFound(not_found(output)));
+            if tool.kind == ToolKind::Command {
+                happened.extend(Happened::command_end(tool, id.clone(), raw.exit_code));
+                if let Some(output) = raw.tool_response.as_str() {
+                    happened.push(Happened::NotFound(not_found(output)));
+                }
+            } else {
+                happened.push(Happened::ToolEnd {
+                    tool,
+                    id: id.clone(),
+                    failed: false,
+                });
             }
         }
         "PermissionRequest" => happened.push(Happened::PermissionAsked { tool: tool(&raw) }),

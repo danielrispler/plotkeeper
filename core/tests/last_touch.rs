@@ -161,6 +161,15 @@ fn codex_calls() -> Vec<Row> {
             want: Some(("/w/trial/hello.txt", false, 1_798_130_522_000)),
         },
         Row {
+            does: "the same cat, with the exit code the hook adds (#1670)",
+            log: reshaped(
+                lines("codex/not-found.jsonl", &[3]),
+                &[(r#""tool_use_id""#, r#""exit_code":1,"tool_use_id""#)],
+            ),
+            who: None,
+            want: None,
+        },
+        Row {
             does: "sed -n and head of files that are not there, after a read",
             log: lines("codex/not-found.jsonl", &[1, 4]),
             who: None,

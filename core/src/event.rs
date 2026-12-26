@@ -123,7 +123,7 @@ pub(crate) enum Happened {
     },
     /// A notice that the agent waits for input.
     IdlePrompt,
-    /// The files a command said were not there, as it named them: Codex's, which gives no exit code (#1588).
+    /// The files a command said were not there, as it named them: Codex's, for a command whose exit code is not known (#1588).
     NotFound(Vec<String>),
     /// The shell's line for a turn Daniel interrupted, by its prompt id (`crate::INTERRUPTED`).
     Interrupted,
@@ -146,6 +146,8 @@ pub(crate) enum Happened {
     ExitedNonZero,
     /// The exit code a failed command's error names.
     ExitCode(i32),
+    /// The command ended, and nothing its agent sent says with what code: Codex's and agy's (#1670).
+    CodeUnknown,
     /// A failed call that Daniel rejected.
     Rejected,
     /// A question's answers, as strings by question.
@@ -329,6 +331,21 @@ pub enum TranscriptFormat {
     Unread,
 }
 
+impl Happened {
+    /// The end of command `tool`'s call `id`, which exited with `code`: `None` when its agent does not say. For an agent
+    /// that reports a failed command's end as it does any other (#1670).
+    pub(crate) fn command_end(tool: Tool, id: String, code: Option<i32>) -> Vec<Happened> {
+        let failed = code.is_some_and(|code| code != 0);
+        let mut happened = vec![Happened::ToolEnd { tool, id, failed }];
+        match code {
+            Some(0) => {}
+            Some(code) => happened.extend([Happened::ExitedNonZero, Happened::ExitCode(code)]),
+            None => happened.push(Happened::CodeUnknown),
+        }
+        happened
+    }
+}
+
 impl Event {
     pub(crate) fn has(&self, f: impl Fn(&Happened) -> bool) -> bool {
         self.happened.iter().any(f)
@@ -415,6 +432,11 @@ impl Event {
     /// Whether the command it ends ran: it succeeded, or failed with an exit code.
     pub(crate) fn ran(&self) -> bool {
         !self.tool_fails() || self.has(|h| matches!(h, Happened::ExitedNonZero))
+    }
+
+    /// Whether the command it ends may have failed: its agent did not say.
+    pub(crate) fn code_unknown(&self) -> bool {
+        self.has(|h| matches!(h, Happened::CodeUnknown))
     }
 
     pub(crate) fn rejected(&self) -> bool {

@@ -1398,13 +1398,17 @@ impl Take<'_> {
         if self.own {
             session.agent.step_done(event.call_id(), self.at);
         }
-        // A check's time counts toward its typical duration when it ran and did not fail.
+        // A check's time counts toward its typical duration when it ran and is known not to have failed.
         let list = self.check_lists.of(&session.cwd);
         let row = session
             .ledger
             .row(event.agent_id.as_deref(), event.call_id());
         let took = row.and_then(|r| r.began().zip(r.finished()));
-        let counted = self.own && ran && !failed && row.is_some_and(|r| !r.background);
+        let counted = self.own
+            && ran
+            && !failed
+            && !event.code_unknown()
+            && row.is_some_and(|r| !r.background);
         if let (Some((began, ended)), true) = (took, counted) {
             let command = tool.command.as_deref().unwrap_or_default();
             self.durations

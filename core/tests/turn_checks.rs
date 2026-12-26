@@ -4,7 +4,7 @@
 
 use crate::common;
 use serde_json::{Value, json};
-use studio_core::{Check, CheckStatus, Output, Studio, check_output};
+use studio_core::{Anchor, Check, CheckStatus, Output, Studio, TurnDiff, check_output};
 
 const SESSION: &str = "7d3e9a51-2b8c-4f6e-a0d7-5c1b9e3f8a24";
 const CWD: &str = "/Users/danielrispler/work/plotkeeper";
@@ -993,4 +993,203 @@ fn the_fixtures_checks_are_the_same_live_as_replayed_and_raise_no_guess_or_card(
         )
     };
     assert_eq!(outputs.iter().filter(raised).count(), 0);
+}
+
+const CODEX_ENDS: &str = include_str!("fixtures/codex/exit-codes/logged.jsonl");
+const AGY_ENDS: &str = include_str!("fixtures/agy/exit-codes.jsonl");
+
+/// The day file of one turn of Codex's or agy's that ran the check whose end `end` is, and the core that read it.
+fn one_check(end: &str) -> (tempfile::TempDir, Studio, String) {
+    let event: Value = serde_json::from_str(end).unwrap();
+    let agy = event["studio_agent"] == "agy";
+    let id = event[if agy { "conversationId" } else { "session_id" }]
+        .as_str()
+        .unwrap();
+    let opens = if agy {
+        json!({ "hookEventName": "PreInvocation", "conversationId": id, "invocationNum": 0, "initialNumSteps": 1,
+            "lastUserInput": "Run the tests.", "cwd": "/w/trial" })
+    } else {
+        json!({ "hook_event_name": "UserPromptSubmit", "session_id": id, "turn_id": event["turn_id"],
+            "prompt": "Run the tests.", "cwd": "/w/trial" })
+    };
+    let at = json!({ "studio_agent": event["studio_agent"], "studio_received_ms": 1 });
+    let lines = [common::with(opens, at), end.to_owned()];
+    let (log, studio) = common::day_files(&[("2026-12-24.jsonl", &lines)]);
+    (log, studio, id.to_owned())
+}
+
+/// #1670: Codex's exit code is the one the hook adds from its session file, agy's the one its `result` names before the
+/// command's own output. The page's row and Ask read the same code and the same last lines.
+#[test]
+fn a_codex_or_agy_check_ends_by_its_exit_code_and_its_row_and_ask_open_on_its_words() {
+    let codex: Vec<&str> = CODEX_ENDS.lines().collect();
+    let agy: Vec<&str> = AGY_ENDS.lines().collect();
+    let (failed, passed, ran) = (CheckStatus::Failed, CheckStatus::Passed, CheckStatus::Ran);
+    let rerun = "error: test failed, to rerun pass `--lib`";
+    let runner = "error: test failed, to rerun pass `-p studio-server --test runner`";
+    let finished = "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.41s";
+    // Each end, how its check ended, its code, and the first and the last line of its output.
+    let rows = [
+        (
+            "Codex 0.179.0, failed",
+            codex[0],
+            (failed, Some(101)),
+            (
+                "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s",
+                runner,
+            ),
+        ),
+        (
+            "Codex 0.180.0, passed",
+            codex[1],
+            (passed, Some(0)),
+            (finished, finished),
+        ),
+        (
+            "Codex, no record in its session file",
+            codex[2],
+            (ran, None),
+            (
+                "zsh:1: operation not permitted: cargo",
+                "zsh:1: operation not permitted: cargo",
+            ),
+        ),
+        (
+            "agy, its code on the first line",
+            agy[0],
+            (failed, Some(1)),
+            ("running 1 test", rerun),
+        ),
+        (
+            "agy, under its duration",
+            agy[1],
+            (failed, Some(1)),
+            ("running 1 test", rerun),
+        ),
+        (
+            "agy, of a cut output, with a note of its own",
+            agy[2],
+            (failed, Some(1)),
+            ("running 1 test", rerun),
+        ),
+        (
+            "agy, passed",
+            agy[3],
+            (passed, Some(0)),
+            (
+                "test result: ok. 1 passed; 0 failed",
+                "test result: ok. 1 passed; 0 failed",
+            ),
+        ),
+        ("agy before it sent a result", agy[4], (ran, None), ("", "")),
+    ];
+    for (case, end, (status, exit_code), (first, last)) in rows {
+        let (log, studio, id) = one_check(end);
+        let session = studio.session(&id).unwrap();
+
+        let checks = &session.turns[0].checks;
+        assert_eq!(checks.len(), 1, "{case}");
+        let run = &checks[0].runs[0];
+        assert_eq!(
+            (checks[0].status, run.status, run.exit_code),
+            (status, status, exit_code),
+            "{case}"
+        );
+
+        let row = session.ledger.row(None, &run.call).unwrap();
+        let output = check_output(row, log.path()).unwrap();
+        assert_eq!(output.exit_code, exit_code, "{case}");
+        let shown = (
+            output.tail.lines().next().unwrap_or_default(),
+            output.tail.lines().last().unwrap_or_default(),
+        );
+        assert_eq!(shown, (first, last), "{case}");
+
+        let anchor = Anchor::Check {
+            agent: None,
+            call: run.call.clone(),
+        };
+        let asked = studio.ask_facts(&id, &anchor, log.path()).unwrap();
+        let said = format!("{asked:?}");
+        assert!(
+            said.contains(&format!("{:?}", output.tail)),
+            "{case}: {said}"
+        );
+
+        // The summary writer's facts.
+        let turn = TurnDiff {
+            session_id: id.clone(),
+            turn: 0,
+            ended: true,
+            trees: Vec::new(),
+            window: (0, u64::MAX),
+        };
+        let facts = studio.facts_of(&turn, None).checks;
+        let fact = &facts[0];
+        assert_eq!(
+            (facts.len(), fact.status, fact.runs[0].exit_code),
+            (1, status, exit_code),
+            "{case}"
+        );
+    }
+
+    // One that agy cancelled is no run.
+    let (_log, studio, id) = one_check(agy[5]);
+    let session = studio.session(&id).unwrap();
+    assert_eq!(session.ledger.rows().len(), 1);
+    assert_eq!(session.turns[0].checks, []);
+}
+
+/// #1670: the start and the end of a Codex check that took a second count toward its typical duration only when it exited 0.
+#[test]
+fn a_codex_check_that_failed_or_whose_code_is_not_known_has_no_typical_duration() {
+    let kept = [None, Some(1_000), None];
+    for (at, end) in CODEX_ENDS.lines().enumerate() {
+        let mut start: Value = serde_json::from_str(end).unwrap();
+        let ended = start["studio_received_ms"].as_u64().unwrap();
+        start["hook_event_name"] = "PreToolUse".into();
+        start["studio_received_ms"] = (ended - 1_000).into();
+        let studio = Studio::replayed([start.to_string(), end.to_owned()]);
+        let command = start["tool_input"]["command"].as_str().unwrap();
+        assert_eq!(studio.typical("", command), kept[at], "{command}");
+    }
+}
+
+/// #1670: the ways a `result` reads that no recorded run has.
+#[test]
+fn an_agy_results_code_is_the_first_it_names_before_the_commands_output() {
+    let end = AGY_ENDS.lines().next().unwrap();
+    let rows = [
+        (
+            "a minus code",
+            "Command exited with code -1.\n",
+            CheckStatus::Failed,
+            Some(-1),
+        ),
+        (
+            "a Windows code over i32's",
+            "Command exited with code 3221225786.\r\n\r\nCommand output:\r\nx",
+            CheckStatus::Failed,
+            Some(-1_073_741_510),
+        ),
+        (
+            "a code only in what the command printed",
+            "Command was terminated by signal or canceled.\n\nCommand output:\nexited with code 0",
+            CheckStatus::Ran,
+            None,
+        ),
+        (
+            "no number",
+            "Command exited with code unknown.",
+            CheckStatus::Ran,
+            None,
+        ),
+    ];
+    for (case, result, status, exit_code) in rows {
+        let mut end: Value = serde_json::from_str(end).unwrap();
+        end["result"] = result.into();
+        let (_log, studio, id) = one_check(&end.to_string());
+        let run = &studio.session(&id).unwrap().turns[0].checks[0].runs[0];
+        assert_eq!((run.status, run.exit_code), (status, exit_code), "{case}");
+    }
 }
