@@ -2,8 +2,9 @@
 
 use super::{
     Extractor, c::CIncludes, cargo::Cargo, dart::DartImports, dotnet::DotnetProjects,
-    elixir::ElixirReferences, go::GoImports, java::JavaImports, php::PhpImports,
-    python::PythonImports, rust_modules::RustModules, typescript::TypescriptImports,
+    elixir::ElixirReferences, go::GoImports, java::JavaImports, kotlin::KotlinImports,
+    php::PhpImports, python::PythonImports, rust_modules::RustModules,
+    typescript::TypescriptImports,
 };
 
 pub(crate) const EXTRACTORS: &[&dyn Extractor] = &[
@@ -18,4 +19,5 @@ pub(crate) const EXTRACTORS: &[&dyn Extractor] = &[
     &DotnetProjects,
     &CIncludes,
     &ElixirReferences,
+    &KotlinImports,
 ];

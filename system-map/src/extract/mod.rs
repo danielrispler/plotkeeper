@@ -12,6 +12,7 @@ mod elixir;
 mod folders;
 mod go;
 mod java;
+mod kotlin;
 mod names;
 mod php;
 mod python;
