@@ -1240,13 +1240,18 @@ impl Landing {
         let heard = self.heard.0.lock().unwrap();
         heard.iter().filter(|e| *e == "map-landed").count()
     }
-    /// The answer once no check runs, reading again each time the page is told to.
+    /// The answer once no check runs, reading again each time the page is told to, also while an answer was on its way.
     fn settled(&self) -> serde_json::Value {
         for _ in 0..10 {
             let before = self.told();
             let state = self.read(false);
             if state["landed_check"]["state"] != "checking" {
-                return state;
+                // A check that ended meanwhile tells the page just after.
+                std::thread::sleep(Duration::from_millis(20));
+                if self.told() == before {
+                    return state;
+                }
+                continue;
             }
             self.until("the end of the check", || self.told() > before);
         }
@@ -1560,13 +1565,14 @@ fn a_check_whose_result_cannot_be_saved_fails_until_it_can_be() {
 }
 
 impl Landing {
-    /// A map read held once it read the refs, at the map's text, while `meanwhile` runs.
+    /// A map read held once it read the refs, at the list of what landed, while `meanwhile` runs.
     fn read_while(&self, tip: &str, meanwhile: impl FnOnce()) -> serde_json::Value {
         use studio_test_support::fake::{Behaviour, Helper, helper_pid};
         let held = self.home.path().join("held");
         std::fs::write(&held, "").unwrap();
-        let text = Behaviour {
-            stdout: git(&self.dir, &["show", &format!("{tip}:system-map.json")]),
+        let format = "--format=%H%x09%P%x09%ct%x09%s";
+        let list = Behaviour {
+            stdout: git(&self.dir, &["log", "--first-parent", format, tip]),
             hold_while: Some(held.clone()),
             // Its id says that the read is there.
             helper: Some(Helper {
@@ -1575,12 +1581,14 @@ impl Landing {
             }),
             ..Behaviour::default()
         };
-        self.git_with(&[(&["show", &format!("{tip}:system-map.json")], text)]);
+        self.git_with(&[(&[format, tip], list)]);
         let fake = self.bin.path().join(self.git.file_name().unwrap());
         let (app, project) = (&self.app, self.project());
         let state = std::thread::scope(|scope| {
             let read = scope.spawn(move || map_state(project, false, app).unwrap());
-            self.until("the read of the map's text", || helper_pid(&fake).is_some());
+            self.until("the read's list of what landed", || {
+                helper_pid(&fake).is_some()
+            });
             // The held one goes on by what it was told; every later git is the real one.
             self.answering();
             meanwhile();
@@ -1775,7 +1783,7 @@ fn branch_cases() -> [BranchCase; 8] {
 }
 
 #[test]
-fn a_map_read_and_a_check_each_ask_once_where_the_default_branch_is() {
+fn map_reads_and_a_check_ask_where_the_default_branch_is_once_until_it_moves() {
     for (name, change, reference, read_at, walked_at) in branch_cases() {
         let o = origin();
         std::fs::create_dir(o.seed.join("a")).unwrap();
@@ -1794,8 +1802,7 @@ fn a_map_read_and_a_check_each_ask_once_where_the_default_branch_is() {
         rig.questions();
         let state = rig.read(false);
         let asked = rig.questions();
-        assert!(asked.values().all(|times| *times == 1), "{name}: {asked:?}");
-        assert_eq!(asked.get("origin/HEAD"), Some(&1), "{name}");
+        assert_eq!(asked, BTreeMap::new(), "{name}: nothing moved");
         let at = |branch: Option<&str>| {
             branch.map_or(serde_json::Value::Null, |branch| {
                 git(&rig.dir, &["rev-parse", branch]).into()
@@ -1823,7 +1830,7 @@ fn a_map_read_and_a_check_each_ask_once_where_the_default_branch_is() {
         assert_eq!(state["note"], note, "{name}");
         assert_eq!(state["landed_check"], serde_json::Value::Null, "{name}");
 
-        // A read that starts a check: one set of questions each.
+        // A read that starts a check: one set of questions for both.
         if !["equal", "ahead", "origin/HEAD unset, a local main"].contains(&name) {
             continue;
         }
@@ -1837,9 +1844,86 @@ fn a_map_read_and_a_check_each_ask_once_where_the_default_branch_is() {
         );
         rig.until("the end of the check", || rig.told() > told);
         let asked = rig.questions();
-        assert!(asked.values().all(|times| *times == 2), "{name}: {asked:?}");
+        assert!(asked.values().all(|times| *times == 1), "{name}: {asked:?}");
+        assert_eq!(asked.get("origin/HEAD"), Some(&1), "{name}");
         assert_eq!(rig.processed(), Some(head(&rig.dir)), "{name}");
         assert_eq!(misted(&rig.settled()), ["a"], "{name}");
+    }
+}
+
+#[test]
+fn a_ref_that_moved_in_any_way_shows_at_the_next_read() {
+    for tables in [false, true] {
+        let o = origin();
+        // Git before 2.46 cannot move the refs into tables.
+        let migrate = ["refs", "migrate", "--ref-format=reftable"];
+        if tables && run_until(run::git(&o.main).args(migrate), GIT_READ_LIMIT).is_err() {
+            return;
+        }
+        refs_follow(&o, if tables { "reftable" } else { "files" });
+    }
+}
+
+#[test]
+fn a_ref_that_moved_away_and_back_is_told_from_one_that_stood() {
+    let o = origin();
+    let before = ref_files(&o.main);
+    let tip = head(&o.main);
+    commit_file(&o.main, "one", "1");
+    git(&o.main, &["reset", "-q", "--hard", &tip]);
+    assert_ne!(ref_files(&o.main), before);
+}
+
+fn refs_follow(o: &studio_test_support::Origin, format: &str) {
+    let main = o.main.as_path();
+    assert!(ref_files(main).is_some(), "{format}: the files say it all");
+    let said = |refs: Refs| {
+        let branch = refs
+            .default
+            .clone()
+            .map(|b| (b.reference, b.note, b.commit));
+        (branch, refs.local.clone(), refs.walked.clone())
+    };
+    let commit = |name: &str| commit_file(main, name, "1");
+    let mut before = said(Refs::read(main));
+    let steps: [(&str, bool, &dyn Fn()); 10] = [
+        ("a commit", true, &|| commit("one")),
+        ("packed", false, &|| {
+            git(main, &["pack-refs", "--all"]);
+        }),
+        ("a commit over a packed ref", true, &|| commit("two")),
+        ("a push", true, &|| {
+            git(main, &["push", "-q", "origin", "trunk"]);
+        }),
+        ("a fetch", true, &|| {
+            git(&o.seed, &["pull", "-q", "--rebase", "origin", "trunk"]);
+            commit_file(&o.seed, "three", "1");
+            git(&o.seed, &["push", "-q", "origin", "trunk"]);
+            git(main, &["fetch", "-q", "origin"]);
+        }),
+        ("a reset", true, &|| {
+            git(main, &["reset", "-q", "--hard", "HEAD~1"]);
+        }),
+        ("packed again", false, &|| {
+            git(main, &["pack-refs", "--all"]);
+        }),
+        ("another default branch", true, &|| {
+            git(main, &["push", "-q", "origin", "HEAD~1:refs/heads/next"]);
+            git(main, &["remote", "set-head", "origin", "next"]);
+        }),
+        ("a branch of its name", true, &|| {
+            git(main, &["branch", "-q", "next"]);
+        }),
+        ("no default branch", true, &|| {
+            git(main, &["remote", "set-head", "origin", "-d"]);
+        }),
+    ];
+    for (step, moves, change) in steps {
+        change();
+        let now = said(Refs::read(main));
+        assert_eq!(now, said(Refs::ask(main)), "{format}, {step}: as git says");
+        assert_eq!(now != before, moves, "{format}, {step}: moved");
+        before = now;
     }
 }
 

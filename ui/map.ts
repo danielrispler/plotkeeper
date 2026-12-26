@@ -145,6 +145,8 @@ let loaded: MapState | null = null;
 let unread = false;
 let view: MapView | null = null;
 let drawn = "";
+// The same of what its parts show (`shownByParts`).
+let drawnParts = "";
 // The past commit shown instead of the default branch's map, in `project`; `openMap` of another project drops it.
 let scrub: Scrub | null = null;
 // Timeline mode is on (`setTimelineView`), read by each draw into `MapView.timeline`.
@@ -253,10 +255,36 @@ const appearedNotice = (path: string, draft: MapDraft | null | undefined) => {
   if (draft?.save?.state === "appeared" && path === project && mapShown()) showErrorToast("A map appeared in this project, so yours was not saved");
 };
 
+// Each project whose map is being read: how many reads are on their way, and whether something landed since they were asked.
+const reads = new Map<string, { count: number; landed: boolean }>();
+// Something landed in the project shown: its map is read again, once the reads on their way have answered. The last of several such events
+// is the one that counts, and each read costs the server many gits (#1683).
+function readLanded(path: string) {
+  const now = reads.get(path);
+  if (now) now.landed = true;
+  else load(path, false).catch(failure("map"));
+}
+async function load(path: string, fetch: boolean): Promise<void> {
+  const mine = reads.get(path) ?? { count: 0, landed: false };
+  mine.count++;
+  reads.set(path, mine);
+  try {
+    await read(path, fetch);
+  } finally {
+    if (!--mine.count) {
+      reads.delete(path);
+      if (mine.landed && path === project && mapShown() && !projectGone(path)) readLanded(path);
+    }
+  }
+}
+
+// What of a map's state no part shows: the check of what landed, in the map's row, and the open PRs, in the tray and the panels.
+const shownByParts = ({ landed_check, ready, ...parts }: MapState) => parts;
+
 // Reads the project's map; `fetch` asks `origin` first, within the server's cooldown. A reply for a project no longer shown is dropped, and so
 // is one older than the newest, unless it holds a map and nothing of the project is on screen yet (#1685): the map then shows with the first
 // answer, "No map yet" still waits for the newest, and no older answer undoes a press. A reply that changes nothing draws nothing.
-async function load(path: string, fetch: boolean): Promise<void> {
+async function read(path: string, fetch: boolean): Promise<void> {
   const pending = pendingViews.get(path);
   const writes = layoutWrites.get(path);
   const ask = ++asks;
@@ -276,7 +304,7 @@ async function load(path: string, fetch: boolean): Promise<void> {
   });
   const first = loaded === null && state.status === "loaded";
   if ((ask !== asks && !first) || path !== project || !mapShown()) return;
-  if (writes !== layoutWrites.get(path)) return load(path, fetch);
+  if (writes !== layoutWrites.get(path)) return read(path, fetch);
   excludeFailed = (build?.save?.state === "saved" && state.source === build.map && build.save.exclude_failed) || (!!state.source && restoredUnexcluded.get(path) === state.source);
   if (state.from === "checkout" && (scanned?.project === path || build?.save?.state === "failed" || build?.save?.state === "saving")) {
     const asked = scanned?.project === path ? scanned : scanState(path);
@@ -293,6 +321,17 @@ async function load(path: string, fetch: boolean): Promise<void> {
   // A scan screen is kept too, so a focus that changes nothing never resets its panel's scroll (#760).
   if (key === drawn && (view || element("map-body").querySelector(".map-scan"))) return;
   drawn = key;
+  const parts = JSON.stringify([shownByParts(state), build]);
+  const sameParts = parts === drawnParts && view !== null && view.state === loaded && showsNow(view) && !view.diff;
+  drawnParts = parts;
+  if (sameParts && view) {
+    // The parts stay as they are, with what the person did to them since; only what is drawn beside them is drawn again.
+    const { landed_check: _, ...kept } = view.state;
+    view.state = loaded = { ...kept, ready: state.ready, ...(state.landed_check && { landed_check: state.landed_check }) };
+    runDrawHooks(view);
+    weekHooks.forEach((hook) => view && hook(view));
+    return;
+  }
   loaded = state;
   draw();
 }
@@ -362,6 +401,7 @@ export function openMap(path: string | null) {
   unread = false;
   view = null;
   drawn = "";
+  drawnParts = "";
   scanned = null;
   excludeFailed = false;
   pendingPress = null;
@@ -2474,7 +2514,7 @@ async function restoreMap() {
     await reloadMap();
     if (restored.exclude_failed && path === project && loaded?.source) {
       restoredUnexcluded.set(path, loaded.source);
-      drawn = "";
+      drawn = drawnParts = "";
       await reloadMap();
     }
   } catch (why) {
@@ -2562,7 +2602,7 @@ export function startMap(given: MapDeps) {
   });
   listen<string>("map-landed", (landed) => {
     if (!mapShown() || landed !== project) return;
-    load(landed, false).catch(failure("map"));
+    readLanded(landed);
     updateLanded(landed);
     if (lawDraftPanel?.project === landed) void lawDraftPanel.refresh();
     landedHooks.forEach((hook) => hook(landed));

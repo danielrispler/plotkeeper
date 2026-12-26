@@ -9,7 +9,7 @@ use std::{
     rc::Rc,
     sync::{Arc, LazyLock, Mutex},
 };
-use studio_workbench::run;
+use studio_workbench::{kept::Kept, run};
 
 use crate::map::{GIT_READ_LIMIT, git};
 
@@ -174,12 +174,19 @@ pub(crate) fn parent_of(repo: &Path, commit: &str) -> String {
     git(repo, &["rev-parse", "--verify", "-q", &parent]).unwrap_or_else(|_| NOTHING.to_string())
 }
 
-fn map_text(repo: &Path, commit: &str) -> Option<String> {
-    git(
-        repo,
-        &["show", &format!("{commit}:{}", system_map::MAP_FILE)],
-    )
-    .ok()
+/// The text of the map at `commit`; none when it has none, or git did not give it. A commit never changes, but for `git replace`, so the
+/// texts asked for last are kept: many readers of one opening ask for the default branch's.
+pub(crate) fn map_text(repo: &Path, commit: &str) -> Option<String> {
+    static TEXTS: Kept<(PathBuf, String), (), String> = Kept::new(8);
+    let whole = commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit());
+    let map = format!("{commit}:{}", system_map::MAP_FILE);
+    TEXTS
+        .get(
+            &(repo.to_path_buf(), commit.to_string()),
+            || whole.then_some(()),
+            || git(repo, &["show", &map]),
+        )
+        .ok()
 }
 
 /// How many map versions one git reads: a walk that stops early has read few it did not need.
