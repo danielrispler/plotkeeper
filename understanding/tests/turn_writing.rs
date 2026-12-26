@@ -1201,9 +1201,13 @@ fn a_rows_line_is_who_needs_you_then_the_stopped_line_then_who_returned_then_the
     );
     assert_eq!(day.line(), "Bash git log");
 
-    // Once the turn is over: the stopped line.
+    // Once the turn is over: the stopped line, until a worker that still runs asks.
+    day.take("PostToolUse", spawn_child("w2", "Check #379", false));
     day.take("Stop", json!({ "last_assistant_message": "Done." }));
     assert_eq!(day.line(), "Done.");
+    let ask = json!({"tool_name": "AskUserQuestion", "tool_use_id": "t5", "tool_input": {}});
+    day.child("w2", &repo, "PreToolUse", ask);
+    assert_eq!(day.line_at(day.at + 2 * MINUTE), "Check #379 asks · 2m");
 }
 
 #[test]
@@ -1828,6 +1832,59 @@ fn rounds_reload_after_a_restart_and_one_left_extracting_reads_as_failed() {
     };
     assert_eq!(reason, "plotkeeper stopped before the round was read");
     assert_eq!(after[1].turn, before[1].turn);
+}
+
+/// A round's job skipped while its session is hidden ends the round it left extracting (#1536), so an unhide never shows
+/// one that nothing reads. A round that would have joined the open one was never stored, and the open one stays.
+#[test]
+fn a_round_skipped_while_its_session_is_hidden_reads_as_failed_once_it_is_unhidden() {
+    let failed = RoundStatus::Failed {
+        reason: "the session was hidden before the round was read".into(),
+    };
+    for (case, hidden_in_turn, joins, want) in [
+        ("hidden while the job waited", false, false, vec![&failed]),
+        ("hidden before the turn ended", true, false, vec![&failed]),
+        (
+            "a wake-up's round, hidden while its job waited",
+            false,
+            true,
+            vec![&RoundStatus::Open],
+        ),
+    ] {
+        let mut day = Day::outside_git();
+        let mut prompt = "/grilling";
+        if joins {
+            *day.round.lock().unwrap() = Some(Ok(three_round()));
+            let spawn = [("PostToolUse", spawn_child("w1", "Look into it", false))];
+            let outputs = day.turn_with_files(prompt, &spawn, &[], THREE);
+            day.pass(outputs);
+            prompt = "<task-notification><task-id>w1</task-id><status>completed</status></task-notification>";
+        }
+        *day.round.lock().unwrap() = Some(Ok(asking_round()));
+        let hide: &[_] = if hidden_in_turn {
+            &[("StudioDelete", json!({}))]
+        } else {
+            &[]
+        };
+        let mut asked = false;
+        for output in day.turn_with_files(prompt, hide, &[], ASKING) {
+            if let Output::Round(request) = output {
+                asked = true;
+                day.writing.round(request);
+            }
+        }
+        assert!(asked, "{case}");
+        if !hidden_in_turn {
+            day.event("StudioDelete", json!({}));
+        }
+        day.writing.run_queued();
+        day.event("StudioUnhide", json!({}));
+        day.writing.run_queued();
+
+        let rounds = day.rounds();
+        let statuses: Vec<_> = rounds.iter().map(|r| &r.status).collect();
+        assert_eq!(statuses, want, "{case}");
+    }
 }
 
 /// A reply of four questions: Q6 with options and a recommendation that names one, Q7 open, Q8, and one with no label and

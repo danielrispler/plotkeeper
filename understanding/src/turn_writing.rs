@@ -605,6 +605,7 @@ impl State {
         // A prompt of Daniel's since the open round answers it first, so only a round that waits through wake-ups joins.
         self.read_prompts(&request.session_id);
         let Some(session) = self.present(&request.session_id) else {
+            self.skip_round(round);
             return;
         };
         let joins = joining(&self.store.lock().unwrap(), &session, &request.id);
@@ -637,6 +638,26 @@ impl State {
         drop(store);
         if open {
             (self.effects).round(&request.session_id, &request.id, round.questions.len());
+        }
+    }
+
+    /// Ends `round`, whose job was skipped as its session is hidden, as a restart ends one no job reads: an unhide would
+    /// show it extracting for good (#1536). One that was to join the open round was never stored, and still is not.
+    fn skip_round(&self, mut round: Round) {
+        let mut store = self.store.lock().unwrap();
+        let stored = (store.rounds(&round.session_id).iter())
+            .any(|r| r.turn == round.turn && r.status == RoundStatus::Extracting);
+        if !stored {
+            return;
+        }
+        round.status = RoundStatus::Failed {
+            reason: "the session was hidden before the round was read".into(),
+        };
+        let turn = round.turn.clone();
+        let kept = store.put_round(round);
+        drop(store);
+        if let Err(e) = kept {
+            self.effects.log(format!("save the round of {turn}: {e}"));
         }
     }
 

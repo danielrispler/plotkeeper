@@ -263,6 +263,8 @@ fn a_hidden_session_is_in_the_hidden_view_until_it_is_unhidden_or_starts_across_
     let hidden = call(&live, "hidden_sessions", serde_json::Value::Null).unwrap();
     let words = serde_json::json!([{ "prompt": "Stop sending the deleted shapes" }]);
     assert_eq!(hidden[0]["turns"], words, "the page names it by them");
+    // Another line's pass looks at both again.
+    write("s2", "SessionStart", "");
     follower.pass();
     assert_eq!(
         sink.take("hidden"),
@@ -307,6 +309,38 @@ fn a_hidden_session_is_in_the_hidden_view_until_it_is_unhidden_or_starts_across_
         both(&[&back, &s2], &[]),
         "started again"
     );
+}
+
+/// A hidden session's task is not looked up, and the first lookup drops what was found of it; its unhide looks it up again,
+/// so a landed one is back as landed (#1536).
+#[test]
+fn an_unhide_looks_its_sessions_task_up_again() {
+    isolated_home::set();
+    let log = studio_hook::event_log(&std::env::home_dir().unwrap());
+    std::fs::create_dir_all(&log).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let task = dir.path().join(".claude/worktrees/task");
+    std::fs::create_dir_all(&task).unwrap();
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    let (app, _sink) = app(&log);
+    let mut follower = Follower::start_at(&app, &log, now);
+    let mut take = |name: &str| {
+        let line = serde_json::json!({
+            "session_id": "s1", "cwd": task, "hook_event_name": name, "studio_received_ms": now,
+        });
+        studio_server::append(&[line]).unwrap();
+        follower.pass();
+    };
+    let found = || app.core().task_facts("s1").is_some();
+    take("SessionStart");
+    take("SessionEnd");
+    studio_server::refresh_landed(&app, None);
+    wait_for("the listed session's task is not looked up", found);
+    take("StudioDelete");
+    studio_server::refresh_landed(&app, None);
+    wait_for("the hidden session's task is still known", || !found());
+    take("StudioUnhide");
+    wait_for("the unhidden session's task is not looked up", found);
 }
 
 #[test]

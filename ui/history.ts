@@ -30,7 +30,7 @@ export const historyRows = <T extends Searched & Pick<Session, "state" | "last_e
   sessions.filter((session) => inHistory(session) && matches(session, query)).sort((a, b) => b.last_event_at - a.last_event_at);
 
 let opening: (id: string) => void = () => {};
-/** Sets what ▶ does with its session: `selection.ts` gives it, as History cannot import the selection (a cycle through the panes). */
+/** Sets what ▶ does with its session: `selection.ts` gives it, and imports History to do so, so History does not import the selection. */
 export function onPlay(open: (id: string) => void) {
   opening = open;
 }
@@ -147,7 +147,8 @@ export function drawHistory(box: HTMLElement) {
   const at = unhides().indexOf(document.activeElement as HTMLElement);
   patch(box, [viewSwitch(box, view), searchBox(box, view), ...(view === "hidden" ? hiddenItems() : historyItems())]);
   // The row whose Unhide held the keyboard went: the one that took its place gets it, else the last, else the switch.
-  if (at < 0 || box.contains(document.activeElement)) return;
+  // A switch to History takes every Unhide away and hands nothing over: its press may have moved no focus (Safari on macOS).
+  if (view !== "hidden" || at < 0 || box.contains(document.activeElement)) return;
   const left = unhides();
   (left[at] ?? left.at(-1) ?? box.querySelector<HTMLElement>('[data-key="view hidden"]'))?.focus();
 }

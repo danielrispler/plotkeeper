@@ -4,7 +4,7 @@
 
 use crate::common;
 use serde_json::{Value, json};
-use studio_core::{State, Studio};
+use studio_core::{Output, State, Studio};
 
 const ID: &str = "5b1e0c7a-2d94-4f63-a8e1-9c3f6d20b417";
 
@@ -170,8 +170,12 @@ fn an_unhidden_session_is_back_where_its_state_says_live_and_after_each_kind_of_
         assert!(live.sessions().is_empty(), "{case}: hidden");
         let mut restarted = Studio::default();
         assert!(restarted.resume(&live.save(), |_| Some(u64::MAX)).is_some());
-        assert_eq!(live.fingerprint_folders(unhide), [], "{case}");
-        assert!(live.apply(unhide).is_empty(), "{case}");
+        let session_id = ID.to_owned();
+        assert_eq!(
+            live.apply(unhide),
+            [Output::Unhidden { session_id }],
+            "{case}"
+        );
         restarted.replay(unhide);
         for (how, studio) in [
             ("live", &live),
@@ -186,6 +190,15 @@ fn an_unhidden_session_is_back_where_its_state_says_live_and_after_each_kind_of_
             assert!(last < 3_000, "{case}, {how}: the line is no event of it");
         }
     }
+
+    // In a running turn a line of the session's own that names a new folder asks for its fingerprint; the unhide never does.
+    let prompt = json!({ "prompt": "Go.", "prompt_id": "p-1" });
+    let running = Studio::replayed([start, event("UserPromptSubmit", 2_000, prompt)]);
+    let named = |name: &str| {
+        let line = json!({ "session_id": ID, "hook_event_name": name, "cwd": "/elsewhere", "studio_received_ms": 5_000 });
+        running.fingerprint_folders(&line.to_string()).len()
+    };
+    assert_eq!((named("PreToolUse"), named("StudioUnhide")), (1, 0));
 
     let nobody = Studio::replayed([line("StudioUnhide", 1)]);
     assert!(nobody.sessions().is_empty(), "an unknown session adds none");

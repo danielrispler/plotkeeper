@@ -47,7 +47,12 @@ impl Studio {
             return self.take_round(&event.session_id, turn, event.studio_received_ms, replay);
         }
         if self.take_mark(&event) {
-            return Vec::new();
+            if replay || !event.has(|h| matches!(h, Happened::Unhidden)) {
+                return Vec::new();
+            }
+            return vec![Output::Unhidden {
+                session_id: event.session_id,
+            }];
         }
         // A stale end the sweep wrote before the session's last event reached it: the session spoke
         // less than a day before the line, so it is not stale (#854).

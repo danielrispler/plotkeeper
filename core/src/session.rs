@@ -70,7 +70,7 @@ pub struct Session {
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) clearing: bool,
     pub state: State,
-    /// Its task has landed; the shell sets it from `Studio::landed` as it sends the list.
+    /// Its task has landed. Nothing sets it here: the list's row gets it from `Studio::landed` as it is sent.
     pub landed: bool,
     /// Daniel deleted it: the list leaves it out until it starts again or he unhides it (#1536).
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
