@@ -1175,8 +1175,9 @@ fn run_landed(app: &crate::App, claim: LandedClaim, file: &Path) {
                 )
             }
             Ok(refs) => {
-                let mine = ratify_project(&project).ok()?;
-                let read = crate::ratify::read_changes(&app.changes, repo, &refs, &mine);
+                let read = ratify_project(&project)
+                    .map_err(CheckFailed::Save)
+                    .and_then(|mine| crate::ratify::read_changes(&app.changes, repo, &refs, &mine));
                 (
                     "The map works and its mist is up to date. Map changes that wait for your decision may be missing.".into(),
                     read.err()?,
@@ -1184,7 +1185,11 @@ fn run_landed(app: &crate::App, claim: LandedClaim, file: &Path) {
             }
         };
         let (why, fix, command) = failed_words(repo, &failed);
-        log::warn!("map: what landed in {project} was not checked: {why} ({failed})");
+        // All that Why? says, then the whole of what git printed.
+        let run = command.as_deref().unwrap_or("nothing to run");
+        log::warn!(
+            "map: what landed in {project} was not checked. {means} {why} {fix} ({run}) {failed}"
+        );
         Some(LandedCheck::Failed {
             means,
             why,
@@ -1227,8 +1232,12 @@ fn failed_words(repo: &Path, failed: &CheckFailed) -> (String, &'static str, Opt
             Some("git fetch --unshallow".into()),
         ),
         RunError::Failed(_) => {
+            // Git may print how to call it after what went wrong.
             let said = error.to_string();
-            let last = said.lines().next_back().unwrap_or_default().trim();
+            let wrong = |line: &&str| line.starts_with("fatal:") || line.starts_with("error:");
+            let last = (said.lines().rfind(wrong).or(said.lines().next_back()))
+                .unwrap_or_default()
+                .trim();
             (
                 format!("Git could not read {}: {last}", short(of)),
                 "Run this in the project's folder to see the same failure. If git names a missing object, `git fetch --refetch` downloads the history again and brings it back.",
@@ -1278,7 +1287,7 @@ fn pending_ratify(
 ) -> (Vec<crate::ratify::Pending>, bool) {
     match ratify_project(project) {
         Ok(mine) => crate::ratify::pending(&app.changes, Path::new(project), refs, &mine),
-        Err(_) => (Vec::new(), true),
+        Err(_) => (Vec::new(), false),
     }
 }
 

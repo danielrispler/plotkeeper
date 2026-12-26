@@ -618,12 +618,12 @@ On the live map the head has one row of a fixed height, from the map's first dra
 | No change this week, but a part to start with | none | **Start with** |
 | Neither | Nothing changed this week | |
 
-When the row is too narrow the words shorten first, then **Start with**. The other buttons and the chips stay whole, and the words' hint has the full text. A failure is said once in the page's polite live region, and again only when it fails after a **Try again**; "Checking what landed…" is never said aloud. After **Try again** the focus stays in the row.
+When the row is too narrow the words shorten first, then **Start with**. The other buttons and the chips stay whole, and the words' hint has the full text. A failure is said once in the page's polite live region, and again only when it fails after a **Try again** or after a check that ended well. This week's summary and **Start with** are said when they change; "Checking what landed…" is never said aloud. After **Try again** the focus stays in the row.
 
-**Why?** opens a small popover that floats over the map and moves nothing. Esc or a press elsewhere closes it and gives the focus back to **Why?**. The server writes its words (`failed_words`, `server/src/map.rs`), which the log has too: what the failure means for the map, what happened, and what to do, with a command to copy when there is one.
+**Why?** opens a small popover that floats over the map and moves nothing. Esc or a press elsewhere closes it and gives the focus back to **Why?**. The server writes its words (`run_landed` and `failed_words`, `server/src/map.rs`), and the log has all of them, then the whole of what git printed: what the failure means for the map, what happened, and what to do, with a command to copy when there is one.
 
 - **What it means.** When the walk failed, the mist is complete up to the last commit walked. When the reading of map changes failed, the mist is up to date and map changes that wait for a decision may be missing.
-- **What happened.** Git did not start (`git --version` shows it), did not answer within 30 s, or lacks history in a shallow clone (`git fetch --unshallow`); git could not read a commit, with the last line it printed and the read that failed as the command; or plotkeeper could not save the result, with the system's reason.
+- **What happened.** Git did not start (`git --version` shows it), did not answer within 30 s, or lacks history in a shallow clone (`git fetch --unshallow`); git could not read a commit, with its last `fatal:` or `error:` line (else the last it printed) and the read that failed as the command; or plotkeeper could not save the result, with the system's reason.
 
 The free scan, a build and a past commit have no such row. A build shows this week's line as text of its own under the head.
 

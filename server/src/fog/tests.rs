@@ -1536,6 +1536,29 @@ fn a_git_that_fails_on_one_landed_commit_files_nothing_and_the_next_walk_files_t
 }
 
 #[test]
+fn a_shallow_clone_whose_history_stops_after_the_last_walked_commit_fails_the_walk_until_it_has_the_rest()
+ {
+    let rig = Rig::new();
+    rig.open();
+    let opened = rig.raw();
+    rig.land(7, &[("a/x", "2")]);
+    let edge = rig.head();
+    rig.land(8, &[("b/x", "2")]);
+    let walk = || refresh(Path::new(&rig.main), &rig.file(), &rig.main, false);
+    // Git then says "none in common", as it does for two branches that share no commit.
+    let shallow = rig.dir.path().join(".git/shallow");
+    std::fs::write(&shallow, edge + "\n").unwrap();
+    assert!(walk().is_err());
+    assert_eq!(rig.raw(), opened);
+    std::fs::remove_file(shallow).unwrap();
+    walk().unwrap();
+    assert_eq!(
+        rig.fog(),
+        strengths(&[("a", Strength::Thin), ("b", Strength::Thin)])
+    );
+}
+
+#[test]
 fn a_tip_with_no_common_ancestor_walks_nothing_and_moves_the_mark() {
     let rig = Rig::new();
     rig.open();

@@ -913,7 +913,7 @@ fn files_after_reading(
 }
 
 /// Files a finished walk from `done` to `head`, unless the stored walk has moved since (an overlapping refresh filed it first,
-/// or "I know this" cleared in between): then the result is dropped, so nothing is filed twice or brought back. Whether it was filed.
+/// or "Mark as caught up" cleared in between): then the result is dropped, so nothing is filed twice or brought back. Whether it was filed.
 fn apply(fog: &mut FogState, done: &str, head: String, found: Found, source: &str) -> bool {
     if fog.processed.as_deref() != Some(done) {
         return false;

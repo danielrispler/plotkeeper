@@ -877,17 +877,30 @@ impl ChangesCache {
         }
     }
 
-    /// Writes the file when a lookup added an entry since the last save, atomically. A failed write is logged, and tried again
-    /// after the next entry.
+    /// [`ChangesCache::write`], for a caller that goes on without it: a failed write is logged.
+    pub(crate) fn save(&self) {
+        if let Err(why) = self.write() {
+            log::warn!("ratify: keep the landed commits' changes: {why}");
+        }
+    }
+
+    /// Whether the file has every entry.
+    fn is_saved(&self) -> bool {
+        self.file.is_none() || !self.known.lock().unwrap().added
+    }
+
+    /// Writes the file when a lookup added an entry since the last write that worked, atomically.
     #[allow(
         clippy::significant_drop_tightening,
         reason = "the file is written under the lock, so two saves never write an older set over a newer one"
     )]
-    pub(crate) fn save(&self) {
-        let Some(file) = &self.file else { return };
+    fn write(&self) -> Result<(), String> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
         let mut known = self.known.lock().unwrap();
         if !known.added {
-            return;
+            return Ok(());
         }
         let mut stored = StoredChanges::default();
         for ((repo, commit), items) in &known.entries {
@@ -904,10 +917,9 @@ impl ChangesCache {
                 .or_default()
                 .insert(commit.clone(), items);
         }
-        match crate::json_file::write_json(file, CHANGES_FILE, &stored) {
-            Ok(()) => known.added = false,
-            Err(why) => log::warn!("ratify: keep the landed commits' changes: {why}"),
-        }
+        crate::json_file::write_json(file, CHANGES_FILE, &stored)?;
+        known.added = false;
+        Ok(())
     }
 
     /// Whether `key` is kept, for the tests.
@@ -1005,7 +1017,7 @@ fn waiting(repo: &Path, refs: &Refs, project: &Project) -> Result<Vec<Landed>, C
 
 /// The items not yet ratified, for the part sheet: those marked so by hand, and the map changes of the PRs that landed on the default
 /// branch after the project's first run and have no record. It reads no commit's map: whether every such commit's changes are known
-/// comes with it, and [`read_changes`] reads the others.
+/// and saved comes with it, and [`read_changes`] reads the others.
 pub(crate) fn pending(
     cache: &ChangesCache,
     repo: &Path,
@@ -1034,7 +1046,7 @@ pub(crate) fn pending(
     let Ok(waiting) = waiting(repo, refs, project) else {
         return (found, false);
     };
-    let mut known = true;
+    let mut known = cache.is_saved();
     for landed in waiting {
         let Some(pr) = landed.pr else { continue };
         let Some(changes) = cache.get(&(repo.display().to_string(), landed.commit)) else {
@@ -1051,7 +1063,8 @@ pub(crate) fn pending(
     (found, known)
 }
 
-/// Reads the map changes [`pending`] does not know yet, up to the first git that does not answer; what was read before it is kept.
+/// Reads the map changes [`pending`] does not know yet, up to the first git that does not answer; what was read before it is kept. What
+/// cannot be saved fails it too.
 pub(crate) fn read_changes(
     cache: &ChangesCache,
     repo: &Path,
@@ -1075,8 +1088,8 @@ pub(crate) fn read_changes(
             cache.insert(key, map_items(old.as_deref(), new.as_deref()));
             Ok(())
         });
-    cache.save();
-    read
+    let saved = cache.write();
+    read.and(saved.map_err(CheckFailed::Save))
 }
 
 /// What a PR's head says of its map, stored with its brief.
