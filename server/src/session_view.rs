@@ -175,7 +175,10 @@ pub fn history_mark(app: &App) -> (HistoryCounts, u64) {
     });
     // Added up, as the rows come in no order.
     let mark = marks.fold(0, u64::wrapping_add);
-    (HistoryCounts::of(&files, &studio), mark)
+    let counts = HistoryCounts::of(&files, &studio);
+    drop(studio);
+    drop(files);
+    (counts, mark)
 }
 
 impl HistoryRow {

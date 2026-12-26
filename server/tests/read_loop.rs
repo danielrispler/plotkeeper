@@ -203,6 +203,23 @@ fn first_pass(follower: &mut Follower, state: &Path) {
     wait_for("no state saved", || written_at().ok() != before);
 }
 
+/// Each row's id and state.
+type Rows = Vec<(String, String)>;
+
+/// What a page has when `list` is read and sent alike, and `hidden` are the hidden sessions, read and counted.
+fn both(
+    list: &[&(String, String)],
+    hidden: &[&(String, String)],
+) -> ([Option<Rows>; 2], Vec<String>, Option<u64>) {
+    let list: Rows = list.iter().map(|row| (*row).clone()).collect();
+    let ids = hidden.iter().map(|(id, _)| id.clone()).collect();
+    (
+        [Some(list.clone()), Some(list)],
+        ids,
+        Some(hidden.len() as u64),
+    )
+}
+
 /// Hide, then Unhide (#1536), each one line of the log: the hidden session is out of the list and in the Hidden view's
 /// reply, live and after a restart, and an unhide or a start of its own puts it back.
 #[test]
@@ -227,8 +244,7 @@ fn a_hidden_session_is_in_the_hidden_view_until_it_is_unhidden_or_starts_across_
     let call = |app: &Arc<App>, name: &str, args: serde_json::Value| {
         studio_server::api::call(app, &NoPage, name, args).ok()
     };
-    // Each row's id and state.
-    let rows = |list: &serde_json::Value| -> Vec<(String, String)> {
+    let rows = |list: &serde_json::Value| -> Rows {
         let word = |row: &serde_json::Value, key: &str| row[key].as_str().unwrap().to_owned();
         let mut rows: Vec<_> = (list.as_array().into_iter().flatten())
             .map(|row| (word(row, "id"), word(row, "state")))
@@ -256,15 +272,6 @@ fn a_hidden_session_is_in_the_hidden_view_until_it_is_unhidden_or_starts_across_
             [read, sent].map(|list| list.map(|l| rows(&l))),
             ids,
             count.and_then(|counts| counts["hidden"].as_u64()),
-        )
-    };
-    let both = |list: &[&(String, String)], hidden: &[&(String, String)]| {
-        let list: Vec<_> = list.iter().map(|row| (*row).clone()).collect();
-        let ids: Vec<_> = hidden.iter().map(|(id, _)| id.clone()).collect();
-        (
-            [Some(list.clone()), Some(list)],
-            ids,
-            Some(hidden.len() as u64),
         )
     };
 
