@@ -127,7 +127,6 @@ fn summaries(checks: &Studio) -> [StoredSummary; 2] {
         },
         added_at: AT,
         taps: taps(),
-        hunk: "--- src/lib.rs\n@@ -1 +1 @@".into(),
         arm: Some(Arm::BodyOnly),
     };
     let old = StoredSummary {
@@ -143,7 +142,6 @@ fn summaries(checks: &Studio) -> [StoredSummary; 2] {
         },
         added_at: AT,
         taps: Vec::new(),
-        hunk: String::new(),
         arm: None,
     };
     [full, old]

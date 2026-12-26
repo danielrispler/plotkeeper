@@ -117,7 +117,7 @@ impl Extractor for DotnetProjects {
 }
 
 /// Whether `file` names a C#, F# or Visual Basic project file.
-fn is_project_file(file: &str) -> bool {
+pub(crate) fn is_project_file(file: &str) -> bool {
     let lower = file.to_ascii_lowercase();
     [".csproj", ".fsproj", ".vbproj"]
         .iter()

@@ -391,6 +391,19 @@ fn a_running_turn_reports_its_files_so_far_and_is_asked_again_after_5_seconds() 
     // Due after 5 seconds once the session has had an event since the ask.
     studio.replay(&edit(3_000, "e2", "/w/repo/src/a.rs", None));
     assert_eq!(ask(&mut studio, AT + 7_500).len(), 1);
+    // Just ended, it keeps that answer, which is not its last until its end tree is diffed.
+    studio.replay(&stop(json!({ ROOT: "e1" })));
+    let asks = ask(&mut studio, AT + 20_000);
+    assert_eq!(files(&studio).unwrap().files.len(), 1);
+    assert_eq!(studio.final_turn_files(&asks[0]), None);
+    let diff = vec![RootDiff {
+        root: ROOT.into(),
+        moved: vec![],
+        files: vec![stat("src/a.rs", 1, 0), stat("src/b.rs", 1, 0)],
+    }];
+    studio.set_turn_files(&asks[0], Some(diff));
+    assert_eq!(studio.final_turn_files(&asks[0]), files(&studio));
+    assert_eq!(files(&studio).unwrap().files.len(), 2);
 }
 
 #[test]
@@ -414,8 +427,8 @@ fn an_ended_turns_kept_files_answer_it_after_a_restart_while_its_trees_are_the_s
         .kept_turn_files(&asks[0])
         .expect("an ended turn's files are kept");
     // Kept as one line of a file, and read back from it.
-    let line = serde_json::to_string(&kept).unwrap();
-    let kept: KeptTurnFiles = serde_json::from_str(&line).unwrap();
+    let text = serde_json::to_string(&kept).unwrap();
+    let kept: KeptTurnFiles = serde_json::from_str(&text).unwrap();
 
     // The restart replays the same turn: its files come back, and git is not asked for them.
     let mut after = ended("e1");
@@ -430,10 +443,82 @@ fn an_ended_turns_kept_files_answer_it_after_a_restart_while_its_trees_are_the_s
     assert_eq!(files(&moved), None);
     assert_eq!(ask(&mut moved, AT + 40_000).len(), 1);
 
+    // An older plotkeeper, which knew only a session's later turns, counted this one as the first (#1521).
+    let mut second = Studio::replayed([
+        prompt(json!({ ROOT: "s0" })),
+        stop(json!({ ROOT: "e0" })),
+        line(
+            "UserPromptSubmit",
+            10_000,
+            json!({ "prompt": "go on", "prompt_id": "p2", "studio_turn_start": { ROOT: "s1" } }),
+        ),
+        line(
+            "Stop",
+            19_000,
+            json!({ "prompt_id": "p2", "studio_turn_end": { ROOT: "e1" } }),
+        ),
+    ]);
+    second.restore_turn_files(vec![kept.clone()]);
+    let turns = &second.session(SESSION).unwrap().turns;
+    let lists: Vec<_> = turns.iter().map(|turn| turn.files.is_some()).collect();
+    assert_eq!(lists, [false, true]);
+
     // A line is recent while its turn is in the 7 days a turn is diffed in, by the turn's end.
     let week = 7 * 24 * 60 * 60 * 1000;
     assert!(kept.recent(AT + 9_000 + week));
     assert!(!kept.recent(AT + 9_000 + week + 1));
+}
+
+/// A stored session that is open reads as in memory for a turn whose files were never listed: each file with its agent, less the one a
+/// worker of the turn before it edited meanwhile.
+#[test]
+fn an_open_stored_sessions_turn_has_the_facts_it_has_in_memory() {
+    let second = |name: &str, ms: u64, extra: Value| {
+        let extra: Value =
+            serde_json::from_str(&common::with(json!({ "prompt_id": "p2" }), extra)).unwrap();
+        line(name, ms, extra)
+    };
+    let mut studio = Studio::replayed([
+        prompt(json!({ ROOT: "s1" })),
+        line("SubagentStart", 500, json!({ "agent_id": "agent-1" })),
+        stop(json!({ ROOT: "e1" })),
+        second(
+            "UserPromptSubmit",
+            10_000,
+            json!({ "prompt": "go on", "studio_turn_start": { ROOT: "e1" } }),
+        ),
+        edit(11_000, "e2", "/w/repo/src/worker.rs", Some("agent-1")),
+        second(
+            "PostToolUse",
+            12_000,
+            json!({ "tool_name": "Edit", "tool_use_id": "e3", "tool_response": {},
+            "tool_input": { "file_path": "/w/repo/src/own.rs" } }),
+        ),
+        second("Stop", 19_000, json!({ "studio_turn_end": { ROOT: "e2" } })),
+    ]);
+    let id = studio.session(SESSION).unwrap().turns[1]
+        .id
+        .clone()
+        .unwrap();
+    let facts = |studio: &Studio| {
+        let ask = studio.summary_ask(&id).unwrap();
+        let diff = vec![RootDiff {
+            root: ROOT.into(),
+            moved: vec![],
+            files: vec![stat("src/own.rs", 1, 0), stat("src/worker.rs", 1, 0)],
+        }];
+        let found = compute_turn_files(&studio.turn_files_snapshot(&ask, &diff), diff);
+        studio.facts_of(&ask, Some(found)).files
+    };
+    let before = facts(&studio);
+    let named: Vec<_> = (before.iter())
+        .map(|f| (f.file.path.as_str(), f.file.agent.is_some()))
+        .collect();
+    assert_eq!(named, [("src/own.rs", true)]);
+    let stored = studio.stored(SESSION).unwrap();
+    studio.let_go(&[SESSION.into()]);
+    studio.view_stored(stored);
+    assert_eq!(facts(&studio), before);
 }
 
 #[test]

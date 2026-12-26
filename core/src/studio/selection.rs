@@ -1,7 +1,7 @@
 //! The session list, what Daniel selected and the subagent he opened, and the subagent logs.
 
 use super::*;
-use crate::SeenTurns;
+use crate::{SeenTurns, empty_window};
 
 /// What the session view shows: the session Daniel selected, and the subagent of it he opened since,
 /// if any. The pane draws the pressed row and the view from it, and keeps no selection of its own.
@@ -12,23 +12,20 @@ pub struct Selection<'a> {
 }
 
 impl Studio {
-    /// Session `id`'s row: its own, or the row it continues after a `/clear`.
+    /// Session `id`'s row: its own, or the row it continues after a `/clear`. One out of memory too, while Daniel has it
+    /// open.
     pub fn session(&self, id: &str) -> Option<&Session> {
-        self.sessions
-            .get(self.rows.get(id).map_or(id, String::as_str))
+        self.in_memory(id).or_else(|| {
+            let slot = self.slot.as_ref()?;
+            slot.ids().any(|own| own == id).then(|| slot.session())
+        })
     }
 
     /// The session list: every session Daniel has not deleted, those he cleared (`Session::off_list`) too, grouped in
-    /// `State` order, the newest first in each group.
-    /// A session with no folder and no prompt of an agent whose capabilities say it starts
-    /// sessions from an empty window: the one Cursor.app's empty window starts at its launch, until its
-    /// first prompt (#427).
+    /// `State` order, the newest first in each group. The one an empty window starts is left out ([`empty_window`]).
     pub fn sessions(&self) -> Vec<&Session> {
-        let empty_window = |s: &Session| {
-            s.capabilities.empty_window_starts && s.cwd.is_empty() && s.prompts.is_empty()
-        };
         let mut sessions: Vec<&Session> = (self.sessions.values())
-            .filter(|s| !s.deleted && !empty_window(s))
+            .filter(|s| !s.deleted && !empty_window(s.capabilities.agent, &s.cwd, s.turns.len()))
             .collect();
         sessions.sort_by_key(|s| (s.state, Reverse(s.agent.started_at), &s.agent.id));
         sessions
@@ -45,8 +42,8 @@ impl Studio {
     /// Daniel clicked session `id`'s row, whose own view shows. Only this changes the selection.
     pub fn select(&mut self, id: &str) {
         self.selected = Some(id.into());
-        let id = self.rows.get(id).map_or(id, String::as_str);
-        if let Some(session) = self.sessions.get_mut(id) {
+        (self.slot).take_if(|stored| stored.ids().all(|own| own != id));
+        if let Some(session) = self.session_mut(id) {
             session.seen_at_selection = session.seen;
             session.update_unseen();
         }
@@ -57,6 +54,7 @@ impl Studio {
     /// Daniel went Home (spec #53): no session is selected or viewed.
     pub fn select_none(&mut self) {
         self.selected = None;
+        self.slot = None;
         self.viewed = None;
         self.held = None;
     }
@@ -71,7 +69,7 @@ impl Studio {
         if self.selected()?.agent.id != row || self.held.as_ref() == Some(&row) {
             return None;
         }
-        let session = self.sessions.get_mut(&row)?;
+        let session = self.session_mut(&row)?;
         let ended = (session.turns.iter())
             .position(|t| t.ended_at.is_none())
             .unwrap_or(session.turns.len());
@@ -87,12 +85,13 @@ impl Studio {
     /// again and looks. Returns its row's id and the turns seen, for the card store to keep.
     pub fn mark_unseen(&mut self, id: &str) -> Option<(String, SeenTurns)> {
         let id = self.session(id)?.agent.id.clone();
-        let session = self.sessions.get_mut(&id)?;
+        let session = self.session_mut(&id)?;
         session.seen = session.turns.len().saturating_sub(1);
         session.seen_at_selection = session.seen;
         session.update_unseen();
+        let seen = session.seen_turns();
         self.held = Some(id.clone());
-        Some((id, session.seen_turns()))
+        Some((id, seen))
     }
 
     /// Daniel opened subagent `id`'s line, so its view shows, with its own cards and brief, and a
@@ -100,7 +99,7 @@ impl Studio {
     /// card store records: only a line whose agent had already failed (danielrispler/Falinks#434, decision 39).
     pub fn open(&mut self, id: &str) -> bool {
         self.viewed = Some(id.into());
-        let agents = self.sessions.values_mut().flat_map(|s| &mut s.agents);
+        let agents = self.known_mut().flat_map(|s| &mut s.agents);
         let mut opened = false;
         for agent in agents.filter(|a| a.agent.id == id && a.failed()) {
             agent.opened = true;

@@ -1,0 +1,61 @@
+[
+  {
+    "request": {
+      "session_id": "sess-1",
+      "id": "sess-1@1761743900000",
+      "prompt": "Sample prompt.",
+      "responses": ["Renamed the sample."],
+      "intentions": ["Renaming the sample."],
+      "card": "worker-1@1761743900000",
+      "facts": {
+        "files": [
+          { "root": "/work/sample", "path": "a.rs", "from": "b.rs", "added": 1, "removed": 1, "agent": "worker-1" }
+        ],
+        "checks": [
+          {
+            "suite": "cargo test",
+            "worktree": "/work/sample",
+            "foreign": false,
+            "status": "passed",
+            "retries": 0,
+            "runs": [
+              {
+                "command": "cd /work/sample && cargo test",
+                "statement": "cargo test",
+                "status": "passed",
+                "exit_code": 0,
+                "call": "toolu_2",
+                "agent": null,
+                "started_at": 1761743930000,
+                "ended_at": 1761743940000
+              }
+            ]
+          }
+        ],
+        "external": 0
+      },
+      "wanted": true,
+      "handback": "Sample report.",
+      "answers": [{ "question": "Which sample name?", "reply": "a.rs" }]
+    },
+    "summary": {
+      "summary": "Renamed the sample to a.rs.",
+      "headline": "Renamed the sample to a.rs.",
+      "lines": [{ "kind": "why", "text": "Sample why line." }],
+      "quiz": {
+        "text": "Sample question?",
+        "options": [
+          { "text": "Sample key", "why": "It is the key." },
+          { "text": "Sample other", "why": "It is not." }
+        ],
+        "key": 0
+      },
+      "next": ["Read the sample"],
+      "did": ["Renamed the sample to a.rs"],
+      "prompts": [{ "text": "Merge the sample", "from": "agent", "quote": "Shall I merge the sample?" }]
+    },
+    "added_at": 1761743960000,
+    "taps": [{ "kind": "skip", "at": 1761743970000 }],
+    "arm": "body_only"
+  }
+]

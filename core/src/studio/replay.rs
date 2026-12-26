@@ -124,22 +124,31 @@ impl Studio {
     }
 
     /// Sets session `id`'s estimate from the start of its phase, from the sessions of its kind that
-    /// started before it and have ended (danielrispler/Falinks#461, decision 14): a paused session's time may be cut short.
+    /// started before it and have ended (danielrispler/Falinks#461, decision 14), in memory or out of it
+    /// (`Studio::keep_stored_work`): a paused session's time may be cut short.
     pub(super) fn estimate(&mut self, id: &str) {
         let Some(session) = self.sessions.get(id) else {
             return;
         };
         let work = &session.work;
-        let past: Vec<&Work> = self
-            .sessions
-            .values()
-            .filter(|s| {
-                s.agent.started_at < session.agent.started_at
-                    && work.kind.is_some()
-                    && s.work.kind == work.kind
-                    && s.ended
+        let in_memory = (self.sessions.values())
+            .filter(|s| s.ended)
+            .map(|s| (s.agent.started_at, &s.work));
+        // One that came back is in both, and memory's copy counts.
+        let stored = (self.stored_work.iter())
+            .filter(|w| {
+                let held = self.sessions.get(&w.id);
+                held.is_none_or(|s| s.agent.started_at != w.started_at)
             })
-            .map(|s| &s.work)
+            .map(|w| (w.started_at, &w.work));
+        let past: Vec<&Work> = in_memory
+            .chain(stored)
+            .filter(|(started_at, past)| {
+                *started_at < session.agent.started_at
+                    && work.kind.is_some()
+                    && past.kind == work.kind
+            })
+            .map(|(_, past)| past)
             .collect();
         let range = work.phase().and_then(|p| range(&past, p, MIN_HISTORY));
         if let Some(session) = self.sessions.get_mut(id) {
