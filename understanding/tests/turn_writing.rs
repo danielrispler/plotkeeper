@@ -3584,7 +3584,10 @@ fn a_result_of_a_session_deleted_for_good_is_dropped() {
 fn a_waiting_summary_of_a_session_deleted_for_good_is_dropped() {
     for (deleted, calls) in [("while writing", 1), ("while it waits", 0), ("queued", 0)] {
         let mut day = Day::new();
-        let id = on_open(&mut day);
+        day.writing.settings(SummarySetup::default(), true);
+        let outputs = day.turn_asking("Add one file", &[("a.rs", 10)], &long_reply());
+        let id = card_id(&outputs);
+        queued(&day, outputs, |o| matches!(o, Output::Summary(_)));
         if deleted != "queued" {
             day.writing.run_queued();
         }

@@ -671,9 +671,17 @@ fn a_session_deleted_while_sessions_move_to_files_is_gone() {
         for n in 0..15 {
             folder.write(&ended(&format!("other-{n}"), "p", MIDNIGHT + 6 * HOUR));
         }
+        let indexed = |sessions: usize| {
+            wait_for("the index", || {
+                std::fs::read_to_string(folder.path("sessions/index.jsonl"))
+                    .is_ok_and(|index| index.lines().count() == sessions)
+            });
+        };
         running.pass_at(MIDNIGHT + DAY);
         if no_index {
             running.pass_at(MIDNIGHT + 12 * DAY);
+            // Written on a thread of its own.
+            indexed(17);
             drop(running);
             std::fs::remove_file(folder.path("sessions/index.jsonl")).unwrap();
             running = folder.start(MIDNIGHT + 12 * DAY);
@@ -687,10 +695,7 @@ fn a_session_deleted_while_sessions_move_to_files_is_gone() {
             running.pass_at(MIDNIGHT + 12 * DAY);
         });
         assert_eq!(folder.stored().len(), 16, "{at}: all but the one deleted");
-        wait_for("the index", || {
-            std::fs::read_to_string(folder.path("sessions/index.jsonl"))
-                .is_ok_and(|index| index.lines().count() == 16)
-        });
+        indexed(16);
         assert_eq!(naming(&folder), Vec::<String>::new(), "{at}");
         assert_eq!(seen(&running).len(), 16, "{at}");
     }
@@ -1023,7 +1028,6 @@ fn a_resumed_session_stays_watched() {
         let (folder, mut running) = filled(Kept::InMemory, false);
         block(&folder, "offers.jsonl");
         erase(&running, GONE).unwrap_err();
-        mend(&folder, "offers.jsonl");
         let at = unfinished(&running)[0]["at"].as_u64().unwrap();
         folder.write(&turn(GONE, "again", at + 1));
         running.pass_at(at + 20_000);
@@ -1038,6 +1042,12 @@ fn a_resumed_session_stays_watched() {
         let said = json!({ "session_id": GONE, "pid": 1, "heartbeat_ms": heartbeat }).to_string();
         put(&folder, "watching.json", &said);
 
+        assert_eq!(
+            unfinished(&running).len(),
+            1,
+            "{watched}: not tried again yet"
+        );
+        mend(&folder, "offers.jsonl");
         let args = json!({ "id": GONE, "at": at });
         running.call("retry_deletion", args).unwrap();
 
@@ -1076,9 +1086,19 @@ fn a_resume_waits_until_the_stores_forgot_the_session() {
 fn a_deleted_sessions_id_does_not_go_to_the_session_that_has_it_as_an_alias() {
     let (index, state) = ("sessions/index.jsonl", "studio-state.json");
     // Resumed while plotkeeper runs, or before its next start, which has lost these.
-    for lost in [None, Some(&[][..]), Some(&[index]), Some(&[state])] {
-        let folder = two_with_one_id(false);
-        let mut running = folder.start(MIDNIGHT + 23 * DAY);
+    for (kept, lost) in [
+        (Kept::InMemory, None),
+        (Kept::Stored, None),
+        (Kept::Stored, Some(&[][..])),
+        (Kept::Stored, Some(&[index])),
+        (Kept::Stored, Some(&[state])),
+    ] {
+        let at = format!("{kept:?}, without {lost:?}");
+        let (folder, day) = match kept {
+            Kept::InMemory => (one_id_met_again(false), 14),
+            _ => (two_with_one_id(false), 23),
+        };
+        let mut running = folder.start(MIDNIGHT + day * DAY);
         let aliases = || {
             let file = std::fs::read(folder.path("sessions/a.session")).unwrap();
             let line = file.split(|b| *b == b'\n').next().unwrap();
@@ -1088,7 +1108,7 @@ fn a_deleted_sessions_id_does_not_go_to_the_session_that_has_it_as_an_alias() {
 
         erase(&running, "a-2").unwrap();
 
-        assert_eq!(folder.stored(), ["a", "b"]);
+        assert!(!folder.stored().contains(&"a-2".into()), "{at}");
         assert_eq!(aliases(), json!(["a", "a-3"]));
         let back = MIDNIGHT + 24 * DAY;
         if let Some(lost) = lost {
@@ -1105,10 +1125,10 @@ fn a_deleted_sessions_id_does_not_go_to_the_session_that_has_it_as_an_alias() {
             running.pass_at(back);
         }
 
-        assert_eq!(running.in_memory(), ["a-2"], "without {lost:?}");
-        assert_eq!(running.turns("a-2"), ["again"], "without {lost:?}");
+        assert_eq!(running.in_memory(), ["a-2"], "{at}");
+        assert_eq!(running.turns("a-2"), ["again"], "{at}");
         running.call("select", json!({ "id": "a" })).unwrap();
-        assert_eq!(running.turns("a"), ["p1"], "without {lost:?}");
+        assert_eq!(running.turns("a"), ["p1"], "{at}");
         // Its other alias still names it.
         folder.write(&[line(
             "a-3",
@@ -1117,7 +1137,7 @@ fn a_deleted_sessions_id_does_not_go_to_the_session_that_has_it_as_an_alias() {
             json!({ "studio_name": "Back" }),
         )]);
         running.pass_at(back + 1);
-        assert_eq!(running.in_memory(), ["a", "a-2"], "without {lost:?}");
+        assert_eq!(running.in_memory(), ["a", "a-2"], "{at}");
     }
 }
 
