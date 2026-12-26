@@ -240,6 +240,8 @@ export const base = {
   sessions: [],
   history: { __kept: [] },
   history_row: null,
+  erase_facts: { retired_cards: false, unreadable: [] },
+  unfinished_deletions: [],
   remove_api_key: null,
   set_api_key: null,
   set_explanations: "{}",

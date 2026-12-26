@@ -265,6 +265,7 @@ pub(crate) fn finish_left(app: &App) {
         });
     }
     finish_all(app, &mut files, |_| true);
+    drop(files);
 }
 
 /// Tries the unfinished deletions again, as each change of day does.

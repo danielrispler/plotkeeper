@@ -115,6 +115,12 @@ impl Studio {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NotAState;
 
+impl From<serde_json::Error> for NotAState {
+    fn from(_: serde_json::Error) -> Self {
+        NotAState
+    }
+}
+
 impl fmt::Display for NotAState {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str("it does not read as a saved state")
@@ -146,7 +152,7 @@ pub fn state_without(state: &str, erasure: &Erasure) -> Result<Option<String>, N
         let inner = match key {
             "sessions" => edited(value, by_id)?,
             "rows" => edited(value, |alias, row| {
-                let row: String = serde_json::from_str(row).map_err(|_| NotAState)?;
+                let row: String = serde_json::from_str(row)?;
                 let goes = gone(&row) || gone(alias);
                 Ok(if goes { Edit::Cut } else { Edit::Keep })
             })?,
@@ -238,9 +244,8 @@ fn members(object: &str) -> Result<Vec<(String, &str)>, NotAState> {
         }
     }
     let mut json = serde_json::Deserializer::from_str(object);
-    let members = serde::Deserializer::deserialize_map(&mut json, Members);
-    let members = members.map_err(|_| NotAState)?;
-    json.end().map_err(|_| NotAState)?;
+    let members = serde::Deserializer::deserialize_map(&mut json, Members)?;
+    json.end()?;
     Ok(members)
 }
 
