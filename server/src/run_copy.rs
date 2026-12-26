@@ -180,28 +180,47 @@ pub(crate) struct Npmrc {
     lacked: Option<String>,
 }
 
+/// The `.npmrc` files in a run's folder while its setup runs.
+pub(crate) struct Placed {
+    /// The run's folder as it was before the setup, every link followed.
+    root: PathBuf,
+    /// Whether the folder had git data of its own then: Back a law's clone.
+    clone: bool,
+    files: Vec<Npmrc>,
+}
+
 /// Puts each `.npmrc` that the copy in `dir` left out into the run's `folder`, as committed, for the project's setup. That runs
 /// outside the sandbox, so an installer must see what the project tells it: `ignore-scripts=true`, or which registry a scope is
 /// from. An error, with none left in the folder, when one can't be: a setup never runs with weaker settings than the project's.
 /// The agent starts only after [`remove_npmrc`].
-pub(crate) fn place_npmrc(dir: &Path, folder: &Path) -> Result<Vec<Npmrc>, String> {
-    let Ok(source) = fs::read(dir.join(SOURCE)) else {
-        // Not a copy of a commit, so nothing was left out of one.
-        return Ok(Vec::new());
+pub(crate) fn place_npmrc(dir: &Path, folder: &Path) -> Result<Placed, String> {
+    let root = folder
+        .canonicalize()
+        .map_err(|e| format!("the run's folder: {e}"))?;
+    let mut placed = Placed {
+        clone: folder.join(".git").exists(),
+        root,
+        files: Vec::new(),
     };
-    let source: Source =
-        serde_json::from_slice(&source).map_err(|e| format!("{SOURCE} does not read: {e}"))?;
-    let mut placed = Vec::new();
+    let did_not_run = |why: String| format!("The project's setup did not run: {why}");
+    let source = match fs::read(dir.join(SOURCE)) {
+        Ok(source) => source,
+        // Not a copy of a commit, so nothing was left out of one.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(placed),
+        Err(e) => return Err(did_not_run(format!("{SOURCE}: {e}"))),
+    };
+    let source: Source = serde_json::from_slice(&source)
+        .map_err(|e| did_not_run(format!("{SOURCE} does not read: {e}")))?;
     match place_each(&source, folder, &mut placed) {
         Ok(()) => Ok(placed),
         Err(why) => {
             remove_npmrc(folder, &placed)?;
-            Err(format!("The project's setup did not run: {why}"))
+            Err(did_not_run(why))
         }
     }
 }
 
-fn place_each(source: &Source, folder: &Path, placed: &mut Vec<Npmrc>) -> Result<(), String> {
+fn place_each(source: &Source, folder: &Path, placed: &mut Placed) -> Result<(), String> {
     let git = |args: &[&str]| {
         run_until(
             run::git(&source.repo).args(args),
@@ -233,13 +252,13 @@ fn place_each(source: &Source, folder: &Path, placed: &mut Vec<Npmrc>) -> Result
         let text = git(&["cat-file", "blob", object])
             .map_err(|e| failed(format!("could not be read: {e}")))?;
         let to = folder.join(path);
-        let lacked = folder.join(".git").exists() && !has_object(folder, object);
+        let lacked = placed.clone && !has_object(folder, object);
         let mut open = File::options();
         let mut file = (to.parent().map_or(Ok(()), fs::create_dir_all))
             .and_then(|()| open.write(true).create_new(true).open(&to))
             .map_err(|e| failed(format!("could not be put in the run's folder: {e}")))?;
         // Named before it is written, so a half written one is removed too.
-        placed.push(Npmrc {
+        placed.files.push(Npmrc {
             path: path.to_owned(),
             lacked: lacked.then(|| object.to_owned()),
         });
@@ -255,20 +274,22 @@ fn has_object(folder: &Path, object: &str) -> bool {
 
 /// Takes what [`place_npmrc`] put into the run's `folder` out again, whatever the setup did. An error when that can't be told
 /// for sure, and then the agent must not start.
-pub(crate) fn remove_npmrc(folder: &Path, placed: &[Npmrc]) -> Result<(), String> {
-    if placed.is_empty() {
+pub(crate) fn remove_npmrc(folder: &Path, placed: &Placed) -> Result<(), String> {
+    let Placed { root, clone, files } = placed;
+    if files.is_empty() {
         return Ok(());
     }
-    let root = folder
-        .canonicalize()
-        .map_err(|e| format!("the run's folder: {e}"))?;
+    // Nothing is deleted in a folder that the setup put in this one's place.
+    if folder.canonicalize().ok().as_ref() != Some(root) {
+        return Err("The agent did not start: the run's folder is another one now".into());
+    }
     let mut wrong = None;
-    for Npmrc { path, lacked } in placed {
+    for Npmrc { path, lacked } in files {
         let file = folder.join(path);
         // A setup may have put a link to another folder, such as the project's own, in place of this one: nothing is deleted there.
         let inside = (file.parent())
             .and_then(|parent| parent.canonicalize().ok())
-            .is_some_and(|parent| parent.starts_with(&root));
+            .is_some_and(|parent| parent.starts_with(root));
         let gone = if inside {
             match fs::remove_file(&file) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => {
@@ -292,11 +313,11 @@ pub(crate) fn remove_npmrc(folder: &Path, placed: &[Npmrc]) -> Result<(), String
     if let Some(why) = wrong {
         return Err(format!("The agent did not start: {why}"));
     }
-    if !folder.join(".git").exists() {
+    if !clone {
         return Ok(());
     }
     // A git command of the setup that saw the file took it for one to track again.
-    let paths: String = placed.iter().map(|one| format!("{}\0", one.path)).collect();
+    let paths: String = files.iter().map(|one| format!("{}\0", one.path)).collect();
     let mut git = run::git(folder);
     git.args(["update-index", "-z", "--skip-worktree", "--stdin"]);
     run_until_with_input(&mut git, paths.as_bytes(), crate::map::GIT_READ_LIMIT)
@@ -826,6 +847,23 @@ mod tests {
                 "{kind}"
             );
         }
+    }
+
+    /// Read as "nothing was left out", a copy's broken record would run the setup without what the project's `.npmrc` blocks.
+    #[test]
+    fn a_setup_gets_no_run_when_the_copys_record_does_not_read() {
+        let run = tempfile::tempdir().unwrap();
+        let folder = run.path().join("work");
+        fs::create_dir(&folder).unwrap();
+        let placed = || place_npmrc(run.path(), &folder).map(|placed| placed.files.len());
+        assert_eq!(placed(), Ok(0), "no copy of a commit");
+        let source = run.path().join(SOURCE);
+        fs::write(&source, "{").unwrap();
+        assert!(placed().unwrap_err().contains("does not read"));
+        fs::remove_file(&source).unwrap();
+        // A folder in its place can't be read on any OS.
+        fs::create_dir(&source).unwrap();
+        assert!(placed().unwrap_err().contains(SOURCE));
     }
 
     // @law: run-copy-holds-no-outward-link

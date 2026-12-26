@@ -334,8 +334,7 @@ fn a_setup_reads_the_projects_npmrc_and_the_run_does_not() {
     let settings = bench.dir.path().join("data/settings.json");
     let mut held: serde_json::Value =
         serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
-    held["setup"] =
-        serde_json::json!({ bench.project(): "npm config get ignore-scripts > ../ignore" });
+    held["setup"] = serde_json::json!({ bench.project(): "git init -q && npm config get ignore-scripts > ../ignore" });
     fs::write(&settings, held.to_string()).unwrap();
     assert!(bench.explore().started);
     let view = bench.settled("flow:turn");

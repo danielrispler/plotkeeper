@@ -519,12 +519,39 @@ find . -name .git -prune -o -type f -print | LC_ALL=C sort > ../files
     );
 }
 
+/// Commits a package whose install scripts its `.npmrc` blocks, that file as a `link` or not, and sets the project's `setup`.
+fn commit_npmrc(bench: &Bench, link: bool, setup: &str) {
+    let root = bench.dir.path().canonicalize().unwrap();
+    let seed = root.join("seed");
+    fs::create_dir_all(seed.join("sub")).unwrap();
+    let npmrc = "ignore-scripts=true\n@corp:registry=https://registry.corp.invalid/\n//registry.corp.invalid/:_password=planted-value\n";
+    if link {
+        std::os::unix::fs::symlink("sub/.npmrc", seed.join(".npmrc")).unwrap();
+    } else {
+        fs::write(seed.join(".npmrc"), npmrc).unwrap();
+    }
+    fs::write(seed.join("sub/.npmrc"), "; planted-value in sub\n").unwrap();
+    let package = r#"{ "name": "app", "version": "1.0.0", "scripts": { "preinstall": "touch ../script-ran", "postinstall": "touch ../script-ran" } }"#;
+    fs::write(seed.join("package.json"), package).unwrap();
+    let lock = r#"{ "name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": true, "packages": { "": { "name": "app", "version": "1.0.0", "hasInstallScript": true } } }"#;
+    fs::write(seed.join("package-lock.json"), lock).unwrap();
+    git(&seed, &["add", "-Af"]);
+    git(&seed, &["commit", "-q", "-m", "An installer's settings"]);
+    git(&seed, &["push", "-q", "origin", "main"]);
+    git(&bench.repo, &["fetch", "-q"]);
+    let settings = root.join("data/settings.json");
+    let mut held: serde_json::Value =
+        serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+    held["setup"] = serde_json::json!({ &bench.project: setup });
+    fs::write(&settings, held.to_string()).unwrap();
+}
+
 /// The project's `.npmrc` blocks install scripts and names a registry. Its `setup` runs outside the sandbox, so it must read
 /// them; the agent must not. When either can't be kept, the run ends before its agent starts.
 #[test]
 fn a_setup_runs_with_the_projects_npmrc_and_the_agent_without_it() {
     const NPM: &str = "npm ci --offline --no-audit --no-fund && npm config get ignore-scripts --workspaces=false > ../ignore && npm config get @corp:registry --workspaces=false > ../registry && cat sub/.npmrc > ../sub";
-    let rows: [(&str, &str, bool, Result<(), &str>); 8] = [
+    let rows: [(&str, &str, bool, Result<(), &str>); 9] = [
         ("npm", NPM, false, Ok(())),
         (
             "a setup that asks git",
@@ -547,6 +574,12 @@ fn a_setup_runs_with_the_projects_npmrc_and_the_agent_without_it() {
             Err("its setup put .npmrc in the clone's git data"),
         ),
         (
+            "a setup that puts another folder in place of the run's",
+            "mkdir -p ../other/sub && echo mine > ../other/.npmrc && echo mine > ../other/sub/.npmrc && cd .. && mv work work-moved && ln -s other work",
+            false,
+            Err("the run's folder is another one now"),
+        ),
+        (
             "a setup that moves its folder out",
             "mv sub ../moved && ln -s ../moved sub",
             false,
@@ -566,29 +599,7 @@ git status --porcelain > ../status
 git cat-file --batch-all-objects --batch > ../texts
 ";
         let bench = bench(&format!("set -e\n{look}{TEST}{PLANT}{DONE}"));
-        let root = bench.dir.path().canonicalize().unwrap();
-        let seed = root.join("seed");
-        fs::create_dir_all(seed.join("sub")).unwrap();
-        let npmrc = "ignore-scripts=true\n@corp:registry=https://registry.corp.invalid/\n//registry.corp.invalid/:_password=planted-value\n";
-        if link {
-            std::os::unix::fs::symlink("sub/.npmrc", seed.join(".npmrc")).unwrap();
-        } else {
-            fs::write(seed.join(".npmrc"), npmrc).unwrap();
-        }
-        fs::write(seed.join("sub/.npmrc"), "; planted-value in sub\n").unwrap();
-        let package = r#"{ "name": "app", "version": "1.0.0", "scripts": { "preinstall": "touch ../script-ran", "postinstall": "touch ../script-ran" } }"#;
-        fs::write(seed.join("package.json"), package).unwrap();
-        let lock = r#"{ "name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": true, "packages": { "": { "name": "app", "version": "1.0.0", "hasInstallScript": true } } }"#;
-        fs::write(seed.join("package-lock.json"), lock).unwrap();
-        git(&seed, &["add", "-Af"]);
-        git(&seed, &["commit", "-q", "-m", "An installer's settings"]);
-        git(&seed, &["push", "-q", "origin", "main"]);
-        git(&bench.repo, &["fetch", "-q"]);
-        let settings = root.join("data/settings.json");
-        let mut held: serde_json::Value =
-            serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
-        held["setup"] = serde_json::json!({ &bench.project: setup });
-        fs::write(&settings, held.to_string()).unwrap();
+        commit_npmrc(&bench, link, setup);
 
         let id = bench.start();
         let run = bench.work(&id).parent().unwrap().to_path_buf();
@@ -614,7 +625,16 @@ git cat-file --batch-all-objects --batch > ../texts
         assert!(line.contains(why), "{name}: {line}");
         assert_eq!(read("agent-ran"), None, "{name}");
         assert_eq!(read("setup-ran"), None, "{name}");
-        assert!(!run.join("work/.npmrc").exists(), "{name}");
+        if let Some(others) = read("other/.npmrc") {
+            assert_eq!(others, "mine\n", "{name}");
+            assert_eq!(
+                read("other/sub/.npmrc").as_deref(),
+                Some("mine\n"),
+                "{name}"
+            );
+        } else {
+            assert!(!run.join("work/.npmrc").exists(), "{name}");
+        }
     }
 }
 
