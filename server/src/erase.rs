@@ -25,7 +25,7 @@
 
 use crate::{
     App, SAVE_TARGET,
-    session_files::{SessionFiles, id_of, sync_folder, unzipped, written, zipped},
+    session_files::{OthersAgents, SessionFiles, id_of, sync_folder, unzipped, written, zipped},
     write_to,
 };
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,9 @@ struct Deletion {
     ids: Vec<String>,
     /// Its subagents, but for those that another session has too.
     agents: BTreeSet<String>,
+    /// Those of its `ids` that another session has as a subagent, whose summary that session shows.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    agent_elsewhere: BTreeSet<String>,
     /// When it was deleted, in Unix milliseconds.
     at: u64,
     step: Step,
@@ -209,8 +212,9 @@ pub struct EraseFacts {
 /// yet: the session is gone then, and the next start or change of day tries the rest again. Git refs that are left are no error:
 /// `unfinished_deletions` has them.
 pub fn erase_session(app: &App, id: &str) -> Result<(), String> {
+    let read = read_others(app, id);
     let mut files = app.session_files();
-    let deleted = begin(app, &mut files, id).map(|mut deletion| {
+    let deleted = begin(app, &mut files, id, &read).map(|mut deletion| {
         let failed = finish(app, &mut files, &mut deletion);
         let this = (deletion.id.clone(), deletion.at);
         if !deletion.left.is_empty() {
@@ -526,8 +530,44 @@ const NO_SESSION: &str = "plotkeeper has no such session";
 
 const STILL_READING: &str = "plotkeeper is still reading its event log. Try again in a moment";
 
-/// Moves the session `id` out of memory and into `deleting/`. An error says why nothing changed.
-fn begin(app: &App, files: &mut SessionFiles, id: &str) -> Result<Unfinished, String> {
+/// What the other sessions' files say of the subagents of session `id`, read before its deletion holds the files' lock: that is a
+/// second for some thousand files. Nothing for a session that will be refused.
+fn read_others(app: &App, id: &str) -> OthersAgents {
+    let mut files = app.session_files();
+    let core = app.core();
+    let Some(own) = (files.named(&core, id)).filter(|own| ended(&core, &files, own).is_ok()) else {
+        return OthersAgents::default();
+    };
+    let here = core.stored(&own);
+    let ids = files.ids_alone(&core, &own);
+    drop(core);
+    let stored = files.copy(&own).and_then(Result::ok);
+    let others = files.others(&own);
+    drop(files);
+    OthersAgents::read(others, as_agents(app, &ids, here.iter().chain(&stored)))
+}
+
+/// The ids under which something may be kept of a subagent when the session of `ids` and `copies` is deleted: its subagents', and
+/// those of its own with a summary, as another session's subagent has.
+fn as_agents<'a>(
+    app: &App,
+    ids: &[String],
+    copies: impl Iterator<Item = &'a StoredSession>,
+) -> BTreeSet<String> {
+    let cards = app.cards();
+    let summed_up = |id: &&String| cards.agent_summary(id).is_some();
+    let own = ids.iter().filter(summed_up).cloned();
+    own.chain(copies.flat_map(subagents)).collect()
+}
+
+/// Moves the session `id` out of memory and into `deleting/`, when `read` is what the other sessions' files said of its subagents
+/// before. An error says why nothing changed.
+fn begin(
+    app: &App,
+    files: &mut SessionFiles,
+    id: &str,
+    read: &OthersAgents,
+) -> Result<Unfinished, String> {
     if !app.replayed.load(Ordering::Acquire) {
         return Err(STILL_READING.into());
     }
@@ -536,6 +576,7 @@ fn begin(app: &App, files: &mut SessionFiles, id: &str) -> Result<Unfinished, St
     // Checked again below, under the lock that the deletion holds.
     ended(&core, files, &own)?;
     let here = core.stored(&own);
+    let ids = files.ids_alone(&core, &own);
     drop(core);
     let stored = files.copy(&own);
     // An older file that can't be read takes nothing along that memory doesn't have.
@@ -546,8 +587,8 @@ fn begin(app: &App, files: &mut SessionFiles, id: &str) -> Result<Unfinished, St
     let project = |copy: &StoredSession| copy.session().project.clone();
     let project = here.as_ref().or(stored.as_ref()).map(project);
     let project = project.unwrap_or_default();
-    let known: BTreeSet<String> = (here.iter().chain(&stored)).flat_map(subagents).collect();
-    let mut shared = files.shared_agents(&own, &project, &known);
+    let known = as_agents(app, &ids, here.iter().chain(&stored));
+    let mut shared = files.shared_agents(&own, &known, read);
 
     let mut core = app.core();
     ended(&core, files, &own)?;
@@ -560,14 +601,16 @@ fn begin(app: &App, files: &mut SessionFiles, id: &str) -> Result<Unfinished, St
     let copies: Vec<StoredSession> = (here.iter().cloned())
         .chain(stored.filter(earlier))
         .collect();
+    let ids = files.ids_alone(&core, &own);
     let mut agents: BTreeSet<String> = copies.iter().flat_map(subagents).collect();
-    shared.extend(agents.iter().filter_map(|agent| {
+    shared.extend(agents.iter().chain(&ids).filter_map(|agent| {
         // One can be a session of its own.
-        let session = files.named(&core, agent).is_some();
+        let session = files.named(&core, agent).is_some_and(|s| s != own);
         let mut others = core.with_subagent(agent).filter(|s| s.agent.id != own);
         (session || others.next().is_some()).then(|| agent.clone())
     }));
     agents.retain(|agent| !shared.contains(agent));
+    shared.retain(|id| ids.contains(id));
     let last = copies.iter().map(|copy| copy.session().agent.last_event_at);
     let mut at = last.fold(millis(), u64::max);
     let folder = data(app).join(FOLDER);
@@ -586,8 +629,9 @@ fn begin(app: &App, files: &mut SessionFiles, id: &str) -> Result<Unfinished, St
     };
     let deletion = Deletion {
         version: VERSION,
-        ids: files.ids_alone(&core, &own),
+        ids,
         agents,
+        agent_elsewhere: shared,
         at,
         step: Step::Moved,
         project,
@@ -1057,7 +1101,7 @@ fn say(app: &App, erasure: &Erasure) -> Result<(), String> {
 fn forget(app: &App, deletion: &Deletion) -> Vec<String> {
     let ids = deletion.all_ids();
     let mut failed = Vec::new();
-    let cards = app.cards().forget(&ids);
+    let cards = app.cards().forget(&ids, &deletion.agent_elsewhere);
     if let Err(e) = cards {
         failed.push(format!("what was written of it: {e}"));
     }

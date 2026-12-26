@@ -3447,7 +3447,11 @@ fn explain(day: &mut Day) {
 /// Forgets session `s1` in `store`, as a deletion for good does.
 fn forget(store: &Mutex<CardStore>) {
     let ids = BTreeSet::from(["s1".to_string()]);
-    store.lock().unwrap().forget(&ids).unwrap();
+    store
+        .lock()
+        .unwrap()
+        .forget(&ids, &BTreeSet::new())
+        .unwrap();
 }
 
 impl Day {

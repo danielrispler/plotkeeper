@@ -430,7 +430,11 @@ fn a_session_deleted_for_good_gets_no_behaviour_lines() {
         let store = day.store.clone();
         let forget = move || {
             let ids = BTreeSet::from(["s1".to_string()]);
-            store.lock().unwrap().forget(&ids).unwrap();
+            store
+                .lock()
+                .unwrap()
+                .forget(&ids, &BTreeSet::new())
+                .unwrap();
         };
         if while_writing {
             *day.during.lock().unwrap() = Some(Box::new(forget));

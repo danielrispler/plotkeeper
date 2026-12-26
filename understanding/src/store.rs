@@ -771,7 +771,13 @@ impl CardStore {
     /// (spec #1521, decision 9), and writes the files that held any. The first write that fails ends it with its error: that
     /// file and those after it still hold the ids, in memory too, so a later call goes on from there. From the call on,
     /// what a job asked for before it writes nothing under the ids (`Mark`).
-    pub fn forget(&mut self, ids: &BTreeSet<String>) -> io::Result<()> {
+    ///
+    /// Those of `ids` in `agent_elsewhere` are subagents of a session that stays, and keep the summary it shows of them.
+    pub fn forget(
+        &mut self,
+        ids: &BTreeSet<String>,
+        agent_elsewhere: &BTreeSet<String>,
+    ) -> io::Result<()> {
         // Before the first write, so a failed one still drops the late results.
         self.forgotten.add(ids);
         let beside = |name| self.path.with_file_name(name);
@@ -796,7 +802,7 @@ impl CardStore {
         count(forget_keys(
             &beside("agent-summaries.json"),
             &mut self.agent_summaries,
-            ids,
+            &ids.difference(agent_elsewhere).cloned().collect(),
         )?);
         count(forget_keys(&beside("rounds.json"), &mut self.rounds, ids)?);
         count(forget_keys(

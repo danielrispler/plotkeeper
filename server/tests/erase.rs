@@ -189,6 +189,11 @@ fn fill_the_rest(folder: &Folder) {
         put(folder, &format!(".tmp{}", &id[..6]), &said);
         put(folder, &format!("sessions/.tmp{}", &id[..6]), &said);
     }
+    // As a crash leaves what was to be `agent-summaries.json`.
+    for agent in [WORKER, HELPER] {
+        let summaries = json!({ agent: "It looked." }).to_string();
+        put(folder, &format!(".tmp{agent}"), &summaries);
+    }
 }
 
 /// How the session that is deleted is kept.
@@ -786,28 +791,94 @@ fn a_deleted_sessions_id_does_not_go_to_the_session_that_has_it_as_an_alias() {
     }
 }
 
-/// A fork goes on with the subagents of the session it copies: what is kept under such a one's id stays for it.
+/// A case of `what_was_written_of_a_subagent_stays_for_the_session_that_has_it_too`.
+struct Shared {
+    case: &'static str,
+    /// The sessions beside `GONE` and `KEPT`.
+    others: fn() -> Vec<Value>,
+    deleted: &'static str,
+    /// Whether `briefs.json` keeps the subagent's too.
+    brief: bool,
+}
+
+/// `lines` with no trees, in the folder `cwd`.
+fn in_folder(cwd: &str, mut lines: Vec<Value>) -> Vec<Value> {
+    without_trees(&mut lines);
+    for line in &mut lines {
+        line["cwd"] = cwd.into();
+    }
+    lines
+}
+
+/// A fork goes on with the subagents of the session it copies, in any project, and a subagent can be a session of its own, as agy's
+/// are. What is kept under such an id stays for the session that is not deleted: of a deleted one that is another's subagent, the
+/// summary that the other one shows. So it does when a later start finishes the deletion.
 #[test]
-fn a_subagent_that_another_session_has_too_keeps_what_was_written_of_it() {
-    for stored in [false, true] {
-        let folder = Folder::new();
-        write_both(&folder, false);
-        folder.write(&turn_with("fork", WORKER, "f1", MIDNIGHT + 7 * HOUR, false));
-        folder.write(&[end("fork", MIDNIGHT + 8 * HOUR)]);
-        fill_stores(&folder, GONE, WORKER);
-        let now = MIDNIGHT + if stored { 12 * DAY } else { DAY };
-        let running = folder.start(now);
-        assert_eq!(!folder.stored().is_empty(), stored);
+fn what_was_written_of_a_subagent_stays_for_the_session_that_has_it_too() {
+    fn fork() -> Vec<Value> {
+        let mut lines = turn_with("fork", WORKER, "f1", MIDNIGHT + 7 * HOUR, false);
+        lines.push(end("fork", MIDNIGHT + 8 * HOUR));
+        lines
+    }
+    let its_own = || in_folder("/w/app", ended(WORKER, "c1", MIDNIGHT + 7 * HOUR));
+    let rows = [
+        Shared {
+            case: "a fork",
+            others: fork,
+            deleted: GONE,
+            brief: true,
+        },
+        Shared {
+            case: "a fork in another project",
+            others: || in_folder("/w/other", fork()),
+            deleted: GONE,
+            brief: true,
+        },
+        Shared {
+            case: "a session of its own",
+            others: its_own,
+            deleted: GONE,
+            brief: true,
+        },
+        Shared {
+            case: "the deleted one is a subagent",
+            others: its_own,
+            deleted: WORKER,
+            brief: false,
+        },
+    ];
+    for row in rows {
+        for (stored, stopped) in [(false, false), (true, false), (true, true)] {
+            let at = format!("{}, stored: {stored}, stopped: {stopped}", row.case);
+            let folder = Folder::new();
+            write_both(&folder, false);
+            folder.write(&(row.others)());
+            fill_stores(&folder, row.deleted, WORKER);
+            let now = MIDNIGHT + if stored { 12 * DAY } else { DAY };
+            let mut running = folder.start(now);
+            assert_eq!(folder.stored().len(), if stored { 3 } else { 0 }, "{at}");
 
-        erase(&running, GONE).unwrap();
+            if stopped {
+                block(&folder, "decisions.json");
+                erase(&running, row.deleted).unwrap_err();
+                drop(running);
+                mend(&folder, "decisions.json");
+                running = folder.start(now + HOUR);
+                wait_until_done(&running);
+            } else {
+                erase(&running, row.deleted).unwrap();
+            }
 
-        let files = by_name(&folder);
-        let holds = |name: &str, id: &str| String::from_utf8_lossy(&files[name]).contains(id);
-        assert!(holds("agent-summaries.json", WORKER), "stored: {stored}");
-        assert!(
-            holds("briefs.json", WORKER) && !holds("briefs.json", GONE),
-            "stored: {stored}"
-        );
+            let files = by_name(&folder);
+            let holds = |name: &str, id: &str| {
+                let key = format!("\"{id}\":");
+                String::from_utf8_lossy(&files[name]).contains(&key)
+            };
+            assert!(holds("agent-summaries.json", WORKER), "{at}");
+            assert_eq!(holds("briefs.json", WORKER), row.brief, "{at}");
+            assert!(!holds("briefs.json", GONE), "{at}");
+            assert!(!holds("rounds.json", row.deleted), "{at}");
+        }
     }
 }
 

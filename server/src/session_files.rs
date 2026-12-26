@@ -539,26 +539,33 @@ impl SessionFiles {
         (self.entries.contains_key(own)).then(|| self.load_noting(own))
     }
 
-    /// Those of `agents`, subagents of the session `own` of `project`, that another stored session of the project has too: a fork
-    /// goes on with the subagents of the session it copies. A file that can't be read tells of none.
+    /// The files of all sessions but `own`.
+    pub(crate) fn others(&self, own: &str) -> Vec<PathBuf> {
+        let others = self.entries.keys().filter(|id| *id != own);
+        others.map(|id| self.file(id)).collect()
+    }
+
+    /// Those of `agents`, subagents of the session `own`, that another stored session has too: a fork goes on with the subagents of the
+    /// session it copies. A file that is as it was for `read` is not read again. One that can't be read tells of none.
     pub(crate) fn shared_agents(
         &self,
         own: &str,
-        project: &str,
         agents: &BTreeSet<String>,
+        read: &OthersAgents,
     ) -> BTreeSet<String> {
-        let mut shared = BTreeSet::new();
-        let others = self.summaries().filter(|s| s.id() != own);
-        for other in others.filter(|s| !agents.is_empty() && s.project == project) {
-            // Most files are ruled out by their text, which is far quicker than reading the session.
-            let text = fs::read(self.file(other.id())).and_then(|bytes| Ok(unzipped(&bytes)?.1));
-            let named = text.is_ok_and(|text| crate::erase::names(&text, agents));
-            if named && let Ok(stored) = self.load(other.id()) {
-                let theirs = stored.session().agents.iter().map(|a| &a.agent.id);
-                shared.extend(theirs.filter(|id| agents.contains(*id)).cloned());
-            }
+        if agents.is_empty() {
+            return BTreeSet::new();
         }
-        shared
+        let read_before = |file: &PathBuf| {
+            let (stamp, theirs) = read.files.get(file).filter(|_| read.agents == *agents)?;
+            (Stamp::of(file)? == *stamp).then_some(theirs)
+        };
+        let shared = self.others(own).into_iter().flat_map(|file| {
+            read_before(&file)
+                .cloned()
+                .unwrap_or_else(|| agents_in(&file, agents))
+        });
+        shared.collect()
     }
 
     /// The files that can't be read and whose text names one of `ids`, each by its path.
@@ -728,6 +735,40 @@ impl SessionFiles {
         drop(core);
         again
     }
+}
+
+/// Which of the subagents `agents` each session file has, read with no lock held.
+#[derive(Default)]
+pub(crate) struct OthersAgents {
+    agents: BTreeSet<String>,
+    files: HashMap<PathBuf, (Stamp, BTreeSet<String>)>,
+}
+
+impl OthersAgents {
+    /// What `files` say of `agents`.
+    pub(crate) fn read(files: Vec<PathBuf>, agents: BTreeSet<String>) -> Self {
+        let files = files.into_iter().filter(|_| !agents.is_empty());
+        let read = |file: PathBuf| {
+            // Before the read, so a file that is replaced meanwhile is another one.
+            let stamp = Stamp::of(&file)?;
+            let theirs = agents_in(&file, &agents);
+            Some((file, (stamp, theirs)))
+        };
+        let files = files.filter_map(read).collect();
+        OthersAgents { agents, files }
+    }
+}
+
+/// Those of `agents` that are subagents of the session in `file`.
+fn agents_in(file: &Path, agents: &BTreeSet<String>) -> BTreeSet<String> {
+    // Most files are ruled out by their text, which is far quicker than reading the session.
+    let text = fs::read(file).and_then(|bytes| Ok(unzipped(&bytes)?.1));
+    let named = text.is_ok_and(|text| crate::erase::names(&text, agents));
+    let Some((_, stored)) = named.then(|| read(file).ok()).flatten() else {
+        return BTreeSet::new();
+    };
+    let theirs = stored.session().agents.iter().map(|a| &a.agent.id);
+    theirs.filter(|id| agents.contains(*id)).cloned().collect()
 }
 
 /// Gives the core the work of every ended session that has a file.

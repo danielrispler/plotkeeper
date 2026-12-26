@@ -728,7 +728,11 @@ fn a_subagent_forgotten_while_its_summary_is_written_keeps_nothing() {
         let store = store.clone();
         Answer::run(move |_| {
             let ids = std::collections::BTreeSet::from(["c1".to_string()]);
-            store.lock().unwrap().forget(&ids).unwrap();
+            store
+                .lock()
+                .unwrap()
+                .forget(&ids, &Default::default())
+                .unwrap();
             Some(Ok(r#"{"summary": "Reviewed it."}"#.into()))
         })
     };
