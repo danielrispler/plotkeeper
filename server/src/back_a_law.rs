@@ -39,7 +39,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use studio_hook::secrets::{Secret, secret_named};
+use studio_hook::secrets::{secret_named, test_data};
 use studio_understanding::millis;
 use studio_workbench::run::{self, RunError, run_until, run_until_with_input};
 
@@ -1006,7 +1006,7 @@ fn run_prompt(map: &serde_json::Value, on: &str, head: &str, first: [String; 2])
 /// Clones `repo` at `commit`, which its ref `reference` holds, into the empty folder `work`, with no remote: Daniel's repository is
 /// only read. The clone gets what branches and tags reach, never the whole object store, which also holds the saved diffs. A
 /// link is checked out as a plain file holding its target, so the clone holds no link outward, and no line ending is converted
-/// (#1290). The secret-named files stay out of the checkout.
+/// (#1290). The secret-named files stay out of the checkout, but for the test data the project's own tests read.
 ///
 /// A partial clone (`git clone --filter`) lacks objects that Git fetches from its remote when they are asked for, which a
 /// clone of it does not do unless told to. It is told to, as it is Daniel's own repository, and what is fetched stays there.
@@ -1079,7 +1079,7 @@ pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> 
     let listed = git_given(work, &["ls-tree", "-r", "-z", "--name-only", commit], "")?;
     let secret: Vec<(String, &str)> = String::from_utf8_lossy(&listed)
         .split_terminator('\0')
-        .filter(|path| secret_named(path) == Some(Secret::Always))
+        .filter(|path| secret_named(path).is_some() && !test_data(path))
         .map(|path| (path.to_owned(), run_copy::SECRET_NAMED))
         .collect();
     if !secret.is_empty() {

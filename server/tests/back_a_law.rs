@@ -418,14 +418,11 @@ find . -name .git -prune -o -type f -print | LC_ALL=C sort > ../files
         "keys/a\\b.key",
         "keys/!deploy /id_rsa",
         "keys/#1/.env.local",
-    ];
-    let kept = [
-        ".env.example",
         ".envrc",
         ".npmrc",
-        "keys/x.txt",
-        "tests/fixtures/.env",
+        "tests/fixtures/.npmrc",
     ];
+    let kept = [".env.example", "keys/x.txt", "tests/fixtures/.env"];
     for file in secret.iter().chain(&kept) {
         let file = seed.join(file);
         fs::create_dir_all(file.parent().unwrap()).unwrap();

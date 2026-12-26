@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{LazyLock, Mutex, Once, PoisonError};
-use studio_hook::secrets::{Secret, secret_named};
+use studio_hook::secrets::secret_named;
 
 const GONE: &str = "[secret removed]";
 
@@ -253,7 +253,7 @@ fn secret_file(diff: &str) -> Option<&str> {
         // Git ends a name that holds a space with a tab, and quotes one that holds a character it escapes.
         .map(|name| name.trim_end().trim_matches('"'))
         .chain([path])
-        .any(|name| secret_named(name) == Some(Secret::Always))
+        .any(|name| secret_named(name).is_some())
         .then_some(path)
 }
 

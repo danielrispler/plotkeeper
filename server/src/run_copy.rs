@@ -6,7 +6,6 @@
 //! of its checkout (`back_a_law.rs`).
 
 use std::{
-    cell::LazyCell,
     collections::HashSet,
     fmt::Write as _,
     fs::{self, File},
@@ -15,7 +14,7 @@ use std::{
     process::Stdio,
     thread,
 };
-use studio_hook::secrets::{Secret, secret_named};
+use studio_hook::secrets::secret_named;
 use studio_understanding::{CheckFailed, Cleared, Removed, add_up};
 use studio_workbench::run::{self, run_until};
 
@@ -266,7 +265,7 @@ fn from_commit(repo: &Path, commit: &str, folder: &Path) -> Result<Copied, Strin
             copied.out.push((path, "a path outside the copy"));
         } else if let Some(why) = refusal(&path, HOST, &mut seen) {
             copied.out.push((path, why));
-        } else if secret_named(&path) == Some(Secret::Always) {
+        } else if secret_named(&path).is_some() {
             copied.out.push((path, SECRET_NAMED));
         } else {
             blobs.push((oid.to_owned(), path, mode == "100755"));
@@ -361,12 +360,6 @@ fn set_executable(_: &File, _: bool) -> io::Result<()> {
 /// is anything else not a plain file; a link, or a file under a folder that is a link, is refused.
 fn from_checkout(repo: &Path, folder: &Path) -> Result<Copied, String> {
     let (mut copied, mut seen) = (Copied::default(), HashSet::new());
-    // Read once a file needs it. With no `HEAD` nothing is committed.
-    let head = LazyCell::new(|| -> HashSet<String> {
-        (crate::map_draft::tracked(repo, Some("HEAD")).unwrap_or_default())
-            .into_iter()
-            .collect()
-    });
     for file in crate::map::checkout_files(repo)? {
         if let Some(why) = refusal(&file, HOST, &mut seen) {
             copied.out.push((file, why));
@@ -383,12 +376,7 @@ fn from_checkout(repo: &Path, folder: &Path) -> Result<Copied, String> {
         if !found.is_file() {
             continue;
         }
-        let secret = match secret_named(&file) {
-            None => false,
-            Some(Secret::Always) => true,
-            Some(Secret::UntilCommitted) => !head.contains(&file),
-        };
-        if secret {
+        if secret_named(&file).is_some() {
             copied.out.push((file, SECRET_NAMED));
             continue;
         }
@@ -642,13 +630,13 @@ mod tests {
             assert_eq!(text("src/config.ts").as_deref(), Some(clean), "{kind}");
             assert_eq!(read("latin.txt"), Some(latin("[secret removed]")), "{kind}");
             assert_eq!(read("logo.png").as_deref(), Some(logo), "{kind}");
-            for file in [".env.example", ".npmrc", "tests/fixtures/.env"] {
-                assert!(read(file).is_some(), "{kind}: {file}");
-            }
+            assert!(read(".env.example").is_some(), "{kind}");
             let log = fs::read_to_string(run.path().join(COPY_LOG)).unwrap_or_default();
             let mut gone = vec![
                 (".env", "a secret-named file"),
                 ("certs/Server.PEM", "a secret-named file"),
+                (".npmrc", "a secret-named file"),
+                ("tests/fixtures/.env", "a secret-named file"),
                 ("broken.ts", "the secret check failed"),
             ];
             let mut removed = 2;

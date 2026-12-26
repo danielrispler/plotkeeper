@@ -7,7 +7,7 @@ use std::{
     path::Path,
     time::Duration,
 };
-use studio_hook::secrets::{Secret, secret_named};
+use studio_hook::secrets::secret_named;
 use studio_workbench::run::{self as runner, RunError, run_until};
 /// The longest one `git` read or `gh` lookup of the gathering may take.
 const GATHER_LIMIT: Duration = Duration::from_secs(30);
@@ -213,7 +213,7 @@ fn gather_on(
     }
     // A secret-named file is not read: its row says so.
     let paths: BTreeSet<&str> = (tags.iter().map(|(_, path, _)| *path))
-        .filter(|path| secret_named(path) != Some(Secret::Always))
+        .filter(|path| secret_named(path).is_none())
         .collect();
     let files: Vec<_> = paths.iter().map(|path| format!("{head}:{path}")).collect();
     let texts = runner::texts(repo, &files, GATHER_LIMIT);

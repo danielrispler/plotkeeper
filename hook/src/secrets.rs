@@ -67,7 +67,8 @@ const TEST_FOLDERS: [&str; 7] = [
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Secret {
     Always,
-    /// A file that installs and tests need: no secret once `HEAD` has it.
+    /// A file that installs and tests need: once `HEAD` has it, its changes are kept and shown on the page. No request to a
+    /// model holds them.
     UntilCommitted,
 }
 
@@ -88,17 +89,22 @@ pub fn secret_named(path: &str) -> Option<Secret> {
     if !name_matches(path) {
         return None;
     }
-    let path = path.to_ascii_lowercase();
-    let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
-    if EXAMPLES.contains(&name) {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    if EXAMPLES.contains(&name.as_str()) {
         return None;
     }
-    let test_data = folders.split('/').any(|f| TEST_FOLDERS.contains(&f));
-    Some(if test_data || SETUP.contains(&name) {
+    Some(if test_data(path) || SETUP.contains(&name.as_str()) {
         Secret::UntilCommitted
     } else {
         Secret::Always
     })
+}
+
+/// Whether the secret-named file at `path` is test data, by its folders. A [`SETUP`] file is none, wherever it is.
+pub fn test_data(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    !SETUP.contains(&name) && folders.split('/').any(|f| TEST_FOLDERS.contains(&f))
 }
 
 /// [`NAMES`] as `git` pathspecs, anywhere in the worktree, each with `magic`: `top`, or `top,exclude` to leave them out.

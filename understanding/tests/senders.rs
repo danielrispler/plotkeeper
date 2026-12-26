@@ -19,7 +19,7 @@ use studio_core::{
 };
 use studio_test_support::{Behaviour, calls, fake, git};
 use studio_understanding::{
-    CallError, CardStore, CardWriter, CheckFailed, ClaudeWriter, Fault, PartGroup,
+    CallError, CardStore, CardWriter, CheckFailed, ClaudeWriter, Clearing, Fault, PartGroup,
     PartLinesRequest, Removed, RuledOutRequest, SummarySetup, TurnHunk, TurnSummary, WriterKind,
     Written, ask_item, fail_check_on, hunk, part_catch_up as catch_up, pr_brief as brief,
     pr_brief_check, pre_flight, turn_facts, why_not, write_summary,
@@ -660,18 +660,26 @@ fn a_key_across_a_cut_leaves_no_part_in_the_request() {
 const TURN: &str = "5b1c7e30-9d2a-4f8b-8c63-1e0a7d4b9f52";
 const AT: u64 = 1_800_000_000_000;
 
-/// The facts of a turn that changed `a.rs` and, never committed, `.env.local`.
-fn turn_beside_an_env_file(old: &str, new: &str) -> (tempfile::TempDir, Facts) {
+/// The facts of a turn that changed `a.rs` and `secret`, a file that is `committed` or never was.
+fn turn_beside(secret: &str, committed: bool, old: &str, new: &str) -> (tempfile::TempDir, Facts) {
     let (dir, _) = studio_test_support::repo();
     let repo = dir.path().canonicalize().unwrap();
-    let write = |file: &str, text: &str| fs::write(repo.join(file), text).unwrap();
+    let write = |file: &str, text: &str| {
+        let file = repo.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    };
     write("a.rs", "fn a() {}\n");
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-qm", "base"]);
-    write(".env.local", &format!("API_TOKEN={old}\n"));
+    write(secret, &format!("API_TOKEN={old}\n"));
+    if committed {
+        git(&repo, &["add", "-f", "."]);
+        git(&repo, &["commit", "-qm", "the file too"]);
+    }
     let start = studio_hook::record_tree(&repo).unwrap().1;
     write("a.rs", "fn a() {}\nfn b() {}\n");
-    write(".env.local", &format!("API_TOKEN={new}\n"));
+    write(secret, &format!("API_TOKEN={new}\n"));
     let end = studio_hook::record_tree(&repo).unwrap().1;
     let root = repo.display().to_string();
     let line = |name: &str, ms: u64, extra: Value| {
@@ -708,11 +716,23 @@ fn turn_beside_an_env_file(old: &str, new: &str) -> (tempfile::TempDir, Facts) {
 }
 
 #[test]
-fn a_file_never_committed_that_a_turn_changed_is_in_no_request() {
+fn a_secret_named_file_that_a_turn_changed_is_in_no_request() {
+    for (secret, committed) in [
+        (".env.local", false),
+        (".npmrc", true),
+        ("app/.envrc", true),
+        ("tests/fixtures/server.pem", true),
+    ] {
+        no_request_holds(secret, committed);
+    }
+}
+
+/// Every request about a turn that changed `secret` names the file and holds none of its text.
+fn no_request_holds(secret: &str, committed: bool) {
     let (old, new) = ("old-value-of-the-turn", "new-value-of-the-turn");
-    let (dir, facts) = turn_beside_an_env_file(old, new);
+    let (dir, facts) = turn_beside(secret, committed, old, new);
     let paths: Vec<&str> = facts.files.iter().map(|f| f.file.path.as_str()).collect();
-    assert!(paths.contains(&".env.local"), "{paths:?}");
+    assert!(paths.contains(&secret), "{paths:?}");
     let hunks: Vec<TurnHunk> = (facts.files.iter())
         .map(|f| TurnHunk {
             turn: 0,
@@ -720,8 +740,9 @@ fn a_file_never_committed_that_a_turn_changed_is_in_no_request() {
             hunk: f.hunk.clone(),
         })
         .collect();
-    let env = facts.files.iter().find(|f| f.file.path == ".env.local");
-    let item = ask_item(".env.local", &AskFacts::default(), Some(&env.unwrap().hunk));
+    let changed = facts.files.iter().find(|f| f.file.path == secret);
+    let hunk = Clearing::default().diff(&changed.unwrap().hunk).unwrap();
+    let item = ask_item(secret, &AskFacts::default(), Some(&hunk));
     let lines = PartLinesRequest {
         groups: vec![PartGroup {
             part: "core".into(),
@@ -764,11 +785,11 @@ fn a_file_never_committed_that_a_turn_changed_is_in_no_request() {
         for request in requests {
             assert!(
                 !request.contains(old) && !request.contains(new),
-                "{name}: {request}"
+                "{secret}, {name}: {request}"
             );
             assert!(
-                request.contains("Contents not kept: .env.local"),
-                "{name}: {request}"
+                request.contains(&format!("Contents not kept: {secret}")),
+                "{secret}, {name}: {request}"
             );
         }
     }
@@ -799,6 +820,11 @@ fn renamed(root: &Path) -> (String, String) {
     write("alpha/a.rs", "fn a() {}\n");
     write(".gitattributes", "*.locked diff=sealed\n");
     write("alpha/b.locked", "sealed 1\n");
+    write("alpha/.npmrc", "token=old-value\n");
+    write(
+        "alpha/tests/.envrc",
+        "# @law: alpha-keeps-order\ntest(\"holds tagged-value\")\n",
+    );
     write(
         "alpha/secrets.toml",
         "# @law: alpha-keeps-order\ntest(\"holds tagged-value\")\n",
@@ -810,6 +836,7 @@ fn renamed(root: &Path) -> (String, String) {
     write("alpha/config.txt", &format!("{kept}TOKEN=new-value\n"));
     write("alpha/a.rs", "fn a() {}\nfn b() {}\n");
     write("alpha/b.locked", "sealed 2\n");
+    write("alpha/.npmrc", "token=new-value\n");
     git(root, &["add", "-f", "."]);
     git(root, &["commit", "-qm", "Rename it"]);
     (base, git(root, &["rev-parse", "HEAD"]))
@@ -844,7 +871,12 @@ fn a_secret_named_file_of_a_pull_request_is_one_line_in_its_brief_and_catch_up()
             for line in ["+fn b() {}", "+sealed 2"] {
                 assert!(request.contains(line), "{name}: no {line} in {request}");
             }
-            for line in ["alpha/config.txt", "alpha/secrets.toml"] {
+            for line in [
+                "alpha/config.txt",
+                "alpha/secrets.toml",
+                "alpha/.npmrc",
+                "alpha/tests/.envrc",
+            ] {
                 let line = format!("Contents not kept: {line}");
                 assert!(request.contains(&line), "{name}: no {line} in {request}");
             }

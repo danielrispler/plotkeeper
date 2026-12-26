@@ -426,6 +426,18 @@ fn a_diff_whose_files_cannot_be_told_fails_the_check() {
             file("a.rs") + &file(".env"),
             Ok(file("a.rs") + &hidden),
         ),
+        (
+            "files Git tracks",
+            file(".npmrc") + &file("app/.envrc") + &file("tests/fixtures/server.pem"),
+            Ok([".npmrc", "app/.envrc", "tests/fixtures/server.pem"]
+                .map(|f| format!("diff --git a/{f} b/{f}\nContents not kept: {f}\n"))
+                .concat()),
+        ),
+        (
+            "a file that had such a name",
+            file("a.txt").replace("@@ -1 +1", "rename from .npmrc\nrename to a.txt\n@@ -1 +1"),
+            Ok("diff --git a/a.txt b/a.txt\nContents not kept: a.txt\n".into()),
+        ),
         ("not kept", not_kept.clone(), Ok(not_kept.clone())),
         (
             "coloured",
