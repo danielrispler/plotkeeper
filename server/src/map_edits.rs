@@ -499,7 +499,7 @@ pub(crate) fn checkout_text(path: &Path) -> Result<String, String> {
         .map_err(|e| format!("system-map.json in the checkout cannot be read: {e}"))
 }
 
-/// Adds the setup `files` Commit map is about to commit to `ignored` in the checkout map of the project whose main checkout is `main`,
+/// Adds the setup `files` that Commit map's commit will hold to `ignored` in the checkout map of the project whose main checkout is `main`,
 /// each by its own path and only when nothing in the map places it, as a draft PR does (`map_draft::accepted_map`). Not when setup writes
 /// them: the check refuses an ignored pattern that matches no tracked file. A map that does not read is left as it is.
 pub(crate) fn leave_off(main: &str, files: &[String]) -> Result<(), String> {
@@ -519,15 +519,17 @@ pub(crate) fn leave_off(main: &str, files: &[String]) -> Result<(), String> {
     let after = crate::map_draft::ordered(&map)?;
     let file = edits_file(main).ok_or("no home folder")?;
     write_edit(&path, &file, &after)?;
-    // Edits that Write to checkout wrote are known by the file's text, so it follows.
+    // The edits Write to checkout wrote, and the one Undo takes back, are known by the file's text, so it follows in both.
     let mut stored = read_stored(&file);
-    if let Some(written) = stored.pending.as_mut().and_then(|p| p.written.as_mut())
-        && same_map(written, &before)
-    {
-        *written = after;
-        if let Err(why) = write_stored(&file, &stored) {
-            log::warn!("map edits: {why}");
+    let written = stored.pending.as_mut().and_then(|p| p.written.as_mut());
+    let undone = stored.checkout.last_mut().map(|step| &mut step.after);
+    for known in written.into_iter().chain(undone) {
+        if same_map(known, &before) {
+            known.clone_from(&after);
         }
+    }
+    if let Err(why) = write_stored(&file, &stored) {
+        log::warn!("map edits: {why}");
     }
     Ok(())
 }

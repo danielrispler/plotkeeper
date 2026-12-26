@@ -302,6 +302,19 @@ fn state_of(root: &Path) -> Result<MapGit, String> {
     })
 }
 
+/// The setup files in the checkout at `root`: an agent file or the CI workflow that runs the map check.
+fn setup_files(root: &Path) -> Vec<&'static str> {
+    ["CLAUDE.md", "AGENTS.md", CI_FILE]
+        .into_iter()
+        .filter(|file| {
+            read(root, file)
+                .ok()
+                .flatten()
+                .is_some_and(|text| has_line(&text))
+        })
+        .collect()
+}
+
 /// The setup files that changed in the checkout at `root`, each an agent file or the CI workflow while it runs the map check (a file of
 /// theirs by the same name is none): the ones whose one change against `HEAD` is what plotkeeper writes, the agent line appended or the
 /// workflow made, which Commit map takes, and why each other is left out.
@@ -311,15 +324,7 @@ struct SetupChanges {
 }
 
 fn setup_changes(root: &Path) -> Result<SetupChanges, String> {
-    let setup: Vec<&str> = ["CLAUDE.md", "AGENTS.md", CI_FILE]
-        .into_iter()
-        .filter(|file| {
-            read(root, file)
-                .ok()
-                .flatten()
-                .is_some_and(|text| has_line(&text))
-        })
-        .collect();
+    let setup = setup_files(root);
     let mut found = SetupChanges {
         taken: Vec::new(),
         left_out: Vec::new(),
@@ -407,7 +412,15 @@ pub fn commit(project: &str) -> Result<MapGit, String> {
     let main = studio_workbench::main_checkout(Path::new(project))?;
     let root = Path::new(&main);
     let mut files = setup_changes(root)?.taken;
-    crate::map_edits::leave_off(&main, &files)?;
+    // One committed before counts too: Write to checkout may have written a map without it since.
+    let held = |file: &str| crate::map::git(root, &["cat-file", "-e", &format!("HEAD:{file}")]);
+    let mut off = files.clone();
+    off.extend(
+        (setup_files(root).into_iter())
+            .filter(|file| !files.iter().any(|taken| taken == file) && held(file).is_ok())
+            .map(str::to_string),
+    );
+    crate::map_edits::leave_off(&main, &off)?;
     files.extend(changed(root, &[system_map::MAP_FILE])?);
     if files.is_empty() {
         return Err("The map has no changes to commit".into());
