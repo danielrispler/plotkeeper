@@ -1225,7 +1225,7 @@ fn a_summary_reply_reads_into_its_headline_body_and_lists() {
         };
         let mut log = Vec::new();
         let summary = write_summary(&store, &writer, &setup(), request, Mark::default(), |l| {
-            log.push(l)
+            log.push(l);
         });
         let got = serde_json::to_value(summary.expect(name)).unwrap();
         for (field, want) in want.as_object().unwrap() {

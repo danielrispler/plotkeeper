@@ -3462,6 +3462,7 @@ impl Day {
             ("round", !store.rounds("s1").is_empty()),
             ("ruled-out", store.ruled_out().contains_key("s1")),
         ];
+        drop(store);
         (held.into_iter())
             .filter_map(|(what, held)| held.then_some(what))
             .collect()
@@ -3487,7 +3488,7 @@ struct Late {
 
 /// The one request of `outputs` that `pick` takes, queued on `day`.
 fn queued(day: &Day, outputs: Vec<Output>, pick: fn(&Output) -> bool) {
-    let output = outputs.into_iter().find(|o| pick(o)).expect("the request");
+    let output = outputs.into_iter().find(pick).expect("the request");
     match output {
         Output::Card(request) => day.writing.brief(request),
         Output::Summary(request) => day.writing.summary(request),

@@ -269,7 +269,7 @@ fn design_keeps_cited_lines_and_drops_the_uncited_the_unknown_and_a_sixth() {
     let mut logged = Vec::new();
 
     let changed = write_design(&store, &writer, "sess", &turns, Mark::default(), |l| {
-        logged.push(l)
+        logged.push(l);
     });
 
     let texts: Vec<_> = design_of(&store).into_iter().map(|(t, _)| t).collect();
