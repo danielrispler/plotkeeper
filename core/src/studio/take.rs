@@ -1,5 +1,5 @@
 //! `Studio::take_event`: one event into its session. It keeps the row and the marks Daniel made
-//! (a rename, a prompt's name, a delete, a clear) on the studio, then hands the event to a `Take`, whose
+//! (a rename, a prompt's name, a delete, an unhide, a clear) on the studio, then hands the event to a `Take`, whose
 //! handlers each follow one kind of `Happened`, and settles the session's state from what they did.
 
 use super::{Roots, Studio};
@@ -47,7 +47,12 @@ impl Studio {
             return self.take_round(&event.session_id, turn, event.studio_received_ms, replay);
         }
         if self.take_mark(&event) {
-            return Vec::new();
+            if replay || !event.has(|h| matches!(h, Happened::Unhidden)) {
+                return Vec::new();
+            }
+            return vec![Output::Unhidden {
+                session_id: event.session_id,
+            }];
         }
         // A stale end the sweep wrote before the session's last event reached it: the session spoke
         // less than a day before the line, so it is not stale (#854).
@@ -139,7 +144,7 @@ impl Studio {
         }]
     }
 
-    /// Takes a rename, a prompt's name, a delete or a clear, which each name a known session and are none
+    /// Takes a rename, a prompt's name, a delete, an unhide or a clear, which each name a known session and are none
     /// of its events. Returns whether the event was one.
     fn take_mark(&mut self, event: &Event) -> bool {
         if let Some(name) = event.happened.iter().find_map(|h| match h {
@@ -169,6 +174,12 @@ impl Studio {
             if self.selected.as_deref() == Some(&event.session_id) {
                 self.selected = None;
                 self.viewed = None;
+            }
+            return true;
+        }
+        if event.has(|h| matches!(h, Happened::Unhidden)) {
+            if let Some(session) = self.sessions.get_mut(&event.session_id) {
+                session.deleted = false;
             }
             return true;
         }

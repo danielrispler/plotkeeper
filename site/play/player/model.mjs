@@ -128,7 +128,8 @@ function arranged({ source, user }, layout) {
   const ids = new Set([...parts, ...zones, ...actors].map(({ id }) => id));
   const positions = only(ids, layout.positions);
   if (!Object.keys(positions).length) return own;
-  return { ...own, positions, inside: only(ids, layout.inside), widths: only(ids, layout.widths), heights: only(ids, layout.heights) };
+  // It is made to be seen whole. Without a camera, the page's first one keeps a floor under its scale, and a small phone's lacks the last parts.
+  return { ...own, view: { scale: 1, x: 0, y: 0, mode: "fitted" }, positions, inside: only(ids, layout.inside), widths: only(ids, layout.widths), heights: only(ids, layout.heights) };
 }
 
 /** A reply as the playable gives it to the page. It leaves things out of two of them, and changes no word and no time. */

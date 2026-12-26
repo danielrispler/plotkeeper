@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { browserPath } from "./browser.mjs";
+import { browserPath, removeProfile } from "./browser.mjs";
 import { fixtures, leftOut } from "./fixtures.ts";
 import { selfCheck } from "./fixtures-selfcheck.ts";
 import { budgetOf, inputCalls, inputNames, pixels, sizeOf } from "./input.mjs";
@@ -122,7 +122,7 @@ process.on("exit", () => {
     } catch {
       // The group has already ended.
     }
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    removeProfile(profile);
   }
 });
 for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.on(signal, () => process.exit(code));

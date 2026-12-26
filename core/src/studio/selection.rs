@@ -33,6 +33,14 @@ impl Studio {
         sessions
     }
 
+    /// The sessions Daniel hid (#1536), which the list leaves out, newest first by their last event. Only the Hidden view
+    /// reads them.
+    pub fn hidden_sessions(&self) -> Vec<&Session> {
+        let mut hidden: Vec<&Session> = self.sessions.values().filter(|s| s.deleted).collect();
+        hidden.sort_by_key(|s| (Reverse(s.agent.last_event_at), &s.agent.id));
+        hidden
+    }
+
     /// Daniel clicked session `id`'s row, whose own view shows. Only this changes the selection.
     pub fn select(&mut self, id: &str) {
         self.selected = Some(id.into());

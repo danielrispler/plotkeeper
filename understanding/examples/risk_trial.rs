@@ -6,6 +6,7 @@
 //! reads the event log and the writer's replies and no credential file. Run it outside auto mode, from the repository's
 //! root:
 //!
+//! `sh scripts/check/muzzle.sh trial cargo build -q -p studio-understanding --example risk_trial`, then
 //! `cargo run -q -p studio-understanding --example risk_trial > local-evidence/2026-11-22-blocked-card-explain-risk/reports/risk-trial.md`
 
 use std::time::Instant;

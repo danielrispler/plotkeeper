@@ -16,7 +16,7 @@ repo=$(mktemp -d)
 trap 'rm -rf "$repo"' EXIT
 
 # The plugin runs the plotkeeper-hook built in this checkout.
-cargo build -q --release --manifest-path "$studio/Cargo.toml" -p studio-hook
+sh "$studio/scripts/check/muzzle.sh" build-hook cargo build -q --release --manifest-path "$studio/Cargo.toml" -p studio-hook
 git -C "$repo" init -q
 echo "# Fixture" >"$repo/README.md"
 git -C "$repo" add README.md
@@ -38,5 +38,6 @@ PROMPT
 # The hooks are async, so the last events may land just after `claude` exits.
 sleep 2
 cd "$studio"
-cargo run -q -p studio-hook --example day_lines -- "$log" | cargo run -q -p studio-core --bin scrub -- "$session" >core/tests/fixtures/subagent-run.jsonl
+# One claim for both ends of the pipe: with one each, the first would hold its slots while the second waits for some.
+sh scripts/check/muzzle.sh scrub sh -c 'cargo run -q -p studio-hook --example day_lines -- "$1" | cargo run -q -p studio-core --bin scrub -- "$2"' sh "$log" "$session" >core/tests/fixtures/subagent-run.jsonl
 echo "Recorded session $session with Claude Code $(claude --version)"

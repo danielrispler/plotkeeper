@@ -1671,7 +1671,7 @@ const longName = (): Fixture => {
       if (!hide.open) return log("snap:fail the Hide dialog did not open");
       inside(hide, "Hide");
       const words = hide.textContent.replace(/\\s+/g, " ");
-      for (const want of ["Hide session?", " leaves the list and History. Its data stays on this computer, and it comes back if the session starts again."]) if (!words.includes(want)) log("snap:fail the Hide dialog does not say " + want);
+      for (const want of ["Hide session?", " leaves the list and History. Its data stays on this computer, and it comes back if the session starts again, or with Unhide, in History’s Hidden view."]) if (!words.includes(want)) log("snap:fail the Hide dialog does not say " + want);
       const said = hide.querySelector("form > p");
       if (said.scrollHeight <= said.clientHeight + 1) log("snap:fail the Hide dialog's text does not scroll its long name");
       if (hide.scrollHeight > hide.clientHeight + 1) log("snap:fail the whole Hide dialog scrolls, so its buttons can leave the view");

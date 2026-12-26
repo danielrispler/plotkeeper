@@ -65,13 +65,15 @@ function writeIndex(folder) {
   const page = readFileSync(join(folder, "index.html"), "utf8").replaceAll(/\s*<link rel="(?:manifest|apple-touch-icon)"[^>]*>/g, "");
   if (!page.includes(main)) throw Error(`the recorded index.html doesn't load main.js as ${main}`);
   const player = filesIn(join(folder, "player")).map((name) => `player/${name}`);
+  // One script alone, which imports the others: Safari before 27 can run a second one before `player.mjs`, which waits for the recording, is done.
+  const start = "player/strip.mjs";
   const head = [
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<meta name="robots" content="noindex">',
     ...player.filter((name) => name.endsWith(".css")).map((name) => `<link rel="stylesheet" href="${name}">`),
     ...["recording.json", "layouts.json"].map((name) => `<link rel="preload" href="${name}" as="fetch" crossorigin>`),
-    ...modulesFrom(folder, "main.js").values().map((name) => `<link rel="modulepreload" href="${name}">`),
-    ...player.filter((name) => name.endsWith(".mjs")).map((name) => `<script type="module" src="${name}"></script>`),
+    ...["main.js", start].flatMap((name) => [...modulesFrom(folder, name)]).map((name) => `<link rel="modulepreload" href="${name}">`),
+    `<script type="module" src="${start}"></script>`,
   ];
   writeFileSync(join(folder, "index.html"), page.replace(main, head.join("\n  ")));
 }

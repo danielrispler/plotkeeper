@@ -8,7 +8,7 @@
 //! Workbench-only commands (terminals, projects, worktrees, skills, usage, restart) stay in the shell.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{
@@ -793,7 +793,7 @@ fn lookup_task(gh: &str, task: &TaskQuery) -> TaskFacts {
 }
 
 /// Looks up each task of the list, or only the one that holds `session`, on its own thread so the
-/// read loop never waits on the network. Asked at a turn's end, at the window's focus and on the
+/// read loop never waits on the network. Asked at a turn's end, at an unhide (#1536), at the window's focus and on the
 /// palette's refresh, never on a timer.
 pub fn refresh_landed(app: &Arc<App>, session: Option<String>) {
     let app = app.clone();

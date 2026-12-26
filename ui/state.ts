@@ -2,7 +2,7 @@
 // and changes it only through the setters below (spec #548, Group 4).
 
 import { initial } from "./settings.js";
-import type { SavedProject, Selection, Session, SessionCards, SettingsFiles } from "./types.js";
+import type { HiddenSession, SavedProject, Selection, Session, SessionCards, SettingsFiles } from "./types.js";
 
 /**
  * The plan the plan view shows (#899), for the map's light to read (#900): its session and project, the current step, and each step's
@@ -15,6 +15,8 @@ type Pending = { id: string; agent: string | null };
 
 export const studio = {
   listed: [] as Session[],
+  // The sessions Daniel hid (#1536), newest first, as the server last sent them; null until they are read. Only History reads them.
+  hidden: null as HiddenSession[] | null,
   // The saved project list, as the server last sent it (`projects.rs`).
   projects: [] as SavedProject[],
   selection: null as Selection | null,
@@ -36,6 +38,10 @@ export const studio = {
 /** The session list, as the server sent it. */
 export const setListed = (sessions: Session[]) => {
   studio.listed = sessions;
+};
+/** The hidden sessions, as the server sent them. */
+export const setHidden = (sessions: HiddenSession[]) => {
+  studio.hidden = sessions;
 };
 /** The saved project list, as the server sent it. */
 export const setProjects = (projects: SavedProject[]) => {
