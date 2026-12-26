@@ -433,7 +433,7 @@ pub fn ask_anchor(
             from.as_deref(),
             false,
         )
-        .filter(|h| !h.binary)
+        .filter(|h| !h.binary && !h.not_kept)
         .map(|h| {
             format!(
                 "{}{}",

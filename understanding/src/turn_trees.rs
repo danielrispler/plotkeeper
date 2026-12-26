@@ -2,18 +2,19 @@
 //! worktree a turn touches, at its start and end, and these read them.
 //!
 //! - `numstat`: the line counts of the files that differ between two trees. A rename is one row; a
-//!   binary file has no counts.
+//!   binary file has no counts, nor has a secret-named one, whose contents are not kept.
 //! - `hunk`: one file's diff between two trees, which file rows, cards and the diff pane reuse.
 //! - `anchor`: a ref under `refs/plotkeeper/turns/` on each tree of an ended turn. The hook's trees
 //!   are loose, unreferenced objects, which `git gc` prunes after two weeks (at once with
 //!   `--prune=now`); a ref keeps the tree and every blob it holds, so a turn's hunks stay readable.
 
 use crate::fingerprint::{git, is_own, names, reflog};
-use std::{fs, path::Path};
+use std::{collections::HashSet, fs, path::Path};
 use std::{path::PathBuf, process::Command, sync::Mutex, time::Duration};
 use studio_core::{
     Facts, Numstat, RootDiff, Studio, TurnDiff, TurnFiles, TurnFilesSnapshot, compute_turn_files,
 };
+use studio_hook::secrets::{STAND_IN, Secret, secret_named};
 use studio_workbench::run::{self, run_until};
 
 /// The refs' namespace.
@@ -28,8 +29,74 @@ pub const MAX_TURN_FILES: usize = 2_000;
 pub fn numstat(root: &Path, start: &str, end: &str) -> Option<Vec<Numstat>> {
     let args = ["diff", "--numstat", "-z", "-M", "--no-ext-diff", start, end];
     let out = String::from_utf8(git(root, &args)?).ok()?;
-    Some(parse_numstat(&out))
+    let unseen = unseen(root, start, end)?;
+    let mut files = Vec::new();
+    for file in parse_numstat(&out) {
+        if !(file.from.iter().chain([&file.path])).any(|path| unseen.contains(path)) {
+            files.push(file);
+            continue;
+        }
+        // A rename is two rows here: Git pairs any two stand-ins.
+        files.extend(
+            file.from
+                .into_iter()
+                .chain([file.path])
+                .map(|path| Numstat {
+                    path,
+                    from: None,
+                    added: None,
+                    removed: None,
+                }),
+        );
+    }
+    Some(files)
 }
+
+/// The files that differ between trees `start` and `end` whose contents are not shown or sent: the secret-named ones, and
+/// where one of those is new, each deleted file, which may be the same text under its old name. Older versions recorded
+/// the text of such files, so this goes by the names and not only by the stand-ins.
+fn unseen(root: &Path, start: &str, end: &str) -> Option<HashSet<String>> {
+    let args = [
+        "diff",
+        "--name-status",
+        "-z",
+        "--no-renames",
+        "--no-ext-diff",
+        start,
+        end,
+    ];
+    let out = String::from_utf8(git(root, &args)?).ok()?;
+    let mut fields = out.split('\0').filter(|f| !f.is_empty());
+    let (mut unseen, mut deleted, mut came) = (HashSet::new(), Vec::new(), false);
+    while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+        let secret = match secret_named(path) {
+            None => false,
+            Some(Secret::Always) => true,
+            Some(Secret::UntilCommitted) => {
+                let stands_in = |tree: &str| {
+                    git(root, &["cat-file", "blob", &format!("{tree}:{path}")])
+                        .is_some_and(|text| text.starts_with(STAND_IN.as_bytes()))
+                };
+                git(root, &["cat-file", "-e", &format!("HEAD:{path}")]).is_none()
+                    || stands_in(start)
+                    || stands_in(end)
+            }
+        };
+        if secret {
+            came |= status == "A";
+            unseen.insert(path.to_owned());
+        } else if status == "D" {
+            deleted.push(path.to_owned());
+        }
+    }
+    if came {
+        unseen.extend(deleted);
+    }
+    Some(unseen)
+}
+
+/// How a hunk starts that says a file's contents are not kept, before its path. No `git diff` starts so.
+const NOT_KEPT: &str = "Contents not kept: ";
 
 /// How many files differ between trees `start` and `end`, counted with no rename detection, which
 /// is what costs on a large diff; `None` when `git` fails.
@@ -76,8 +143,17 @@ pub fn parse_numstat(out: &str) -> Vec<Numstat> {
 }
 
 /// `path`'s diff between trees `start` and `end`, as `git diff` shows it; `from` is a renamed
-/// file's old path. `None` when `git` fails; empty when the file is the same in both.
+/// file's old path. `None` when `git` fails; empty when the file is the same in both. One line for a file whose contents are
+/// not kept.
 pub fn hunk(root: &Path, start: &str, end: &str, path: &str, from: Option<&str>) -> Option<String> {
+    let unseen = unseen(root, start, end)?;
+    if from
+        .into_iter()
+        .chain([path])
+        .any(|path| unseen.contains(path))
+    {
+        return Some(format!("{NOT_KEPT}{path}\n"));
+    }
     let mut args = vec![
         "diff",
         "-M",
@@ -103,6 +179,8 @@ pub struct Hunk {
     pub left_out: usize,
     /// A binary file has a line saying so and no lines to show.
     pub binary: bool,
+    /// The file is secret-named, so its contents are not kept.
+    pub not_kept: bool,
     /// The line of the first changed line in the new file; 1 when there is none.
     pub first_line: u32,
 }
@@ -112,11 +190,13 @@ pub fn hunk_view(diff: &str, all: bool) -> Hunk {
     let shown = if all { usize::MAX } else { SHOWN };
     let lines: Vec<&str> = diff.lines().collect();
     let binary = lines.iter().any(|l| l.starts_with("Binary files "));
-    if binary {
+    let not_kept = diff.starts_with(NOT_KEPT);
+    if binary || not_kept {
         return Hunk {
             text: String::new(),
             left_out: 0,
             binary,
+            not_kept,
             first_line: 1,
         };
     }
@@ -127,6 +207,7 @@ pub fn hunk_view(diff: &str, all: bool) -> Hunk {
             .fold(String::new(), |t, l| t + l + "\n"),
         left_out: lines.len().saturating_sub(shown),
         binary,
+        not_kept,
         first_line: first_changed(&lines),
     }
 }

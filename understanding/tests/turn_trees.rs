@@ -280,6 +280,139 @@ fn the_whole_hunk_is_git_diff_between_the_trees_with_nothing_left_out() {
     assert_eq!(whole.left_out, 0);
 }
 
+/// The tree of `root`'s files as versions before the stand-ins recorded it: every text in it.
+fn old_tree(root: &str) -> String {
+    let root = Path::new(root);
+    git(root, &["add", "-A"]);
+    let tree = git(root, &["write-tree"]);
+    git(root, &["reset", "-q"]);
+    tree
+}
+
+// A saved diff goes to the page and to the writer, so a secret-named file shows that it changed and nothing more.
+#[cfg_attr(
+    windows,
+    ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
+)]
+#[test]
+fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
+    type Change = fn(&Path);
+    fn save(root: &Path, path: &str, text: &str) {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), text).unwrap();
+    }
+    fn commit(root: &Path) {
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "more"]);
+    }
+    /// What happened, before and in the turn; each row, with whether its counts and lines show.
+    type Row = (
+        &'static str,
+        Change,
+        Change,
+        &'static [(&'static str, bool)],
+    );
+    let rows: [Row; 8] = [
+        (
+            "changed",
+            |r| save(r, ".env.local", "K=before\n"),
+            |r| save(r, ".env.local", "K=after\n"),
+            &[(".env.local", false)],
+        ),
+        (
+            "committed",
+            |r| save(r, "app/.env", "K=before\n"),
+            |r| {
+                save(r, "app/.env", "K=after\n");
+                commit(r);
+            },
+            &[("app/.env", false)],
+        ),
+        (
+            "an ordinary file renamed to a secret name",
+            |r| {
+                save(r, "config.txt", "K=before\nL=2\nM=3\n");
+                commit(r);
+            },
+            |r| fs::rename(r.join("config.txt"), r.join(".env")).unwrap(),
+            &[(".env", false), ("config.txt", false)],
+        ),
+        (
+            "one secret-named file gone and another come",
+            |r| save(r, "server.pem", "K=before\n"),
+            |r| {
+                fs::remove_file(r.join("server.pem")).unwrap();
+                save(r, "client.pem", "K=after\n");
+            },
+            &[("client.pem", false), ("server.pem", false)],
+        ),
+        (
+            "test data, before Git tracks it",
+            |r| save(r, "tests/server.pem", "K=before\n"),
+            |r| save(r, "tests/server.pem", "K=after\n"),
+            &[("tests/server.pem", false)],
+        ),
+        (
+            "test data that Git tracks",
+            |r| {
+                save(r, "tests/server.pem", "K=before\n");
+                commit(r);
+            },
+            |r| save(r, "tests/server.pem", "K=after\n"),
+            &[("tests/server.pem", true)],
+        ),
+        (
+            "an ordinary file deleted",
+            |r| {
+                save(r, "config.txt", "K=before\n");
+                commit(r);
+            },
+            |r| fs::remove_file(r.join("config.txt")).unwrap(),
+            &[("config.txt", true)],
+        ),
+        (
+            "an example",
+            |r| save(r, ".env.example", "K=before\n"),
+            |r| save(r, ".env.example", "K=after\n"),
+            &[(".env.example", true)],
+        ),
+    ];
+    for (name, before, turn, want) in rows {
+        for (kind, record) in [
+            ("a new tree", tree as fn(&str) -> String),
+            ("an old tree", old_tree),
+        ] {
+            let (_dir, root) = repo();
+            let path = Path::new(&root);
+            before(path);
+            let start = record(&root);
+            turn(path);
+            let end = record(&root);
+
+            let mut files = numstat(path, &start, &end).unwrap();
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+
+            let found: Vec<_> = files.iter().map(|f| f.path.as_str()).collect();
+            let paths: Vec<_> = want.iter().map(|(path, _)| *path).collect();
+            assert_eq!(found, paths, "{name}, {kind}");
+            for (file, (_, shown)) in files.iter().zip(want) {
+                let from = file.from.as_deref();
+                let hunk = turn_hunk(path, &start, Some(&end), &file.path, from, true).unwrap();
+                let said = (
+                    file.added.is_some(),
+                    hunk.text.contains("K="),
+                    !hunk.not_kept,
+                );
+                assert_eq!(
+                    said,
+                    (*shown, *shown, *shown),
+                    "{name}, {kind}: {file:?} {hunk:?}"
+                );
+            }
+        }
+    }
+}
+
 /// Runs hook event `event` through the hook's tree recording, with its state in `data`, and
 /// returns the line it logs.
 fn hooked(data: &Path, ms: u64, mut event: serde_json::Value) -> String {
