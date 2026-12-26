@@ -440,6 +440,12 @@ fn runs() -> Runs {
         denials: outcome.map_or_else(Vec::new, |_| vec!["Bash: git push".into()]),
         prompt: outcome.map(|_| "Write a test that backs the law.".into()),
         cost: outcome.map(|_| figure("about 1% of the 5-hour window, under 1% of the week", true)),
+        removed: outcome.map_or_else(Vec::new, |_| {
+            vec![studio_understanding::Removed {
+                kind: "GitHub token".into(),
+                count: 2,
+            }]
+        }),
     };
     let ends = [
         End::Done,

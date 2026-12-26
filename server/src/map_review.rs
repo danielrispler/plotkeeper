@@ -184,7 +184,7 @@ pub fn still_true_asked(asked: &[(String, Vec<ReviewItem>)]) -> Vec<ReviewItem> 
 /// The parts of `asked` ([`still_true_of`]) the still-true check's answer `result` passes: each part with items, every one of them
 /// `supported`. A part with no item has no text to keep, so it never passes: Update map writes it.
 pub fn still_true_passes(asked: &[(String, Vec<ReviewItem>)], result: &str) -> Vec<String> {
-    let verdicts = read_answer(result, &still_true_asked(asked));
+    let verdicts = read_answer(result, &still_true_asked(asked)).unwrap_or_default();
     let supported =
         |item: &ReviewItem| (verdicts.iter()).any(|v| v.id == item.id && v.verdict == VERDICTS[0]);
     (asked.iter())
@@ -946,18 +946,21 @@ fn append_answer_form(prompt: &mut String, example: &str) {
 }
 
 /// The verdicts a run's answer `result` gives on `asked`: the JSON object in it, each entry of an item asked and with a verdict
-/// of [`VERDICTS`]. An entry of another item, or with no such verdict, is left out.
-pub(crate) fn read_answer(result: &str, asked: &[ReviewItem]) -> Vec<Verdict> {
+/// of [`VERDICTS`]. An entry of another item, or with no such verdict, is left out. It is checked before its texts are cut to
+/// their limits, as a redraft's prompt gives them: a part of a secret would pass the check there.
+pub(crate) fn read_answer(result: &str, asked: &[ReviewItem]) -> Result<Vec<Verdict>, String> {
+    let checked = crate::runner::cleared(result)?;
+    let result = checked.text();
     let json = match (result.find('{'), result.rfind('}')) {
         (Some(from), Some(to)) if from < to => &result[from..=to],
-        _ => return Vec::new(),
+        _ => return Ok(Vec::new()),
     };
     let Ok(answer) = serde_json::from_str::<serde_json::Value>(json) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let cut = |text: &str, n: usize| text.trim().chars().take(n).collect::<String>();
     let entries = answer["items"].as_array().into_iter().flatten();
-    entries
+    let verdicts = entries
         .filter_map(|entry| {
             let item = asked.iter().find(|item| entry["id"] == item.id.as_str())?;
             let verdict = entry["verdict"].as_str().map(str::trim)?;
@@ -981,7 +984,8 @@ pub(crate) fn read_answer(result: &str, asked: &[ReviewItem]) -> Vec<Verdict> {
                     .collect(),
             })
         })
-        .collect()
+        .collect();
+    Ok(verdicts)
 }
 
 /// Every project's map text reviews: their runs and their verdicts.
@@ -1309,7 +1313,7 @@ impl MapReviews {
                 kind: Kind::MapReview,
                 project: project.into(),
                 folder,
-                prompt: prompt(missing, Wording::REVIEW),
+                prompt: crate::runner::cleared(&prompt(missing, Wording::REVIEW))?,
                 limits: Limits::of(Kind::MapReview),
                 model: None,
                 units: None,
@@ -1442,9 +1446,9 @@ impl MapReviews {
                         {
                             kept.state = ReviewState::Failed;
                             kept.run = None;
-                            kept.why = Some(
-                                "The run is gone: it was cancelled, or plotkeeper stopped before its answer was read".into(),
-                            );
+                            kept.why = Some(runner.not_started(&id).unwrap_or_else(|| {
+                                "The run is gone: it was cancelled, or plotkeeper stopped before its answer was read".into()
+                            }));
                             self.write(&now);
                             drop(guard);
                             self.tell(project);
@@ -1521,7 +1525,10 @@ impl MapReviews {
         }
         let why = if matches!(outcome.end, End::Done | End::Denied) {
             let at = crate::ratify::now();
-            let answer = read_answer(&outcome.result, &kept.items);
+            let (answer, unread) = match read_answer(&outcome.result, &kept.items) {
+                Ok(answer) => (answer, None),
+                Err(why) => (Vec::new(), Some(why)),
+            };
             if !answer.is_empty() {
                 record.last_reviewed = Some(head.to_string());
             }
@@ -1537,12 +1544,13 @@ impl MapReviews {
                 .iter()
                 .filter(|item| record.verdict(item).is_none())
                 .count();
-            (left > 0).then(|| {
+            let short = (left > 0).then(|| {
                 format!(
                     "The review gave no verdict for {left} of {} items",
                     kept.items.len()
                 )
-            })
+            });
+            unread.or(short)
         } else {
             Some(format!(
                 "The run ended {}",

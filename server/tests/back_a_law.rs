@@ -398,6 +398,92 @@ fn the_clone_is_of_the_default_branch_with_no_remote() {
     assert_eq!(fs::read_to_string(run.join("head")).unwrap().trim(), "HEAD");
 }
 
+/// Local `main` is a commit behind `origin/main`, which has files whose names git's patterns read as more than a name.
+#[test]
+fn the_clone_is_at_origins_commit_without_the_secret_named_files_and_a_saved_diffs_text() {
+    let look = "git status --porcelain > ../status
+git reset -q --hard
+git status --porcelain >> ../status
+git rev-parse HEAD > ../head
+git cat-file --batch-all-objects --batch-check > ../objects
+find . -name .git -prune -o -type f -print | LC_ALL=C sort > ../files
+";
+    let bench = bench(&format!("set -e\n{look}{TEST}{PLANT}{DONE}"));
+    let root = bench.dir.path().canonicalize().unwrap();
+    let seed = root.join("seed");
+    let secret = [
+        ".env",
+        "keys/[x].pem",
+        "keys/a*b.key",
+        "keys/a\\b.key",
+        "keys/!deploy /id_rsa",
+        "keys/#1/.env.local",
+    ];
+    let kept = [
+        ".env.example",
+        ".envrc",
+        ".npmrc",
+        "keys/x.txt",
+        "tests/fixtures/.env",
+    ];
+    for file in secret.iter().chain(&kept) {
+        let file = seed.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "x\n").unwrap();
+    }
+    git(&seed, &["add", "-Af"]);
+    git(&seed, &["commit", "-q", "-m", "More files"]);
+    git(&seed, &["push", "-q", "origin", "main"]);
+    git(&bench.repo, &["fetch", "-q"]);
+    let head = git(&bench.repo, &["rev-parse", "origin/main"]);
+    assert_ne!(git(&bench.repo, &["rev-parse", "main"]), head);
+    // As a saved diff keeps a file never committed.
+    fs::write(root.join("draft.txt"), "never committed\n").unwrap();
+    let draft = root.join("draft.txt");
+    let saved = git(&bench.repo, &["hash-object", "-w", draft.to_str().unwrap()]);
+    git(
+        &bench.repo,
+        &["update-ref", "refs/plotkeeper/turns/1", &saved],
+    );
+
+    let id = bench.start();
+    let patch = bench.settled(&id);
+    assert_eq!(patch.state, PatchState::Proven, "{patch:?}");
+    let run = bench.work(&id).parent().unwrap().to_path_buf();
+    let read = |file: &str| fs::read_to_string(run.join(file)).unwrap();
+    assert_eq!(read("head").trim(), head);
+    assert_eq!(read("status"), "");
+    assert!(!read("objects").contains(&saved));
+    let mut files: Vec<String> = kept.map(|file| format!("./{file}")).into();
+    files.extend(
+        [
+            "src/add.mjs",
+            "src/twice.mjs",
+            "system-map.json",
+            "tests/twice.test.mjs",
+        ]
+        .map(|file| format!("./{file}")),
+    );
+    files.sort();
+    assert_eq!(read("files").lines().collect::<Vec<_>>(), files);
+    for file in secret {
+        assert!(
+            read("copy.log").contains(&format!("\n{file}: a secret-named file\n")),
+            "{file}"
+        );
+    }
+
+    bench.laws.open_pr(&bench.project, &id).unwrap();
+    let pushed = format!("back-a-law/{LAW}-{id}");
+    assert_eq!(
+        git(
+            &root.join("origin.git"),
+            &["diff", "--name-only", "main", &pushed]
+        ),
+        "system-map.json\ntests/add.test.mjs"
+    );
+}
+
 impl Bench {
     /// Whether the sandbox was ever started.
     fn srt_started(&self) -> bool {
@@ -425,6 +511,23 @@ fn the_proofs_sandbox_denies_writes_to_the_shared_temp_folder() {
         settings["filesystem"]["denyWrite"],
         serde_json::json!(shared)
     );
+}
+
+#[test]
+fn the_proofs_sandbox_may_not_read_any_checkout_of_the_project() {
+    let bench = bench(&format!("set -e\n{TEST}{PLANT}{DONE}"));
+    git(
+        &bench.repo,
+        &["worktree", "add", "-q", "--detach", "../linked"],
+    );
+    let id = bench.start();
+    assert_eq!(bench.settled(&id).state, PatchState::Proven);
+    let settings = fs::read(bench.dir.path().join("srt.settings.json")).unwrap();
+    let settings: serde_json::Value = serde_json::from_slice(&settings).unwrap();
+    let denied = settings["filesystem"]["denyRead"].as_array().unwrap();
+    for checkout in [bench.repo.clone(), bench.repo.with_file_name("linked")] {
+        assert!(denied.contains(&serde_json::json!(checkout)), "{denied:?}");
+    }
 }
 
 /// The sandbox fails closed (#548): its deny list names folders of the home folder, so with none known no proof runs.
@@ -558,6 +661,67 @@ fn without_srt_back_a_law_copies_the_runs_prompt_instead() {
     assert!(
         prompt.contains("@law: adds") && prompt.contains("add sums its two numbers."),
         "{prompt}"
+    );
+    assert!(bench.runner.runs(&bench.project).runs.is_empty());
+}
+
+#[test]
+fn a_run_queued_before_the_check_shows_why_it_did_not_start_and_a_new_press_works() {
+    let bench = bench(&format!("set -e\n{TEST}{PLANT}{DONE}"));
+    let runs = bench.dir.path().canonicalize().unwrap().join("runs");
+    studio_test_support::pause_runs(&runs);
+    bench.runner.pick_up();
+    let id = bench.start();
+    assert_eq!(studio_test_support::queue_before_the_check(&runs), 1);
+    bench.runner.pick_up();
+    assert_eq!(
+        bench.rejected(&id),
+        "Not started: asked for before the update. Press again."
+    );
+    assert!(bench.runner.runs(&bench.project).runs.is_empty());
+    bench.runner.resume();
+    let again = bench.start();
+    assert_eq!(bench.settled(&again).state, PatchState::Proven);
+}
+
+#[test]
+fn a_law_whose_text_holds_a_secret_reaches_the_run_without_it() {
+    let token = studio_test_support::made_up_token();
+    let new = NewLaw {
+        text: format!("add never prints {token}."),
+        ..confirmed()
+    };
+    let clean = "add never prints [secret removed].";
+    let bench = bench(&format!("set -e\n{}{PLANT}{DONE}", new_law_test(clean)));
+    let started = bench.laws.start_new(&bench.project, &new, None).unwrap();
+    let Started::Run { id } = started else {
+        panic!("refused: {started:?}");
+    };
+    let patch = bench.settled(&id);
+    assert_eq!(patch.state, PatchState::Proven, "{patch:?}");
+    assert_eq!(patch.text.as_deref(), Some(clean));
+    let run = &bench.runner.runs(&bench.project).runs[0];
+    assert_eq!(run.removed[0].kind, "GitHub token");
+    for folder in ["runs", "data"] {
+        let folder = bench.dir.path().join(folder);
+        assert_eq!(
+            studio_test_support::holding(&folder, &token),
+            Vec::<PathBuf>::new()
+        );
+    }
+}
+
+#[test]
+fn a_prompt_the_check_fails_on_starts_no_run_and_is_not_offered_to_copy() {
+    studio_understanding::fail_check_on("law-unchecked", studio_understanding::Fault::Panic);
+    let bench = bench_on(&MAP.replace("add sums", "law-unchecked: add sums"), DONE);
+    let started = bench.laws.start(&bench.project, LAW).unwrap();
+    assert_eq!(
+        started,
+        Started::Refused {
+            line: "Not sent: the secret check failed".into(),
+            prompt: String::new(),
+        }
     );
     assert!(bench.runner.runs(&bench.project).runs.is_empty());
 }

@@ -318,7 +318,7 @@ fn submitting_directly_still_refuses_and_removes_the_new_folder() {
             kind: runner::Kind::BackLaw,
             project: "project".into(),
             folder: folder.clone(),
-            prompt: "Back the law".into(),
+            prompt: studio_understanding::Cleared::check("Back the law").unwrap(),
             limits: runner::Limits::of(runner::Kind::BackLaw),
             model: None,
             units: None,

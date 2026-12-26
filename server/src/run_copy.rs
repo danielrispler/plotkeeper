@@ -1,10 +1,12 @@
 //! The copy of a project a background run works in, written by plotkeeper itself (#1290). It holds no outward link: a
 //! symlink, an absolute path or a `..` component is refused before anything is written, so no tool of the run can reach
-//! outside the copy through it, whatever Claude Code's own path checks do. A refused entry is skipped and named in the run's
-//! [`COPY_LOG`]. Back a law's clone is a real repository, not this copy; it checks links out as plain files
-//! (`core.symlinks=false`, `back_a_law.rs`).
+//! outside the copy through it, whatever Claude Code's own path checks do. Nor does it hold a secret-named file, and each
+//! text in it has passed the secret check. An entry left out is named in the run's [`COPY_LOG`]. Back a law's clone is a real
+//! repository, not this copy; it checks links out as plain files (`core.symlinks=false`) and leaves the secret-named files out
+//! of its checkout (`back_a_law.rs`).
 
 use std::{
+    cell::LazyCell,
     collections::HashSet,
     fmt::Write as _,
     fs::{self, File},
@@ -13,6 +15,8 @@ use std::{
     process::Stdio,
     thread,
 };
+use studio_hook::secrets::{Secret, secret_named};
+use studio_understanding::{CheckFailed, Cleared, Removed, add_up};
 use studio_workbench::run::{self, run_until};
 
 /// The environment of every run whose folder is this copy (not Back a law's clone, whose own `.git` git finds first), and of the
@@ -27,6 +31,105 @@ pub(crate) const GIT_ENV: [(&str, &str); 3] = [
 /// The run directory's list of the entries left out of its copy, one per line; written only when one was.
 pub(crate) const COPY_LOG: &str = "copy.log";
 
+/// Beside the copy: what the secret check took out of the files plotkeeper wrote for the run, a JSON list of [`Removed`].
+const REMOVED: &str = "removed.json";
+
+pub(crate) const SECRET_NAMED: &str = "a secret-named file";
+
+/// What the secret check took out of the files plotkeeper wrote for the run in `dir`.
+pub(crate) fn removed_in(dir: &Path) -> Vec<Removed> {
+    (fs::read(dir.join(REMOVED)).ok())
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_removed(dir: &Path, more: &[Removed]) -> Result<(), String> {
+    if more.is_empty() {
+        return Ok(());
+    }
+    let mut all = removed_in(dir);
+    add_up(&mut all, more);
+    let text = serde_json::to_vec(&all).map_err(|e| e.to_string())?;
+    fs::write(dir.join(REMOVED), text).map_err(|e| format!("{REMOVED}: {e}"))
+}
+
+/// Writes `text` as `to`, a file of the run in `dir`, as the secret check gives it.
+pub(crate) fn write_checked(dir: &Path, to: &Path, text: &str) -> Result<(), String> {
+    let cleared = Cleared::check(text).map_err(|e| e.to_string())?;
+    fs::write(to, cleared.text()).map_err(|e| format!("{}: {e}", to.display()))?;
+    save_removed(dir, cleared.removed())
+}
+
+/// Names in the run's [`COPY_LOG`] what its copy left out, with why.
+pub(crate) fn log_left_out(dir: &Path, out: &[(String, &str)]) -> Result<(), String> {
+    if out.is_empty() {
+        return Ok(());
+    }
+    let mut log = String::from("Left out of the run's copy:\n");
+    for (path, why) in out {
+        writeln!(log, "{path}: {why}").ok();
+    }
+    fs::write(dir.join(COPY_LOG), log).map_err(|e| format!("{COPY_LOG}: {e}"))
+}
+
+/// How far into a file Git looks for the NUL byte that makes it binary.
+const BINARY_WITHIN: u64 = 8000;
+
+/// What a copy left out, with why, and what the check took out of the files it holds.
+#[derive(Default)]
+struct Copied {
+    out: Vec<(String, &'static str)>,
+    removed: Vec<Removed>,
+}
+
+impl Copied {
+    /// The next `size` bytes of `from`, the file at `path`, as the copy holds them; none when the check failed on it, which
+    /// leaves the file out. A binary file is not checked: `Err` holds its first bytes, the rest still to read.
+    fn text(
+        &mut self,
+        path: &str,
+        from: &mut impl Read,
+        size: u64,
+    ) -> io::Result<Result<Option<Vec<u8>>, Vec<u8>>> {
+        let mut bytes = Vec::new();
+        from.take(size.min(BINARY_WITHIN)).read_to_end(&mut bytes)?;
+        if bytes.contains(&0) {
+            return Ok(Err(bytes));
+        }
+        from.take(size.saturating_sub(BINARY_WITHIN))
+            .read_to_end(&mut bytes)?;
+        Ok(Ok(match cleared(bytes) {
+            Ok((bytes, removed)) => {
+                add_up(&mut self.removed, &removed);
+                Some(bytes)
+            }
+            Err(CheckFailed) => {
+                self.out.push((path.to_owned(), "the secret check failed"));
+                None
+            }
+        }))
+    }
+}
+
+/// A text file's `bytes` as the secret check gives them. Text in another encoding than UTF-8 is read a byte a character, so
+/// that all but the secret comes back as it was.
+fn cleared(bytes: Vec<u8>) -> Result<(Vec<u8>, Vec<Removed>), CheckFailed> {
+    match String::from_utf8(bytes) {
+        Ok(text) => {
+            let cleared = Cleared::check(&text)?;
+            Ok((cleared.text().into(), cleared.removed().to_vec()))
+        }
+        Err(other) => {
+            let text: String = other.as_bytes().iter().map(|&b| char::from(b)).collect();
+            let cleared = Cleared::check(&text)?;
+            let bytes = (cleared.text().chars())
+                .map(|c| u8::try_from(c).map_err(|_wide| CheckFailed))
+                .collect::<Result<_, _>>()?;
+            Ok((bytes, cleared.removed().to_vec()))
+        }
+    }
+}
+
 /// The files a run reads.
 #[derive(Clone, Copy)]
 pub(crate) enum Files<'a> {
@@ -38,21 +141,16 @@ pub(crate) enum Files<'a> {
     Checkout,
 }
 
-/// Fills a run's working `folder` with `repo`'s `files`, every link and every path that leaves `folder` left out.
+/// Fills a run's working `folder` with `repo`'s `files`, left out every link, every path that leaves `folder` and every
+/// secret-named file, and each text as the secret check gives it.
 pub(crate) fn fill(repo: &Path, files: Files<'_>, folder: &Path) -> Result<(), String> {
-    let refused = match files {
+    let copied = match files {
         Files::At(commit) => from_commit(repo, commit, folder)?,
         Files::Checkout => from_checkout(repo, folder)?,
     };
-    if refused.is_empty() {
-        return Ok(());
-    }
-    let mut log = String::from("Left out of the run's copy, as it could reach outside it:\n");
-    for (path, why) in &refused {
-        writeln!(log, "{path}: {why}").ok();
-    }
     let dir = folder.parent().ok_or("Missing run directory")?;
-    fs::write(dir.join(COPY_LOG), log).map_err(|e| format!("{COPY_LOG}: {e}"))
+    log_left_out(dir, &copied.out)?;
+    save_removed(dir, &copied.removed)
 }
 
 /// Whether `path`, `/`-separated as git gives it, stays inside the copy: relative, plain names only, and no `.git`, which git
@@ -139,13 +237,8 @@ fn not_a_windows_name(name: &str) -> bool {
             .any(|c| c.is_control() || matches!(c, ':' | '<' | '>' | '"' | '|' | '?' | '*' | '\\'))
 }
 
-/// Writes `commit`'s files from `repo`'s objects into `folder`: what it refused, with why. Submodules are passed over, as
-/// `git archive` does.
-fn from_commit(
-    repo: &Path,
-    commit: &str,
-    folder: &Path,
-) -> Result<Vec<(String, &'static str)>, String> {
+/// Writes `commit`'s files from `repo`'s objects into `folder`. Submodules are passed over, as `git archive` does.
+fn from_commit(repo: &Path, commit: &str, folder: &Path) -> Result<Copied, String> {
     let failed = || format!("the project's files at {commit} could not be copied for the run");
     let listing = run_until(
         run::git(repo).args(["ls-tree", "-r", "-z", "--full-tree", commit]),
@@ -153,7 +246,7 @@ fn from_commit(
     )
     .map_err(|e| format!("{}: {e}", failed()))?
     .stdout;
-    let (mut refused, mut seen) = (Vec::new(), HashSet::new());
+    let (mut copied, mut seen) = (Copied::default(), HashSet::new());
     let mut blobs = Vec::new();
     for entry in listing.split(|&b| b == 0).filter(|e| !e.is_empty()) {
         // `<mode> <type> <oid>\t<path>`, the path raw with `-z`.
@@ -168,21 +261,28 @@ fn from_commit(
             continue;
         }
         if mode == "120000" {
-            refused.push((path, "a link"));
+            copied.out.push((path, "a link"));
         } else if std::str::from_utf8(&entry[tab + 1..]).is_err() {
-            refused.push((path, "a path outside the copy"));
+            copied.out.push((path, "a path outside the copy"));
         } else if let Some(why) = refusal(&path, HOST, &mut seen) {
-            refused.push((path, why));
+            copied.out.push((path, why));
+        } else if secret_named(&path) == Some(Secret::Always) {
+            copied.out.push((path, SECRET_NAMED));
         } else {
             blobs.push((oid.to_owned(), path, mode == "100755"));
         }
     }
-    write_blobs(repo, &blobs, folder).map_err(|e| format!("{}: {e}", failed()))?;
-    Ok(refused)
+    write_blobs(repo, &blobs, folder, &mut copied).map_err(|e| format!("{}: {e}", failed()))?;
+    Ok(copied)
 }
 
 /// Writes each blob of `blobs` (its id, its path and whether it is executable) into `folder`, read by one `git cat-file --batch`.
-fn write_blobs(repo: &Path, blobs: &[(String, String, bool)], folder: &Path) -> io::Result<()> {
+fn write_blobs(
+    repo: &Path,
+    blobs: &[(String, String, bool)],
+    folder: &Path,
+    copied: &mut Copied,
+) -> io::Result<()> {
     let mut cat = run::git(repo)
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
@@ -202,12 +302,24 @@ fn write_blobs(repo: &Path, blobs: &[(String, String, bool)], folder: &Path) -> 
             _ => None,
         }
         .ok_or_else(|| io::Error::other(format!("{path}: git gave {}", header.trim_end())))?;
+        let mut blob = (&mut out).take(size);
+        let bytes = copied.text(path, &mut blob, size)?;
+        if let Ok(None) = bytes {
+            return out.read_exact(&mut [0; 1]);
+        }
         let to = folder.join(path);
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent)?;
         }
         let mut file = File::create(&to)?;
-        if io::copy(&mut (&mut out).take(size), &mut file)? != size {
+        match bytes {
+            Ok(text) => file.write_all(&text.unwrap_or_default())?,
+            Err(start) => {
+                file.write_all(&start)?;
+                io::copy(&mut blob, &mut file)?;
+            }
+        }
+        if blob.limit() != 0 {
             return Err(io::Error::other(format!("{path}: cut short")));
         }
         out.read_exact(&mut [0; 1])?;
@@ -245,13 +357,19 @@ fn set_executable(_: &File, _: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Copies the checkout at `repo`'s files into `folder`: what it refused, with why. A file git lists that is not in the checkout
-/// now is passed over, and so is anything else not a plain file; a link, or a file under a folder that is a link, is refused.
-fn from_checkout(repo: &Path, folder: &Path) -> Result<Vec<(String, &'static str)>, String> {
-    let (mut refused, mut seen) = (Vec::new(), HashSet::new());
+/// Copies the checkout at `repo`'s files into `folder`. A file git lists that is not in the checkout now is passed over, and so
+/// is anything else not a plain file; a link, or a file under a folder that is a link, is refused.
+fn from_checkout(repo: &Path, folder: &Path) -> Result<Copied, String> {
+    let (mut copied, mut seen) = (Copied::default(), HashSet::new());
+    // Read once a file needs it. With no `HEAD` nothing is committed.
+    let head = LazyCell::new(|| -> HashSet<String> {
+        (crate::map_draft::tracked(repo, Some("HEAD")).unwrap_or_default())
+            .into_iter()
+            .collect()
+    });
     for file in crate::map::checkout_files(repo)? {
         if let Some(why) = refusal(&file, HOST, &mut seen) {
-            refused.push((file, why));
+            copied.out.push((file, why));
             continue;
         }
         let from = repo.join(&file);
@@ -259,26 +377,45 @@ fn from_checkout(repo: &Path, folder: &Path) -> Result<Vec<(String, &'static str
             continue;
         };
         if found.is_symlink() || crate::map_setup::linked_folder(repo, &file) {
-            refused.push((file, "a link"));
+            copied.out.push((file, "a link"));
             continue;
         }
         if !found.is_file() {
             continue;
         }
+        let secret = match secret_named(&file) {
+            None => false,
+            Some(Secret::Always) => true,
+            Some(Secret::UntilCommitted) => !head.contains(&file),
+        };
+        if secret {
+            copied.out.push((file, SECRET_NAMED));
+            continue;
+        }
         let to = folder.join(&file);
-        let copied = to
+        let written = to
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::copy(&from, &to).map(drop));
-        copied.map_err(|e| format!("{file} could not be copied for the run: {e}"))?;
+            .and_then(
+                |()| match copied.text(&file, &mut File::open(&from)?, u64::MAX)? {
+                    Ok(None) => Ok(()),
+                    Ok(Some(text)) => {
+                        fs::write(&to, text)?;
+                        fs::set_permissions(&to, found.permissions())
+                    }
+                    Err(_binary) => fs::copy(&from, &to).map(drop),
+                },
+            );
+        written.map_err(|e| format!("{file} could not be copied for the run: {e}"))?;
     }
-    Ok(refused)
+    Ok(copied)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{path::PathBuf, process::Command};
+    use studio_test_support::made_up_token;
 
     /// Runs git plumbing in `repo` with `input` on its stdin, away from the developer's config: its output, trimmed.
     fn plumb(repo: &Path, args: &[&str], input: &str) -> String {
@@ -437,6 +574,120 @@ mod tests {
 
     type Copy = fn(&Path, &str, &Path) -> Result<(), String>;
 
+    /// Each kind's copy but Back a law's, which is a clone. First map's and Law draft's get [`map_text`] after it.
+    const COPIES: [(&str, Copy); 4] = [
+        ("Micro-world", crate::micro_worlds::fill),
+        ("Map text review", |r, c, f| fill(r, Files::At(c), f)),
+        ("First map, Law draft at a commit", |r, c, f| {
+            crate::map_draft::fill(r, Files::At(c), f, &map_text())
+        }),
+        ("Update map, Law draft on the checkout", |r, _, f| {
+            crate::map_draft::fill(r, Files::Checkout, f, &map_text())
+        }),
+    ];
+
+    fn map_text() -> String {
+        serde_json::json!({ "note": made_up_token() }).to_string()
+    }
+
+    #[test]
+    fn every_kinds_copy_holds_no_secret() {
+        studio_understanding::fail_check_on(
+            "run-copy-unchecked",
+            studio_understanding::Fault::Error,
+        );
+        let (_dir, repo) = studio_test_support::repo();
+        let repo = Path::new(&repo);
+        let token = made_up_token();
+        let line = format!("export const key = \"{token}\";\n");
+        let latin = |key: &str| [b"caf\xe9 = ", key.as_bytes(), b"\n"].concat();
+        let logo: &[u8] = b"\x89PNG\0\xff\xfe\r\n";
+        let committed: [(&str, &[u8]); 9] = [
+            (".env", line.as_bytes()),
+            ("certs/Server.PEM", b"plain words\n"),
+            (".env.example", b"KEY=\n"),
+            (".npmrc", b"registry=https://registry.example\n"),
+            ("tests/fixtures/.env", b"KEY=test\n"),
+            ("src/config.ts", line.as_bytes()),
+            ("latin.txt", &latin(&token)),
+            ("logo.png", logo),
+            ("broken.ts", b"run-copy-unchecked\n"),
+        ];
+        let untracked: [(&str, &[u8]); 4] = [
+            (".env.local", line.as_bytes()),
+            ("tests/fixtures/.env.new", b"KEY=test\n"),
+            ("sub/.npmrc", b"registry=https://registry.example\n"),
+            ("src/new.ts", line.as_bytes()),
+        ];
+        let write = |files: &[(&str, &[u8])]| {
+            for (file, bytes) in files {
+                let file = repo.join(file);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, bytes).unwrap();
+            }
+        };
+        write(&committed);
+        studio_test_support::git(repo, &["add", "-Af"]);
+        studio_test_support::git(repo, &["commit", "-qm", "code"]);
+        let head = studio_test_support::git(repo, &["rev-parse", "HEAD"]);
+        write(&untracked);
+        let clean = "export const key = \"[secret removed]\";\n";
+        for (kind, copy) in COPIES {
+            let run = tempfile::tempdir().unwrap();
+            let folder = run.path().join("work");
+            fs::create_dir(&folder).unwrap();
+            copy(repo, &head, &folder).unwrap_or_else(|e| panic!("{kind}: {e}"));
+            let read = |file: &str| fs::read(folder.join(file)).ok();
+            let text = |file: &str| read(file).map(|b| String::from_utf8_lossy(&b).into_owned());
+            assert_eq!(text("src/config.ts").as_deref(), Some(clean), "{kind}");
+            assert_eq!(read("latin.txt"), Some(latin("[secret removed]")), "{kind}");
+            assert_eq!(read("logo.png").as_deref(), Some(logo), "{kind}");
+            for file in [".env.example", ".npmrc", "tests/fixtures/.env"] {
+                assert!(read(file).is_some(), "{kind}: {file}");
+            }
+            let log = fs::read_to_string(run.path().join(COPY_LOG)).unwrap_or_default();
+            let mut gone = vec![
+                (".env", "a secret-named file"),
+                ("certs/Server.PEM", "a secret-named file"),
+                ("broken.ts", "the secret check failed"),
+            ];
+            let mut removed = 2;
+            if kind.starts_with("Update map") {
+                assert_eq!(text("src/new.ts").as_deref(), Some(clean), "{kind}");
+                gone.extend(
+                    [".env.local", "tests/fixtures/.env.new", "sub/.npmrc"]
+                        .map(|file| (file, "a secret-named file")),
+                );
+                removed += 1;
+            }
+            for (file, why) in gone {
+                assert_eq!(read(file), None, "{kind}: {file}");
+                assert!(log.contains(&format!("\n{file}: {why}\n")), "{kind}: {log}");
+            }
+            if kind.contains("Law draft") {
+                assert_eq!(
+                    text(system_map::MAP_FILE).as_deref(),
+                    Some(r#"{"note":"[secret removed]"}"#),
+                    "{kind}"
+                );
+                removed += 1;
+            }
+            assert_eq!(
+                removed_in(run.path()),
+                [Removed {
+                    kind: "GitHub token".into(),
+                    count: removed
+                }],
+                "{kind}"
+            );
+            assert_eq!(
+                studio_test_support::holding(run.path(), &token),
+                Vec::<PathBuf>::new(),
+                "{kind}"
+            );
+        }
+    }
+
     // @law: run-copy-holds-no-outward-link
     #[test]
     fn every_kinds_copy_holds_no_link_and_names_what_it_left_out() {
@@ -473,27 +724,16 @@ mod tests {
         // Each kind's copy, and the links it names as left out: none for Back a law's clone, which keeps them as plain files.
         // The checkout's `abs` is the folder, as git checks the commit out.
         const AT: &[&str] = &["abs", "up", "inner"];
-        let kinds: [(&str, Copy, &[&str]); 5] = [
-            ("Micro-world", crate::micro_worlds::fill, AT),
-            ("Map text review", |r, c, f| fill(r, Files::At(c), f), AT),
-            (
-                "First map, Law draft at a commit",
-                |r, c, f| crate::map_draft::fill(r, Files::At(c), f, "{}"),
-                AT,
-            ),
-            (
-                "Update map, Law draft on the checkout",
-                |r, _, f| crate::map_draft::fill(r, Files::Checkout, f, "{}"),
-                // Where git checked links out as plain files (Git for Windows without the right to make links), it holds none.
-                if checked_out_links {
-                    &["up", "inner"]
-                } else {
-                    &[]
-                },
-            ),
-            ("Back a law", crate::back_a_law::clone, &[]),
-        ];
-        for (kind, copy, refused) in kinds {
+        let clone: Copy = |r, c, f| crate::back_a_law::clone(r, "HEAD", c, f);
+        // Where git checked links out as plain files (Git for Windows without the right to make links), it holds none.
+        let checkout: &[&str] = if checked_out_links {
+            &["up", "inner"]
+        } else {
+            &[]
+        };
+        let refused = [AT, AT, AT, checkout, &[]];
+        let kinds = COPIES.into_iter().chain([("Back a law", clone)]);
+        for ((kind, copy), refused) in kinds.zip(refused) {
             let run = tempfile::tempdir().unwrap();
             let folder = run.path().join("work");
             fs::create_dir(&folder).unwrap();

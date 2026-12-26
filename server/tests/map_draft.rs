@@ -35,6 +35,10 @@ const SKELETON: &str = r#"{"version":2,"extractors":["typescript-imports"],"part
   "actors":[],"links":[],"ignored":["vendor/"],"laws":[],
   "zones":[{"id":"y","name":"Y","caption":"B and C","purpose":"The two parts b and c."}]}"#;
 
+fn cleared(prompt: &str) -> studio_understanding::Cleared {
+    studio_understanding::Cleared::check(prompt).unwrap()
+}
+
 /// The stub harness: the run's key from its prompt, and a script that answers for that key.
 struct Stub {
     root: PathBuf,
@@ -1409,6 +1413,109 @@ fn a_flagged_part_is_redrafted_once_with_its_flag_and_the_person_can_undo_it_or_
     assert_eq!(bench.asked_of("redraft-c").len(), 1);
 }
 
+/// The token sits in a file of the group, and in each answer where a cut at its limit falls inside it.
+#[test]
+fn no_run_of_a_build_is_sent_a_secret_or_a_part_of_one() {
+    let bench = bench();
+    let token = studio_test_support::made_up_token();
+    write(
+        &bench.work,
+        "a/x.ts",
+        &format!("export const key = \"{token}\";\n"),
+    );
+    git(&bench.work, &["commit", "-qam", "key"]);
+    let mut text = wrote(&["a"]);
+    text["parts"]["a"]["purpose"] = format!("{}{token}", "x ".repeat(190)).into();
+    bench.answer("writer-a", &text);
+    bench.answer("redraft-a", &wrote(&["a"]));
+    let mut flagged = judged(&[("a", "contradicted")]);
+    flagged["items"][0]["why"] = format!("{}{token}", "y ".repeat(290)).into();
+    bench.answer("reviewer-a", &flagged);
+    bench.answer("writer-b", &wrote(&["b", "c"]));
+    bench.answer(
+        "reviewer-b",
+        &judged(&[("b", "supported"), ("c", "supported")]),
+    );
+    bench.answer(
+        "zones",
+        &zone_text("Serves b and c", &format!("{}{token}", "z-".repeat(115))),
+    );
+    bench.start();
+    bench.until(|view| view.ready);
+    let facts = bench.asked_of("writer-a")[0]["facts"].to_string();
+    assert!(facts.contains("[secret removed]"), "{facts}");
+    for key in ["redraft-a", "reviewer-zones"] {
+        assert_eq!(bench.asked_of(key).len(), 1, "{key}");
+    }
+    for asked in bench.asked() {
+        assert!(!asked.to_string().contains("ghp_"), "{asked}");
+    }
+    let saved = fs::read_to_string(bench.map_file()).unwrap();
+    assert!(!saved.contains("ghp_"), "{saved}");
+}
+
+#[test]
+fn a_build_the_check_fails_on_says_so() {
+    const NOT_SENT: &str = "Not sent: the secret check failed";
+    studio_understanding::fail_check_on("build-unchecked", studio_understanding::Fault::Error);
+    let bench = bench();
+    let skeleton = SKELETON.replace("Not yet described.", "build-unchecked");
+    let started = bench.drafts.start(&bench.project(), Some(skeleton), None);
+    assert_eq!(started.unwrap_err(), NOT_SENT);
+    assert!(bench.runner.runs(&bench.main()).runs.is_empty());
+
+    let mut text = wrote(&["a"]);
+    text["guesses"] = serde_json::json!(["build-unchecked"]);
+    bench.answer("writer-a", &text);
+    bench.answer("writer-b", &wrote(&["b", "c"]));
+    let mut verdicts = judged(&[("b", "supported"), ("c", "supported")]);
+    verdicts["note"] = "build-unchecked".into();
+    bench.answer("reviewer-b", &verdicts);
+    bench.start();
+    let failed = [GroupState::WriterFailed, GroupState::ReviewerFailed];
+    let view = bench.until(|view| (0..2).all(|at| view.groups[at].state == failed[at]));
+    for group in &view.groups[..2] {
+        assert_eq!(group.why.as_deref(), Some(NOT_SENT));
+    }
+}
+
+#[test]
+fn a_build_queued_before_the_check_shows_why_it_did_not_start_and_retry_works() {
+    let mut bench = bench();
+    // Another run holds the project's slot, as a First map build passes a pause.
+    bench.hold("writer-x");
+    let first = bench.runner.submit(Request {
+        kind: Kind::FirstMap,
+        project: bench.main(),
+        folder: bench.runner.new_folder().unwrap(),
+        prompt: cleared("Your parts: `x`"),
+        limits: Limits::of(Kind::FirstMap),
+        model: None,
+        units: None,
+        update: false,
+        subject: None,
+    });
+    bench.begin_build();
+    let runs = bench.root().join("runs");
+    assert_eq!(studio_test_support::queue_before_the_check(&runs), 2);
+    (bench.runner, bench.drafts, bench.changes) = open(bench.dir.path(), &bench.work);
+    let view = bench.view().unwrap();
+    for at in [0, 1] {
+        let group = &view.groups[at];
+        assert_eq!(group.state, GroupState::WriterFailed);
+        assert_eq!(
+            group.why.as_deref(),
+            Some("Not started: asked for before the update. Press again.")
+        );
+    }
+    bench.release("writer-x");
+    for at in [0, 1] {
+        bench.drafts.retry(&bench.project(), at).unwrap();
+    }
+    bench.until(|view| view.ready);
+    bench.runner.cancel(&first.unwrap()).ok();
+}
+
 /// The person's edit wins over a redraft in each state, and a redraft whose check is lost across a restart is set aside.
 #[test]
 fn an_edit_wins_over_a_redraft_and_one_whose_check_died_leaves_the_text_before_it() {
@@ -1669,7 +1776,7 @@ fn stop_mid_batch_frees_the_slot_and_saves_only_written_parts() {
             kind: Kind::FirstMap,
             project: main.clone(),
             folder: bench.runner.new_folder().unwrap(),
-            prompt: "later".into(),
+            prompt: cleared("later"),
             limits: Limits::of(Kind::FirstMap),
             model: None,
             units: None,
@@ -2043,7 +2150,7 @@ fn queue_laws(bench: &Bench) {
                 kind: Kind::LawDraft,
                 project: project.into(),
                 folder: bench.runner.new_folder().unwrap(),
-                prompt: "waiting".into(),
+                prompt: cleared("waiting"),
                 limits: Limits::of(Kind::LawDraft),
                 model: None,
                 units: None,
@@ -2482,7 +2589,7 @@ fn late_writer(bench: &Bench) -> mpsc::Receiver<()> {
                 kind: Kind::FirstMap,
                 project: bench.main(),
                 folder: bench.runner.new_folder().unwrap(),
-                prompt: "Your parts: `late`".into(),
+                prompt: cleared("Your parts: `late`"),
                 limits: Limits::of(Kind::FirstMap),
                 model: None,
                 units: None,

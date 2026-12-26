@@ -384,6 +384,62 @@ fn a_failing_page_is_rewritten_once_with_what_failed() {
     assert!(state.estimate.is_some(), "{state:?}");
 }
 
+// Unix only: its harness is a shell script that writes only when it finds no page.
+#[cfg(unix)]
+#[test]
+fn a_rewrite_gets_what_failed_and_the_page_with_no_part_of_a_secret() {
+    let token = studio_test_support::made_up_token();
+    let script = format!(
+        "[ -e .micro-world/template.html ] || {{ {}; }}; {COSTS}",
+        // The run's command keeps the script, so the token is in two pieces there.
+        writes(&token).replace("ghp_", "gh''p_")
+    );
+    let bench = bench(Run::Script(script), true);
+    // Its output says the page's text where a line's cut at 300 characters falls inside the token.
+    let build = "import pathlib, sys\nsys.exit('x ' * 145 + (pathlib.Path(sys.argv[1]) / 'template.html').read_text())\n";
+    fs::write(bench.dir.path().join("dsh-visual/scripts/build.py"), build).unwrap();
+    bench.explore();
+    let view = bench.settled("flow:turn");
+    assert_eq!(view.phase, Phase::Failed);
+    let runs = bench.runner.runs(&bench.project()).runs;
+    assert_eq!(runs.len(), 2, "one run and one rewrite");
+    let rewrite = bench.dir.path().join("runs").join(&runs[1].id);
+    let page = fs::read_to_string(rewrite.join("work/.micro-world/template.html")).unwrap();
+    assert_eq!(page, "[secret removed]");
+    for folder in [rewrite, bench.dir.path().join("data")] {
+        assert_eq!(
+            studio_test_support::holding(&folder, "ghp_"),
+            Vec::<PathBuf>::new()
+        );
+    }
+}
+
+#[test]
+fn a_topic_the_check_fails_on_starts_no_run_and_offers_no_prompt() {
+    studio_understanding::fail_check_on("topic-unchecked", studio_understanding::Fault::Error);
+    let bench = bench(Run::Writes(GOOD), true);
+    let topic = Topic {
+        text: "topic-unchecked".into(),
+        ..bench.turn()
+    };
+    let explored = bench.worlds.explore(&bench.project(), topic, &bench.head());
+    let line = Some("Not sent: the secret check failed".to_string());
+    assert_eq!(
+        explored,
+        Explored {
+            started: false,
+            line: line.clone(),
+            prompt: None,
+        }
+    );
+    let view = bench.settled("flow:turn");
+    assert_eq!(
+        (view.phase, view.line, view.prompt),
+        (Phase::Failed, line, None)
+    );
+    assert!(bench.runner.runs(&bench.project()).runs.is_empty());
+}
+
 #[test]
 fn a_page_that_fails_twice_falls_back_to_the_prompt_to_copy() {
     let bench = bench(Run::Writes(BAD), true);
@@ -567,6 +623,27 @@ fn a_host_check_plotkeeper_stopped_in_fails_with_why_at_the_next_start() {
             .contains("plotkeeper stopped"),
         "{view:?}"
     );
+}
+
+#[test]
+fn a_run_queued_before_the_check_shows_why_it_did_not_start_and_a_new_press_works() {
+    let bench = bench(Run::Writes(GOOD), true);
+    let runs = bench.dir.path().join("runs");
+    studio_test_support::pause_runs(&runs);
+    bench.runner.pick_up();
+    assert!(bench.explore().started);
+    assert_eq!(studio_test_support::queue_before_the_check(&runs), 1);
+    bench.runner.pick_up();
+    bench.worlds.pick_up();
+    let view = bench.settled("flow:turn");
+    assert_eq!(view.phase, Phase::Failed);
+    assert_eq!(
+        view.line.as_deref(),
+        Some("Not started: asked for before the update. Press again.")
+    );
+    bench.runner.resume();
+    assert!(bench.explore().started);
+    assert_eq!(bench.settled("flow:turn").phase, Phase::Ready);
 }
 
 #[test]

@@ -1,9 +1,9 @@
 //! Back a law (spec danielrispler/plotkeeper#378, ticket #398): a law on trust gets a background run that ends in a proven
 //! patch Daniel reviews on the map.
 //!
-//! - **The clone.** [`LawRuns::start`] clones the project's default branch (`git clone --local --no-hardlinks`, as last
-//!   fetched) into a new run's working folder, with no remote, and submits a [`Kind::BackLaw`] run whose prompt holds only
-//!   map text, the law's text and the part's paths. Daniel's repository is only read.
+//! - **The clone.** [`LawRuns::start`] clones the project's default branch (`git clone --no-local`, as last fetched), its
+//!   secret-named files left out, into a new run's working folder, with no remote, and submits a [`Kind::BackLaw`] run
+//!   whose prompt holds only map text, the law's text and the part's paths. Daniel's repository is only read.
 //! - **The agent** writes a test tagged `@law: <id>`, flips the law to `"backing": "check"`, stages both (the **test
 //!   patch**), then leaves the **plant**, a deliberate break of the law, unstaged.
 //! - **The proof.** When the run ends, plotkeeper reads both patches, holds the test patch to its scope (files under a
@@ -22,8 +22,10 @@
 use crate::{
     ci_laws,
     records::Notice,
+    run_copy,
     runner::{
-        Costs, End, Ended, HOME_READ_BACK, Kind, Limits, Request, Runner, private_tmp, shared_tmp,
+        self, Costs, End, Ended, HOME_READ_BACK, Kind, Limits, Request, Runner, private_tmp,
+        shared_tmp,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -37,6 +39,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use studio_hook::secrets::{Secret, secret_named};
 use studio_understanding::millis;
 use studio_workbench::run::{self, RunError, run_until, run_until_with_input};
 
@@ -359,6 +362,32 @@ struct Asked {
     guards: Option<u64>,
 }
 
+impl Asked {
+    /// What the run in `dir` was asked; none when it is no run of a law.
+    fn read(dir: &Path) -> Option<Asked> {
+        serde_json::from_slice(&fs::read(dir.join(ASKED)).ok()?).ok()
+    }
+
+    /// The patch of the run `id` that was asked this, with no proof yet.
+    fn patch(&self, id: &str, state: PatchState, line: Option<String>) -> LawPatch {
+        LawPatch {
+            id: id.into(),
+            project: self.project.clone(),
+            law: self.law.clone(),
+            state,
+            line,
+            at: millis(),
+            diff: None,
+            proof: None,
+            pr: None,
+            url: None,
+            text: self.new.as_ref().map(|new| new.text.clone()),
+            guards: self.guards,
+            cost: None,
+        }
+    }
+}
+
 /// What a run is asked to do: back a law on the map, or add a new one.
 enum Target {
     Back(String),
@@ -392,8 +421,13 @@ impl LawRuns {
             if ended.kind != Kind::BackLaw {
                 return;
             }
-            if let Some(laws) = me.upgrade() {
-                thread::spawn(move || laws.prove_run(ended));
+            let Some(laws) = me.upgrade() else {
+                return;
+            };
+            match laws.runner.not_started(&ended.id) {
+                // Told now, while the run's folder still says which law it was for.
+                Some(why) => laws.not_started(&ended, why),
+                None => drop(thread::spawn(move || laws.prove_run(ended))),
             }
         });
         laws
@@ -514,11 +548,28 @@ impl LawRuns {
             Target::Back(law) => (prompt(&source, &law)?, law, None),
             Target::New(new) => (new_prompt(&source, &new)?, new.id.clone(), Some(new)),
         };
+        // The proof compares the run's law with the text the run was given.
+        let new = new
+            .map(|new| {
+                let text = runner::cleared(&new.text)?.text().to_owned();
+                Ok::<_, String>(NewLaw { text, ..new })
+            })
+            .transpose();
+        let (prompt, new) = match runner::cleared(&prompt).and_then(|prompt| Ok((prompt, new?))) {
+            Ok(checked) => checked,
+            // No prompt to copy either: it did not pass the check.
+            Err(line) => {
+                return Ok(Started::Refused {
+                    line,
+                    prompt: String::new(),
+                });
+            }
+        };
         // A run that cannot start copies its prompt instead, as the runner's refusals do.
         let refuse = |line: String| {
             Ok(Started::Refused {
                 line,
-                prompt: prompt.clone(),
+                prompt: prompt.text().to_owned(),
             })
         };
         if let Err(line) = self.runner.require_sandbox(Kind::BackLaw) {
@@ -532,7 +583,7 @@ impl LawRuns {
         }
         let work = self.runner.new_folder()?;
         let dir = work.parent().unwrap_or(&work).to_path_buf();
-        let cloned = clone(repo, &commit, &work).and_then(|()| {
+        let cloned = clone(repo, &reference, &commit, &work).and_then(|()| {
             let asked = Asked {
                 project: project.into(),
                 law: law.clone(),
@@ -555,7 +606,7 @@ impl LawRuns {
             kind: Kind::BackLaw,
             project: project.into(),
             folder: work,
-            prompt,
+            prompt: prompt.clone(),
             limits: Limits::of(Kind::BackLaw),
             model: None,
             units: None,
@@ -761,6 +812,16 @@ impl LawRuns {
             .unwrap_or_else(|| studio_workbench::gh_path().into())
     }
 
+    /// The start dropped the queued run `ended`: its law shows `why`, as a rejection does.
+    fn not_started(&self, ended: &Ended, why: String) {
+        let Some(asked) = ended.folder.parent().and_then(Asked::read) else {
+            return;
+        };
+        let patch = asked.patch(&ended.id, PatchState::Rejected, Some(why));
+        self.shown().insert(ended.id.clone(), patch);
+        self.tell(&asked.project);
+    }
+
     /// Proves the patches of the back a law run that just ended, and keeps or rejects them; the clone goes either way.
     fn prove_run(&self, ended: Ended) {
         // Dismiss waits until the proof is done with the run's folder; a run already dismissed left nothing to prove.
@@ -770,10 +831,7 @@ impl LawRuns {
         let Some(dir) = ended.folder.parent() else {
             return;
         };
-        let Some(asked) = fs::read(dir.join(ASKED))
-            .ok()
-            .and_then(|text| serde_json::from_slice::<Asked>(&text).ok())
-        else {
+        let Some(asked) = Asked::read(dir) else {
             return;
         };
         // A run that failed left nothing to prove: its row says how it ended.
@@ -782,21 +840,7 @@ impl LawRuns {
             fs::remove_dir_all(&ended.folder).ok();
             return;
         }
-        let patch = |state, line| LawPatch {
-            id: ended.id.clone(),
-            project: asked.project.clone(),
-            law: asked.law.clone(),
-            state,
-            line,
-            at: millis(),
-            diff: None,
-            proof: None,
-            pr: None,
-            url: None,
-            text: asked.new.as_ref().map(|new| new.text.clone()),
-            guards: asked.guards,
-            cost: None,
-        };
+        let patch = |state, line| asked.patch(&ended.id, state, line);
         // The proof is written down as it starts, so a start after plotkeeper stopped in it says so.
         let folder = self.config.data.join(PATCHES);
         let file = folder.join(format!("{}.json", ended.id));
@@ -813,9 +857,14 @@ impl LawRuns {
                 let text = fs::read_to_string(&self.config.settings).unwrap_or_default();
                 let checks = crate::settings::run_settings_in(&text, &asked.project).checks;
                 let home = self.config.home.as_deref();
-                Sandbox::new(program, home, dir, &ended.folder, &self.config.data)
-                    .map_err(String::from)
-                    .and_then(|sandbox| prove(&sandbox, dir, &ended.folder, &asked, &checks))
+                let (data, clone) = (&self.config.data, &ended.folder);
+                // Read now: a worktree may have been added since the run started.
+                crate::switchboard::project_folders(Path::new(&asked.project))
+                    .and_then(|checkouts| {
+                        Sandbox::new(program, home, dir, clone, data, &checkouts)
+                            .map_err(String::from)
+                    })
+                    .and_then(|sandbox| prove(&sandbox, dir, clone, &asked, &checks))
             }
             None => Err("`srt` was not found, so the patch could not be proven".into()),
         };
@@ -954,14 +1003,17 @@ fn run_prompt(map: &serde_json::Value, on: &str, head: &str, first: [String; 2])
     )
 }
 
-/// Clones `repo` at `commit` into the empty folder `work`, with no remote: Daniel's repository is only read. A link is checked out
-/// as a plain file holding its target, so the clone holds no link outward, and no line ending is converted (#1290).
-pub(crate) fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String> {
-    let git = |dir: &Path, args: &[&str]| -> Result<(), String> {
-        run_until(run::git(dir).args(args), HOST_GIT_LIMIT)
-            .map(drop)
+/// Clones `repo` at `commit`, which its ref `reference` holds, into the empty folder `work`, with no remote: Daniel's repository is
+/// only read. The clone gets what branches and tags reach, never the whole object store, which also holds the saved diffs. A
+/// link is checked out as a plain file holding its target, so the clone holds no link outward, and no line ending is converted
+/// (#1290). The secret-named files stay out of the checkout.
+pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> Result<(), String> {
+    let git_given = |dir: &Path, args: &[&str], input: &str| -> Result<Vec<u8>, String> {
+        run_until_with_input(run::git(dir).args(args), input.as_bytes(), HOST_GIT_LIMIT)
+            .map(|out| out.stdout)
             .map_err(|e| e.to_string())
     };
+    let git = |dir: &Path, args: &[&str]| git_given(dir, args, "").map(drop);
     let (Some(from), Some(into)) = (repo.to_str(), work.to_str()) else {
         return Err("the path is not text".into());
     };
@@ -977,13 +1029,15 @@ pub(crate) fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String
             "core.symlinks=false",
             "--config",
             "core.autocrlf=false",
-            "--local",
-            "--no-hardlinks",
+            "--no-local",
             "--no-checkout",
             &from,
             into,
         ],
     )?;
+    // `origin/main` is no branch of `repo`, so the clone lacks what it is ahead of the local one by.
+    let full = crate::map::git(repo, &["rev-parse", "--symbolic-full-name", reference])?;
+    git(work, &["fetch", "-q", "origin", &full])?;
     // The committed bytes: `info/attributes` outranks every `.gitattributes`, so no line-ending or encoding conversion or `ident`
     // rewrites a file. A filter driver the host's own config defines (git-lfs's) still runs, as it did before; one the commit
     // names and no config defines does nothing.
@@ -993,8 +1047,38 @@ pub(crate) fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String
         .map_or(Ok(()), fs::create_dir_all)
         .and_then(|()| fs::write(&attributes, "* -text -ident -working-tree-encoding\n"))
         .map_err(|e| format!("the clone's attributes: {e}"))?;
+    let listed = git_given(work, &["ls-tree", "-r", "-z", "--name-only", commit], "")?;
+    let secret: Vec<(String, &str)> = String::from_utf8_lossy(&listed)
+        .split_terminator('\0')
+        .filter(|path| secret_named(path) == Some(Secret::Always))
+        .map(|path| (path.to_owned(), run_copy::SECRET_NAMED))
+        .collect();
+    if !secret.is_empty() {
+        let mut patterns = String::from("/*\n");
+        for (path, _) in &secret {
+            writeln!(patterns, "!/{}", exact_pattern(path)).ok();
+        }
+        let sparse = ["sparse-checkout", "set", "--no-cone", "--stdin"];
+        git_given(work, &sparse, &patterns)?;
+    }
     git(work, &["checkout", "-q", "--detach", commit])?;
+    run_copy::log_left_out(work.parent().unwrap_or(work), &secret)?;
     git(work, &["remote", "remove", "origin"])
+}
+
+/// `path` as a gitignore pattern that matches it alone. A line can't hold a line end, so `?` stands for one, and
+/// `*` for the bytes of a name that is no UTF-8.
+fn exact_pattern(path: &str) -> String {
+    let mut pattern = String::with_capacity(path.len());
+    for c in path.chars() {
+        match c {
+            '\n' => pattern.push('?'),
+            char::REPLACEMENT_CHARACTER => pattern.push('*'),
+            '\\' | '*' | '?' | '[' | ' ' => pattern.extend(['\\', c]),
+            c => pattern.push(c),
+        }
+    }
+    pattern
 }
 
 /// Runs git in Daniel's repository or the temporary worktree, on the host: never his hooks, which could run the new test
@@ -1275,6 +1359,51 @@ pub fn patch_paths(patch: &str) -> Result<Vec<String>, String> {
     Ok(paths)
 }
 
+/// The settings of the `srt` a proof in `clone` runs in, its temp folder `tmp`: it may read neither plotkeeper's data folder
+/// `data`, nor the credential folders of `home`, nor the project's `checkouts`.
+pub fn proof_settings(
+    home: &Path,
+    data: &Path,
+    clone: &Path,
+    tmp: &Path,
+    checkouts: &[PathBuf],
+) -> serde_json::Value {
+    let mut deny = vec![data.to_path_buf()];
+    deny.extend(
+        [
+            ".claude",
+            ".claude.json",
+            ".ssh",
+            ".aws",
+            ".config/gh",
+            ".npmrc",
+            ".netrc",
+            ".cargo/credentials.toml",
+            ".gnupg",
+            ".kube",
+        ]
+        .map(|each| home.join(each)),
+    );
+    deny.extend(checkouts.iter().cloned());
+    let mut settings = serde_json::json!({
+        "network": { "allowedDomains": [], "deniedDomains": [], "allowLocalBinding": true },
+        "filesystem": { "denyRead": deny, "allowWrite": [clone, tmp], "denyWrite": shared_tmp() },
+    });
+    // As for a run (`runner::sandbox_settings`): on Linux a denied file is a bind a rename uncovers (#1306), so the
+    // whole home folder is denied and the clone and the toolchains are read back (#1312).
+    if cfg!(target_os = "linux")
+        && let Some(deny) = settings["filesystem"]["denyRead"].as_array_mut()
+    {
+        deny.insert(1, home.to_string_lossy().into());
+    }
+    if runner::reads_back(clone, checkouts) {
+        let mut back = vec![clone.to_path_buf()];
+        back.extend(HOME_READ_BACK.map(|path| home.join(path)));
+        settings["filesystem"]["allowRead"] = serde_json::json!(back);
+    }
+    settings
+}
+
 /// The host-side sandbox a proof runs each command in: `srt` with no network, loopback open, writes only to the clone and
 /// a private temp folder, never to Claude Code's shared temp folder ([`shared_tmp`]), and none of the folders a run may
 /// not read.
@@ -1301,39 +1430,11 @@ impl Sandbox {
         dir: &Path,
         clone: &Path,
         data: &Path,
+        checkouts: &[PathBuf],
     ) -> Result<Sandbox, LawError> {
         let tmp = private_tmp(clone);
         let home = home.ok_or(LawError::NoHome)?;
-        let mut deny = vec![data.to_path_buf()];
-        deny.extend(
-            [
-                ".claude",
-                ".claude.json",
-                ".ssh",
-                ".aws",
-                ".config/gh",
-                ".npmrc",
-                ".netrc",
-                ".cargo/credentials.toml",
-                ".gnupg",
-                ".kube",
-            ]
-            .map(|each| home.join(each)),
-        );
-        let mut settings = serde_json::json!({
-            "network": { "allowedDomains": [], "deniedDomains": [], "allowLocalBinding": true },
-            "filesystem": { "denyRead": deny, "allowWrite": [clone, &tmp], "denyWrite": shared_tmp() },
-        });
-        // As for a run (`runner::sandbox_settings`): on Linux a denied file is a bind a rename uncovers (#1306), so the
-        // whole home folder is denied and the clone and the toolchains are read back (#1312).
-        if cfg!(target_os = "linux") {
-            if let Some(deny) = settings["filesystem"]["denyRead"].as_array_mut() {
-                deny.insert(1, home.to_string_lossy().into());
-            }
-            let mut back = vec![clone.to_path_buf()];
-            back.extend(HOME_READ_BACK.map(|path| home.join(path)));
-            settings["filesystem"]["allowRead"] = serde_json::json!(back);
-        }
+        let settings = proof_settings(home, data, clone, &tmp, checkouts);
         let file = dir.join("srt.json");
         if let Err(error) = fs::write(&file, settings.to_string()) {
             return Err(LawError::Settings { file, error });
