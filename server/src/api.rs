@@ -83,7 +83,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
     let arc = app;
     let app = &**app;
     match name {
-        "sessions" => out(crate::sessions(app)),
+        "sessions" => Ok(crate::sessions(app)),
         "select" => out(crate::select(app, arg(a, "id")?)),
         "open" => out(crate::open(app, arg(a, "agent_id")?)),
         "selected" => out(crate::selected(app)),

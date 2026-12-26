@@ -6,13 +6,15 @@ use crate::risk::RiskView;
 use crate::ruled_out::SessionNotes;
 use crate::{Card, DesignLine, OpenItem, PartLine, Quiz, Round, RoundStatus, TurnSummary};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
 };
 use studio_core::{
-    Answered, CardRequest, Decision, LiveFacts, Session, Step, Studio, SummaryRequest, answered,
+    Answered, CardRequest, Decision, LiveFacts, Session, Step, Stopped, Studio, SummaryRequest,
+    answered,
 };
 
 /// A card in the store, with the change it explains and its base, and its record: when it was added,
@@ -208,12 +210,57 @@ pub struct Guess {
     pub at: u64,
 }
 
-/// A session list row: the session, and what its row says (`CardStore::line`).
-#[derive(Clone, Debug, Serialize)]
+/// A session list row before the card store's part of its line, which `CardStore::row` adds: read from the session while
+/// the core is locked, so that the store is locked only once the core is free.
 pub struct Row {
-    #[serde(flatten)]
-    pub session: Session,
-    pub line: String,
+    /// The session as the page gets it, which leaves its steps out.
+    session: Value,
+    id: String,
+    /// Its latest `Stop`, which the store may have a card or a brief for; `None` while the session needs Daniel.
+    stopped: Option<Stopped>,
+    /// What the row says when the store and `stopped` have nothing.
+    line: String,
+}
+
+impl Row {
+    /// `session`'s row at `now`, in Unix milliseconds (danielrispler/Falinks#410, decision 27): while it needs Daniel, who
+    /// asks and for how long; once its turn is over, the stopped line; after a wake-up with no step since, which worker
+    /// returned; else its last step, else "No step yet".
+    pub fn of(session: &Session, landed: bool, now: u64) -> Self {
+        let step = match &session.agent.last_step {
+            Some(Step {
+                tool,
+                detail: Some(detail),
+                ..
+            }) => format!("{tool} {detail}"),
+            Some(step) => step.tool.clone(),
+            None => "No step yet".into(),
+        };
+        let line = match &session.asker {
+            Some(asker) => {
+                let minutes = now.saturating_sub(asker.since) / 60_000;
+                let waited = if minutes < 60 {
+                    format!("{minutes}m")
+                } else {
+                    format!("{}h", minutes / 60)
+                };
+                let who = match &asker.agent {
+                    None => step,
+                    Some(id) => format!("{} asks", session.agent_name(id)),
+                };
+                format!("{who} · {waited}")
+            }
+            None => session.returned.clone().unwrap_or(step),
+        };
+        let mut wire = serde_json::to_value(session).expect("a session serializes");
+        wire["landed"] = landed.into();
+        Row {
+            session: wire,
+            id: session.agent.id.clone(),
+            stopped: (session.stopped.clone()).filter(|_| session.asker.is_none()),
+            line,
+        }
+    }
 }
 
 /// A session's or a worker's brief: its Goal, which a model writes from Daniel's prompts
@@ -448,50 +495,24 @@ impl CardStore {
         }
     }
 
-    /// What `session`'s row says at `now`, in Unix milliseconds (danielrispler/Falinks#410, decision 27): while it needs
-    /// Daniel, who asks and for how long; once its turn is over, the stopped line; after a wake-up
-    /// with no step since, which worker returned; else its last step, else "No step yet".
-    pub fn line(&self, session: &Session, now: u64) -> String {
-        let step = match &session.agent.last_step {
-            Some(Step {
-                tool,
-                detail: Some(detail),
-                ..
-            }) => format!("{tool} {detail}"),
-            Some(step) => step.tool.clone(),
-            None => "No step yet".into(),
-        };
-        if let Some(asker) = &session.asker {
-            let minutes = now.saturating_sub(asker.since) / 60_000;
-            let waited = if minutes < 60 {
-                format!("{minutes}m")
-            } else {
-                format!("{}h", minutes / 60)
-            };
-            let who = match &asker.agent {
-                None => step,
-                Some(id) => format!("{} asks", session.agent_name(id)),
-            };
-            return format!("{who} · {waited}");
-        }
-        self.stopped_line(session)
-            .or_else(|| session.returned.clone())
-            .unwrap_or(step)
+    /// `row` as the page gets it: the session's fields, and its `line` (`Row::of`).
+    pub fn row(&self, row: Row) -> Value {
+        let stopped = row.stopped.and_then(|s| self.stopped_line(&row.id, &s));
+        let mut session = row.session;
+        session["line"] = stopped.unwrap_or(row.line).into();
+        session
     }
 
-    /// What `session`'s row says while its turn is over (danielrispler/Falinks#369, decision 19): the summary of the card
-    /// on its `Stop`; the first line of the agent's last message until that card arrives; the brief's
-    /// latest line when the `Stop` requested no card. `None` in a turn.
-    fn stopped_line(&self, session: &Session) -> Option<String> {
-        let stopped = session.stopped.as_ref()?;
+    /// What session `id`'s row says while its turn is over, by `stopped` (danielrispler/Falinks#369, decision 19): the
+    /// summary of the card on its `Stop`; the first line of the agent's last message until that card arrives; the brief's
+    /// latest line when the `Stop` requested no card.
+    fn stopped_line(&self, id: &str, stopped: &Stopped) -> Option<String> {
         let card = self
             .cards
             .iter()
             .find(|kept| kept.request.id == stopped.card);
         let summary = card.map(|kept| kept.card.summary.clone());
-        let brief = self
-            .brief(&session.agent.id)
-            .and_then(|b| b.text.lines().last());
+        let brief = self.brief(id).and_then(|b| b.text.lines().last());
         let pending = stopped.requested.then(|| stopped.message.clone()).flatten();
         let latest = pending.or(brief.map(Into::into));
         summary

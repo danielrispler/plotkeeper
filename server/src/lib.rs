@@ -8,7 +8,7 @@
 //! Workbench-only commands (terminals, projects, worktrees, skills, usage, restart) stay in the shell.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     io::{self, Write},
     path::{Path, PathBuf},
     sync::{

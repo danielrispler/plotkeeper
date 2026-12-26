@@ -61,7 +61,6 @@ impl Sent {
             self.projects = Some(projects);
         }
         let list = sessions(app);
-        let list = serde_json::to_value(list).expect("sessions serialize");
         if self.list.as_ref() != Some(&list) {
             app.events.emit("sessions", list.clone());
             self.list = Some(list);
@@ -183,8 +182,7 @@ impl ServerEffects {
 impl Effects for ServerEffects {
     fn list(&self) {
         if let Some(app) = self.app() {
-            app.events
-                .emit("sessions", serde_json::to_value(sessions(&app)).unwrap());
+            app.events.emit("sessions", sessions(&app));
         }
     }
 
