@@ -205,7 +205,7 @@ plotkeeper building a repository's first system map: a free scan, whose map show
 What the free scan spends cutting a repository into parts (#1403): split up to a target of 15 parts by size, keeping an example folder whole, gather the one-file folders above it, never pass a ceiling of 28. Its units are the declared boundaries, each top-level folder's code and the root's code.
 
 **Declared boundary**:
-A part a workspace manifest or a Go `main` folder declares: each keeps a part, splits only after other folders of similar size (it counts half its size), and gathers last.
+A part a workspace manifest, a Go `main` folder or a .NET project's folder declares: each keeps a part, splits only after other folders of similar size (it counts half its size), and gathers last.
 
 **Remainder**:
 A part made of what is left in a folder after its subfolders took parts; it keeps the folder's name ("chery-graph").

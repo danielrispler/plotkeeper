@@ -64,7 +64,8 @@ pub enum CheckResult {
     NotCounted,
 }
 
-/// A turn summary in the store (danielrispler/Falinks#526), with the turn it is on and when it arrived.
+/// A turn summary in the store (danielrispler/Falinks#526), with the turn it is on and when it arrived. One stored before #1546 also
+/// holds the turn's diff as `hunk`, which is not read, so the file's next write drops it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StoredSummary {
     pub request: SummaryRequest,
@@ -74,10 +75,6 @@ pub struct StoredSummary {
     /// its taps on the card.
     #[serde(default)]
     pub taps: Vec<QuizTap>,
-    /// The turn's hunks as the writer read them (danielrispler/plotkeeper#129), which its retest is written from; empty
-    /// before they were kept, and for a turn with no facts.
-    #[serde(default)]
-    pub hunk: String,
     /// The self-test's arm (danielrispler/plotkeeper#130), kept only on a turn with a Quiz that was written while the test ran;
     /// `None` is quiz-first.
     #[serde(default)]
@@ -583,15 +580,11 @@ impl CardStore {
         summary: TurnSummary,
         at: u64,
     ) -> io::Result<()> {
-        let hunk = (request.facts.files.iter())
-            .map(|f| format!("--- {}\n{}", f.file.path, f.hunk))
-            .collect();
         self.summaries.push(StoredSummary {
             request,
             summary,
             added_at: at,
             taps: Vec::new(),
-            hunk,
             arm: None,
         });
         self.revision += 1;
