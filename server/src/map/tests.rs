@@ -1362,6 +1362,22 @@ fn a_walk_that_another_one_overtook_goes_on_from_there_to_the_tip() {
 }
 
 #[test]
+fn a_last_walked_commit_that_was_rewritten_away_and_pruned_does_not_stop_the_mist() {
+    let rig = Landing::new();
+    rig.commit("Local", &[("a/x", "2")]);
+    assert_eq!(misted(&rig.settled()), ["a"]);
+    git(&rig.dir, &["commit", "-q", "--amend", "-m", "Reworded"]);
+    git(&rig.dir, &["reflog", "expire", "--expire=now", "--all"]);
+    git(&rig.dir, &["gc", "-q", "--prune=now"]);
+    // As with no common ancestor: the mark goes to the tip, and what lands after it mists.
+    let after = rig.settled();
+    assert_eq!(after["landed_check"], serde_json::Value::Null);
+    assert_eq!(rig.processed(), Some(head(&rig.dir)));
+    rig.commit("Next", &[("b/x", "2")]);
+    assert_eq!(misted(&rig.settled()), ["a", "b"]);
+}
+
+#[test]
 fn a_check_that_another_walk_passed_does_not_go_back_to_the_tip_it_read() {
     let rig = Landing::new();
     rig.land(2, "a");
@@ -1375,8 +1391,10 @@ fn a_check_that_another_walk_passed_does_not_go_back_to_the_tip_it_read() {
     })
     .unwrap();
     std::fs::remove_file(held).unwrap();
-    assert_eq!(misted(&rig.settled()), [""; 0], "it came back");
+    rig.until("the end of the check", || rig.told() == 1);
+    // Before any read, whose own check would put a mark that went back right again.
     assert_eq!(rig.processed(), Some(head(&rig.dir)));
+    assert_eq!(misted(&rig.settled()), [""; 0], "it came back");
 }
 
 #[test]
@@ -1436,8 +1454,24 @@ fn a_failed_check_starts_again_only_by_a_fetch_a_new_tip_or_the_end_of_a_turn() 
     }
 }
 
+/// The lines logged as a warning or worse.
+struct Logged(Mutex<Vec<String>>);
+
+impl log::Log for Logged {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        crate::logged(metadata)
+    }
+    fn log(&self, record: &log::Record) {
+        self.0.lock().unwrap().push(record.args().to_string());
+    }
+    fn flush(&self) {}
+}
+
 #[test]
 fn a_git_that_fails_while_map_changes_are_read_fails_the_check() {
+    static LOGGED: Logged = Logged(Mutex::new(Vec::new()));
+    log::set_logger(&LOGGED).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
     for listing_fails in [false, true] {
         let rig = Landing::new();
         rig.land(2, "a");
@@ -1467,6 +1501,13 @@ fn a_git_that_fails_while_map_changes_are_read_fails_the_check() {
             assert_eq!(failed["landed_check"]["means"], means);
             assert_eq!(misted(&failed), ["a"]);
         }
+        // The log says all that Why? does.
+        let said = rig.read(false)["landed_check"].clone();
+        let logged = std::mem::take(&mut *LOGGED.0.lock().unwrap()).join("\n");
+        for words in ["means", "why", "fix", "command"] {
+            let words = said[words].as_str().unwrap();
+            assert!(logged.contains(words), "not in the log: {words}: {logged}");
+        }
         restore();
         assert_eq!(rig.read(true)["landed_check"]["state"], "checking");
         let after = rig.settled();
@@ -1478,6 +1519,43 @@ fn a_git_that_fails_while_map_changes_are_read_fails_the_check() {
             .map(|p| p["pr"].clone())
             .collect();
         assert_eq!(prs, [3, 2]);
+    }
+}
+
+#[test]
+fn a_check_whose_result_cannot_be_saved_fails_until_it_can_be() {
+    for changes in [false, true] {
+        let rig = Landing::new();
+        let file = if changes {
+            rig.home.path().join(crate::ratify::CHANGES_FILE)
+        } else {
+            crate::ratify::file().unwrap()
+        };
+        // A folder in the file's place makes the write fail on every system.
+        if file.exists() {
+            std::fs::remove_file(&file).unwrap();
+        }
+        std::fs::create_dir(&file).unwrap();
+        rig.land(2, "a");
+        assert_eq!(rig.read(false)["landed_check"]["state"], "checking");
+        for _ in 0..3 {
+            let failed = rig.settled();
+            let said = &failed["landed_check"];
+            assert_eq!(said["state"], "failed", "{file:?}");
+            let means = "The map works and its mist is up to date. Map changes that wait for your decision may be missing.";
+            assert_eq!(said["means"], means);
+            let why = said["why"].as_str().unwrap();
+            assert!(why.starts_with("plotkeeper could not save what it found: "));
+            assert_eq!(misted(&failed), ["a"]);
+        }
+        assert_eq!(rig.told(), 1, "{file:?}: a plain read started a check");
+        std::fs::remove_dir(&file).unwrap();
+        assert_eq!(rig.read(true)["landed_check"]["state"], "checking");
+        let after = rig.settled();
+        assert_eq!(after["landed_check"], serde_json::Value::Null);
+        let waits = serde_json::json!([{ "pr": 2, "kind": "law", "id": "l" }]);
+        assert_eq!(after["ratify"], waits);
+        assert!(file.is_file(), "{file:?}");
     }
 }
 
@@ -1540,7 +1618,12 @@ fn a_check_that_ends_while_the_map_is_read_is_not_started_again_by_that_read() {
         }
         // The next read is of the newer tip, and says the same.
         assert_eq!(rig.read(false)["landed_check"], *said, "{case}");
-        assert_eq!(rig.walks(), 1, "{case}: a check was started");
+        // A check of what another one walked lists nothing, but it tells the page.
+        assert_eq!(
+            (rig.walks(), rig.told()),
+            (1, 0),
+            "{case}: a check was started"
+        );
     }
 }
 
@@ -1969,6 +2052,14 @@ fn a_failed_checks_words_name_what_happened_and_what_to_do() {
             "Git could not read 1a2b3c4: fatal: bad object 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
             again,
             Some(r"git show 1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d 'x;$(touch it)'\'''"),
+        ),
+        // `origin/HEAD` names a branch that is gone; git ends its message with how to call it.
+        (
+            whole,
+            checked_git(whole, "origin/main", &["rev-parse", "origin/main"]).unwrap_err(),
+            "Git could not read origin/main: fatal: ambiguous argument 'origin/main': unknown revision or path not in the working tree.",
+            again,
+            Some("git rev-parse origin/main"),
         ),
         (
             whole,

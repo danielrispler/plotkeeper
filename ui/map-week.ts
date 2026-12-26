@@ -96,6 +96,7 @@ function startButton({ part, label }: { part: Part; label: string }, says: (part
 /** The week line under a build's head: this week's summary, then Start with, whose hint `says` and `press` opens. */
 export function drawWeekHead(parts: readonly Part[], week: MapWeek | null, next: MapState["next"], says: (part: Part) => string, press: (part: Part) => void) {
   pressStart = press;
+  hideWhy();
   const line = element("map-week");
   line.setAttribute("aria-live", "polite");
   const starting = startWith(parts, week?.start, next);
@@ -109,25 +110,28 @@ export function drawWeekHead(parts: readonly Part[], week: MapWeek | null, next:
   patch(line, nodes);
 }
 
-// What the row's buttons do as last drawn, since `patch` keeps the first draw's, and the project whose failed check was said aloud already.
+// What the row's buttons do as last drawn, since `patch` keeps the first draw's, the project whose failed check was said aloud already, and this
+// week's words as last drawn.
 let checkAgain: () => void;
 let command = "";
 let told: string | null = null;
+let weekWords = "";
 const failedWords = "Could not check what landed, so newer changes may be missing.";
 
 /**
  * The live map's row (#1685), of one height whatever it says: the check of what landed while it runs or after it failed, else this week's
- * summary and Start with. `again` reads the map with a new check. A failure is said aloud once, and once more after a Try again.
+ * summary and Start with. `again` reads the map with a new check. A failure is said aloud once, and again only when it fails after a Try again
+ * or a check that ended well.
  */
 export function drawMapRow(state: MapState, parts: readonly Part[], week: MapWeek | null, says: (part: Part) => string, press: (part: Part) => void, again: () => void) {
   pressStart = press;
   checkAgain = again;
   const line = element("map-week"), why = element("map-check-why");
-  // The row's words change by themselves: only a failed check is said aloud, below.
-  line.setAttribute("aria-live", "off");
   line.hidden = false;
   const check = state.landed_check;
   const nodes: Node[] = [];
+  // This week's words are said aloud when they change, not when they come back after a check. The running check's never are, a failed one's once, below.
+  let live = "off";
   const say = (words: string, full = words) => nodes.push(hint(keyed(text("span", words, "week-words"), "week-words"), full));
   if (check?.state === "checking") say("Checking what landed…");
   else if (check?.state === "failed") {
@@ -145,13 +149,17 @@ export function drawMapRow(state: MapState, parts: readonly Part[], week: MapWee
     const summary = summaryOf(week ?? {});
     if (summary) say(starting ? `${summary}.` : summary, starting ? `${summary}. ${starting.label}` : summary);
     else if (week && !starting) say("Nothing changed this week");
+    const words = [summary, starting?.label].filter(Boolean).join();
+    if (words && (words !== weekWords || line.getAttribute("aria-live") === "polite")) live = "polite";
+    weekWords = words;
     if (summary && starting) nodes.push(document.createTextNode(" "));
     if (starting) nodes.push(cut(startButton(starting, says)));
   }
   const now = document.activeElement;
   const held = line.contains(now) || why.contains(now);
   if (check?.state === "failed") drawWhy(why, check);
-  else if (why.matches(":popover-open")) why.hidePopover();
+  else hideWhy();
+  line.setAttribute("aria-live", live);
   patch(line, nodes);
   // The button that was pressed may be gone: the focus stays in the row.
   if (held && !line.contains(document.activeElement) && !why.contains(document.activeElement)) line.focus({ preventScroll: true });
@@ -161,9 +169,13 @@ export function drawMapRow(state: MapState, parts: readonly Part[], week: MapWee
   } else if (!check) told = null;
 }
 
-/** A past commit and Timeline mode have no row. */
+/** A project with no map, a past commit and Timeline mode have no row. */
 export function hideMapRow() {
   element("map-week").hidden = true;
+  hideWhy();
+}
+
+function hideWhy() {
   const why = element("map-check-why");
   if (why.matches(":popover-open")) why.hidePopover();
 }

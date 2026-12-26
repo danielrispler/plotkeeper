@@ -674,7 +674,7 @@ pub fn rows(
 // ---------------------------------------------------------------------------------------------------------------
 // The map's changes in git.
 
-use crate::map::{CheckFailed, Refs, checked_git, default_ref, git, is_shallow};
+use crate::map::{CheckFailed, Refs, checked_git, compared_with, default_ref, git};
 use studio_workbench::run::RunError;
 
 /// An item the part sheet says is not yet ratified.
@@ -693,8 +693,8 @@ fn pr_of(subject: &str) -> Option<u64> {
 
 pub(crate) struct Landed {
     pub(crate) commit: String,
-    /// Its first parent; none for a root commit, and for the oldest one a shallow clone has.
-    parent: Option<String>,
+    /// Its first parent; empty for a root commit, and for the oldest one a shallow clone has.
+    first_parent: String,
     pub(crate) at: u64,
     pub(crate) pr: Option<u64>,
 }
@@ -734,9 +734,7 @@ fn checked_first_parents(
             let mut parts = line.splitn(4, '\t');
             Some(Landed {
                 commit: parts.next()?.into(),
-                parent: (parts.next()?.split(' ').next())
-                    .filter(|parent| !parent.is_empty())
-                    .map(String::from),
+                first_parent: parts.next()?.split(' ').next()?.into(),
                 at: parts.next()?.parse().ok()?,
                 pr: number(parts.next()?),
             })
@@ -877,17 +875,30 @@ impl ChangesCache {
         }
     }
 
-    /// Writes the file when a lookup added an entry since the last save, atomically. A failed write is logged, and tried again
-    /// after the next entry.
+    /// [`ChangesCache::write`], for a caller that goes on without it: a failed write is logged.
+    pub(crate) fn save(&self) {
+        if let Err(why) = self.write() {
+            log::warn!("ratify: keep the landed commits' changes: {why}");
+        }
+    }
+
+    /// Whether the file has every entry.
+    fn is_saved(&self) -> bool {
+        self.file.is_none() || !self.known.lock().unwrap().added
+    }
+
+    /// Writes the file when a lookup added an entry since the last write that worked, atomically.
     #[allow(
         clippy::significant_drop_tightening,
         reason = "the file is written under the lock, so two saves never write an older set over a newer one"
     )]
-    pub(crate) fn save(&self) {
-        let Some(file) = &self.file else { return };
+    fn write(&self) -> Result<(), String> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
         let mut known = self.known.lock().unwrap();
         if !known.added {
-            return;
+            return Ok(());
         }
         let mut stored = StoredChanges::default();
         for ((repo, commit), items) in &known.entries {
@@ -904,10 +915,9 @@ impl ChangesCache {
                 .or_default()
                 .insert(commit.clone(), items);
         }
-        match crate::json_file::write_json(file, CHANGES_FILE, &stored) {
-            Ok(()) => known.added = false,
-            Err(why) => log::warn!("ratify: keep the landed commits' changes: {why}"),
-        }
+        crate::json_file::write_json(file, CHANGES_FILE, &stored)?;
+        known.added = false;
+        Ok(())
     }
 
     /// Whether `key` is kept, for the tests.
@@ -1005,7 +1015,7 @@ fn waiting(repo: &Path, refs: &Refs, project: &Project) -> Result<Vec<Landed>, C
 
 /// The items not yet ratified, for the part sheet: those marked so by hand, and the map changes of the PRs that landed on the default
 /// branch after the project's first run and have no record. It reads no commit's map: whether every such commit's changes are known
-/// comes with it, and [`read_changes`] reads the others.
+/// and saved comes with it, and [`read_changes`] reads the others.
 pub(crate) fn pending(
     cache: &ChangesCache,
     repo: &Path,
@@ -1034,7 +1044,7 @@ pub(crate) fn pending(
     let Ok(waiting) = waiting(repo, refs, project) else {
         return (found, false);
     };
-    let mut known = true;
+    let mut known = cache.is_saved();
     for landed in waiting {
         let Some(pr) = landed.pr else { continue };
         let Some(changes) = cache.get(&(repo.display().to_string(), landed.commit)) else {
@@ -1051,7 +1061,8 @@ pub(crate) fn pending(
     (found, known)
 }
 
-/// Reads the map changes [`pending`] does not know yet, up to the first git that does not answer; what was read before it is kept.
+/// Reads the map changes [`pending`] does not know yet, up to the first git that does not answer; what was read before it is kept. What
+/// cannot be saved fails it too.
 pub(crate) fn read_changes(
     cache: &ChangesCache,
     repo: &Path,
@@ -1065,18 +1076,16 @@ pub(crate) fn read_changes(
             if cache.get(&key).is_some() {
                 return Ok(());
             }
-            let old = match &landed.parent {
-                Some(parent) => checked_map_at(repo, parent)?,
-                // The history a shallow clone lacks is not "no map before": git fails on what is missing.
-                None if is_shallow(repo) => checked_map_at(repo, &format!("{}^", landed.commit))?,
+            let old = match compared_with(repo, &landed.commit, &landed.first_parent) {
+                Some(parent) => checked_map_at(repo, &parent)?,
                 None => None,
             };
             let new = checked_map_at(repo, &landed.commit)?;
             cache.insert(key, map_items(old.as_deref(), new.as_deref()));
             Ok(())
         });
-    cache.save();
-    read
+    let saved = cache.write();
+    read.and(saved.map_err(CheckFailed::Save))
 }
 
 /// What a PR's head says of its map, stored with its brief.

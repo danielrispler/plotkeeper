@@ -2227,8 +2227,9 @@ export const mapWeekLive = (mode: "sessions" | "git" | "quiet"): Fixture => {
 
 /**
  * The live map's row (#1685): the check of what landed while it runs and after it failed, this week's words, Start with, and the two chips that
- * come late. At three widths nothing under it or beside it moves, its buttons and chips stay whole, and a failure is said aloud once. Try again
- * asks for a new check and keeps the focus in the row; Why? says the server's words, and Esc gives it the focus back.
+ * come late. At three widths nothing under it or beside it moves, its buttons and chips stay whole, a failure is said aloud once, and so is this
+ * week when it changes, the running check never. Try again asks for a new check and keeps the focus in the row; Why? says the server's words, Esc
+ * gives it the focus back, and it goes with the map.
  */
 export const mapLandedRow = (): Fixture => {
   const calm = mapState();
@@ -2257,6 +2258,11 @@ export const mapLandedRow = (): Fixture => {
       const live = target.closest?.("[role=status], [aria-live=polite]");
       if (live && live.textContent === ${JSON.stringify(words)}) spoken.push(live.className);
     })).observe(document.body, { childList: true, subtree: true });
+    // What the row itself says aloud.
+    const heard = [];
+    new MutationObserver(() => { if (line.closest("[aria-live]").getAttribute("aria-live") === "polite") heard.push(line.textContent); })
+      .observe(line, { childList: true, characterData: true, subtree: true });
+    const week = ${JSON.stringify(states.slice(3, 5).map(([, , , says, buttons]) => [says, ...buttons].filter(Boolean).join(" ")))};
     const boxes = () => Object.fromEntries([...document.querySelectorAll("#map-body .plate, .map-head > button, .map-canvas")].filter((node) => node.checkVisibility())
       .map((node) => [node.dataset.id ?? (node.id || "the canvas"), node.getBoundingClientRect()]));
     const still = (before, when) => {
@@ -2293,10 +2299,10 @@ export const mapLandedRow = (): Fixture => {
       const before = boxes();
       const height = row.offsetHeight;
       if (height < 20) log("snap:fail the row has no height from the first drawing: " + height);
-      spoken.length = 0;
-      for (const [name, state, week, says, buttons] of states) {
+      spoken.length = heard.length = 0;
+      for (const [name, state, answered, says, buttons] of states) {
         const when = name + " at " + width;
-        await show(state, week);
+        await show(state, answered);
         still(before, when);
         whole(when);
         if (row.offsetHeight !== height) log("snap:fail the row is " + row.offsetHeight + " px high with " + when);
@@ -2307,6 +2313,7 @@ export const mapLandedRow = (): Fixture => {
         if (state.new_files && row.querySelectorAll(".map-new-files button").length !== 2) log("snap:fail the chips are not in the row at " + when);
       }
       if (spoken.length !== 1) log("snap:fail the failure was said " + spoken.length + " times at " + width);
+      if (JSON.stringify(heard) !== JSON.stringify(week)) log("snap:fail at " + width + " the row said aloud " + JSON.stringify(heard));
       introduce("turn");
       await wait(100);
       if (!intro.textContent || getComputedStyle(intro).pointerEvents !== "none") log("snap:fail no introduction that lets presses through at " + width);
@@ -2356,6 +2363,13 @@ export const mapLandedRow = (): Fixture => {
       await wait(100);
       if (why.matches(":popover-open") || document.activeElement?.textContent !== "Why?") log("snap:fail a press on " + where + " left Why? open, or the focus on " + document.activeElement?.id);
     }
+    // The project's map is gone while Why? is open.
+    await __snapClick(button(line, "Why?"));
+    answer("map_state", ${JSON.stringify(mapState({ status: "none", source: null, from: null }))});
+    window.dispatchEvent(new Event("focus"));
+    await wait(400);
+    if (row.classList.contains("live") || !line.hidden) log("snap:fail the row stayed with no map");
+    if (why.matches(":popover-open")) log("snap:fail Why? stayed open over a project with no map");
     log("landed row ok");`, { map_state: calm, motion: "reduce", realKeys: true, realPointer: true, snapDone: "landed row ok" });
 };
 

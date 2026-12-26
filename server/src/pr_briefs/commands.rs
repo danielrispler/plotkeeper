@@ -795,8 +795,8 @@ pub fn brief_chapter_done(
 /// number was used again: this PR may still be open and only missing from the ready ones.
 fn landed_since(repo: &Path, number: u64, written_at: u64) -> Option<String> {
     use crate::ratify::{WALK, first_parents};
-    let reference = crate::map::walked_ref(repo)?;
-    first_parents(repo, &reference, WALK, crate::stop_rules::merge_number)
+    let tip = crate::map::walked_tip(repo).ok()??;
+    first_parents(repo, &tip, WALK, crate::stop_rules::merge_number)
         .into_iter()
         .find(|landing| landing.pr == Some(number))
         .filter(|landing| landing.at * 1000 >= written_at)

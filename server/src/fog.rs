@@ -1,4 +1,4 @@
-//! The fog of the Map view (spec danielrispler/plotkeeper#306, ticket #310): what landed on the default branch (`walked_ref`, #1377) since
+//! The fog of the Map view (spec danielrispler/plotkeeper#306, ticket #310): what landed on the default branch (`Refs::walked`, #1377) since
 //! Daniel last caught up, kept per part as a list of commits, each `thin` or `thick`. Never a count: the window shows only the
 //! strongest, and only what Daniel's effective tier lets through.
 //!
@@ -20,11 +20,11 @@ use std::{
     rc::Rc,
 };
 
-use studio_workbench::run::{self, run_until_with_input};
+use studio_workbench::run::{self, RunError, run_until_with_input};
 
 use crate::map::{
-    CheckFailed, Refs, Status, UserState, asked_git, checked_git, git, is_shallow, read_map,
-    read_map_at, read_user, readable, update_user,
+    CheckFailed, Refs, Status, UserState, asked_git, checked_git, compared_with, git, is_shallow,
+    read_map, read_map_at, read_user, readable, update_user,
 };
 use crate::ratify::checked_map_at;
 
@@ -558,11 +558,22 @@ fn listed(repo: &Path, base: &str, head: &str) -> Result<String, CheckFailed> {
 
 /// Where `head` left the walk's last commit `done`, none when the two have no commit in common. A shallow clone cannot say that: the
 /// history it lacks may hold one.
+///
+/// A `done` that was rewritten away and pruned (an amend, or the project cloned again at its path) fails every time, so it counts as
+/// none in common once git lists the whole of `head`'s history without it. A `done` that history holds is a lost object: still a failure.
 fn merge_base(repo: &Path, done: &str, head: &str) -> Result<Option<String>, CheckFailed> {
     let question = ["merge-base", done, head];
-    match asked_git(repo, done, &question)? {
-        None if is_shallow(repo) => checked_git(repo, done, &question).map(Some),
-        base => Ok(base),
+    let rewritten = || {
+        checked_git(repo, head, &["rev-list", head])
+            .is_ok_and(|history| history.lines().all(|commit| commit != done))
+    };
+    match asked_git(repo, done, &question) {
+        Ok(None) if is_shallow(repo) => checked_git(repo, done, &question).map(Some),
+        Err(CheckFailed::Git {
+            error: RunError::Failed(_),
+            ..
+        }) if !is_shallow(repo) && rewritten() => Ok(None),
+        base => base,
     }
 }
 
@@ -608,11 +619,8 @@ fn walk(
     for line in commits.lines() {
         let (commit, first_parent, subject) = split_listed(line);
         let prev = before.take();
-        // A root commit has nothing to compare. A shallow clone shows its oldest commit as one, and git fails on its `^`.
-        let parent = match first_parent {
-            "" if !is_shallow(repo) => continue,
-            "" => format!("{commit}^"),
-            parent => parent.to_string(),
+        let Some(parent) = compared_with(repo, commit, first_parent) else {
+            continue;
         };
         let changed = checked_git(
             repo,
@@ -902,7 +910,7 @@ fn files_after_reading(
 }
 
 /// Files a finished walk from `done` to `head`, unless the stored walk has moved since (an overlapping refresh filed it first,
-/// or "I know this" cleared in between): then the result is dropped, so nothing is filed twice or brought back. Whether it was filed.
+/// or "Mark as caught up" cleared in between): then the result is dropped, so nothing is filed twice or brought back. Whether it was filed.
 fn apply(fog: &mut FogState, done: &str, head: String, found: Found, source: &str) -> bool {
     if fog.processed.as_deref() != Some(done) {
         return false;

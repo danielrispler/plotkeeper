@@ -130,7 +130,7 @@ pub(crate) fn landing(repo: &Path, commit: &str) -> Result<Landing, String> {
 /// Only a number-keyed record needs this check. Look for a later use of
 /// the number, never for the requested commit itself.
 pub(crate) fn newest(repo: &Path, number: u64, commit: &str) -> bool {
-    let Some(reference) = crate::map::walked_ref(repo) else {
+    let Ok(Some(tip)) = crate::map::walked_tip(repo) else {
         return false;
     };
     git(
@@ -139,7 +139,7 @@ pub(crate) fn newest(repo: &Path, number: u64, commit: &str) -> bool {
             "log",
             "--first-parent",
             "--format=%s",
-            &format!("{commit}..{reference}"),
+            &format!("{commit}..{tip}"),
             "--",
         ],
     )

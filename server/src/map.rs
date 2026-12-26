@@ -430,7 +430,9 @@ pub(crate) struct Refs {
     pub default: Option<DefaultBranch>,
     /// The commit of the local branch of the same name, when the default one is `origin`'s and there is one.
     pub local: Option<String>,
-    /// The commit the mist and This week walk to, by [`walked_ref`]'s rule.
+    /// The commit fog and This week walk to (#1377): the local default branch's when it holds `origin`'s tip (equal or ahead), so a local
+    /// commit counts before its push; `origin`'s when local is behind, has diverged or is missing; the local one's when `origin/HEAD` is
+    /// unset. The map's text still comes from `default` (ADR 0005).
     pub walked: Option<String>,
     /// The first question git did not answer. The map takes it for a "no"; the check of what landed fails by it.
     failed: Option<CheckFailed>,
@@ -487,28 +489,40 @@ impl Refs {
 
     /// The commits a check of what landed is about.
     fn tips(&self) -> Tips {
-        self.is_answered().then(|| {
-            let walked = self.walked.clone()?;
-            Some((walked, self.commit()?.to_string()))
-        })
+        match (&self.walked, self.commit()) {
+            _ if !self.is_answered() => Tips::Unknown,
+            (Some(walked), Some(default)) => Tips::At(walked.clone(), default.to_string()),
+            _ => Tips::NoBranch,
+        }
     }
 }
 
 /// Where `head`, an open PR's, left the default branch ([`default_ref`]), else why that cannot be told.
 pub(crate) fn branch_base(repo: &Path, head: &str) -> Result<String, String> {
     let (reference, _) = default_ref(repo).ok_or("the repository has no default branch")?;
-    let mut base = run::git(repo);
-    match run_until(base.args(["merge-base", &reference, head]), GIT_READ_LIMIT) {
-        Ok(out) => Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string()),
-        // git's answer for two commits with none in common; a commit it does not have is another code.
-        Err(RunError::Failed(out)) if out.status.code() == Some(1) => Err(if is_shallow(repo) {
+    let base = asked_git(repo, head, &["merge-base", &reference, head]);
+    let base = base.map_err(|why| match why {
+        CheckFailed::Git { error, .. } => error.to_string(),
+        CheckFailed::Save(why) => why,
+    })?;
+    base.ok_or_else(|| {
+        if is_shallow(repo) {
             format!(
                 "This clone is shallow: its history does not reach back to where the PR left {reference}. `git fetch --unshallow` gets the rest."
             )
         } else {
             format!("The PR and {reference} have no commit in common.")
-        }),
-        Err(e) => Err(e.to_string()),
+        }
+    })
+}
+
+/// What a walk compares `commit` with: its `first_parent`, none for a root commit. A shallow clone shows its oldest commit as one too, and
+/// git fails on that one's `^`.
+pub(crate) fn compared_with(repo: &Path, commit: &str, first_parent: &str) -> Option<String> {
+    match first_parent {
+        "" if !is_shallow(repo) => None,
+        "" => Some(format!("{commit}^")),
+        parent => Some(parent.to_string()),
     }
 }
 
@@ -522,16 +536,13 @@ fn local_of(reference: &str, note: Option<&str>) -> Option<String> {
     Some(format!("refs/heads/{name}"))
 }
 
-/// The ref fog and This week walk (#1377): the local default branch when it holds `origin`'s tip (equal or ahead), so a local
-/// commit counts before its push; `origin`'s when local is behind, has diverged or is missing; the local one when `origin/HEAD`
-/// is unset. The map's text still comes from [`default_ref`] (ADR 0005). A map read and a check have it from their [`Refs`].
-pub(crate) fn walked_ref(repo: &Path) -> Option<String> {
-    let (reference, note) = default_ref(repo)?;
-    let Some(local) = local_of(&reference, note.as_deref()) else {
-        return Some(reference);
-    };
-    let holds_origin = git(repo, &["merge-base", "--is-ancestor", &reference, &local]).is_ok();
-    Some(if holds_origin { local } else { reference })
+/// [`Refs::walked`], for what needs nothing else of them; an error when git did not say where it is.
+pub(crate) fn walked_tip(repo: &Path) -> Result<Option<String>, String> {
+    let refs = Refs::read(repo);
+    match refs.failed {
+        Some(why) if refs.walked.is_none() => Err(why.to_string()),
+        _ => Ok(refs.walked),
+    }
 }
 
 /// Reads `repo`'s map, with no user state yet, from the first source that has one (#753, "Reading the map"):
@@ -1005,9 +1016,16 @@ pub enum LandedCheck {
     },
 }
 
-/// The commits a check of what landed is about: the walked branch's tip and the default branch's. The inner none: the repository has no
-/// such branch. The outer: git did not answer.
-type Tips = Option<Option<(String, String)>>;
+/// The commits a check of what landed is about.
+#[derive(PartialEq)]
+enum Tips {
+    /// Git did not say.
+    Unknown,
+    /// The repository has no default branch.
+    NoBranch,
+    /// The walked branch's tip and the default branch's.
+    At(String, String),
+}
 
 /// The check of what landed, one at a time per project (spec #1683): the walk that files the mist (`fog::refresh`), then the map changes
 /// that wait for a decision (`ratify::read_changes`). The map's read starts it behind its answer; the thread after a fetch and the end of
@@ -1130,9 +1148,9 @@ impl LandedClaim {
 fn landed_unchecked(user: &UserState, tips: &Tips, known: bool) -> bool {
     let fog = &user.fog;
     let walked = match tips {
-        Some(Some((walked, _))) => fog.processed.as_ref() == Some(walked),
-        Some(None) => true,
-        None => false,
+        Tips::At(walked, _) => fog.processed.as_ref() == Some(walked),
+        Tips::NoBranch => true,
+        Tips::Unknown => false,
     };
     fog.processed.is_some() && !(walked && fog.reviews_started && known)
 }
@@ -1175,8 +1193,9 @@ fn run_landed(app: &crate::App, claim: LandedClaim, file: &Path) {
                 )
             }
             Ok(refs) => {
-                let mine = ratify_project(&project).ok()?;
-                let read = crate::ratify::read_changes(&app.changes, repo, &refs, &mine);
+                let read = ratify_project(&project)
+                    .map_err(CheckFailed::Save)
+                    .and_then(|mine| crate::ratify::read_changes(&app.changes, repo, &refs, &mine));
                 (
                     "The map works and its mist is up to date. Map changes that wait for your decision may be missing.".into(),
                     read.err()?,
@@ -1184,7 +1203,11 @@ fn run_landed(app: &crate::App, claim: LandedClaim, file: &Path) {
             }
         };
         let (why, fix, command) = failed_words(repo, &failed);
-        log::warn!("map: what landed in {project} was not checked: {why} ({failed})");
+        // All that Why? says, then the whole of what git printed.
+        let run = command.as_deref().unwrap_or("nothing to run");
+        log::warn!(
+            "map: what landed in {project} was not checked. {means} {why} {fix} ({run}) {failed}"
+        );
         Some(LandedCheck::Failed {
             means,
             why,
@@ -1227,8 +1250,12 @@ fn failed_words(repo: &Path, failed: &CheckFailed) -> (String, &'static str, Opt
             Some("git fetch --unshallow".into()),
         ),
         RunError::Failed(_) => {
+            // Git may print how to call it after what went wrong.
             let said = error.to_string();
-            let last = said.lines().next_back().unwrap_or_default().trim();
+            let wrong = |line: &&str| line.starts_with("fatal:") || line.starts_with("error:");
+            let last = (said.lines().rfind(wrong).or(said.lines().next_back()))
+                .unwrap_or_default()
+                .trim();
             (
                 format!("Git could not read {}: {last}", short(of)),
                 "Run this in the project's folder to see the same failure. If git names a missing object, `git fetch --refetch` downloads the history again and brings it back.",
@@ -1278,7 +1305,7 @@ fn pending_ratify(
 ) -> (Vec<crate::ratify::Pending>, bool) {
     match ratify_project(project) {
         Ok(mine) => crate::ratify::pending(&app.changes, Path::new(project), refs, &mine),
-        Err(_) => (Vec::new(), true),
+        Err(_) => (Vec::new(), false),
     }
 }
 

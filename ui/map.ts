@@ -28,7 +28,7 @@
 //   a PR brief borrows the camera with `lendCamera` and `giveCameraBack` shows Daniel's view again (`cameraRig` in `map-camera.ts`).
 
 import { holdsFocus } from "./overlay-focus.js";
-import { forgetWeek, readWeek, refreshWeek } from "./map-week.js";
+import { forgetWeek, hideMapRow, readWeek, refreshWeek } from "./map-week.js";
 import { primary } from "./keys.js";
 import { clearIntroductions, introduce } from "./introduce.js";
 import { hasWords } from "./map-progress.js";
@@ -2432,7 +2432,7 @@ function drawFirstMap(body: HTMLElement, unreadable: MapState | null) {
   // The empty view explains an unreadable map or offers a prompt when the scan could not run.
   const acts = { ...freeActs, edit: editScan, redraw: draw, note: scanned?.note ?? null, draft: startDraft, restore: restoreMap, refused: scanned?.refused ?? null, placed: scanned?.placed ?? [], targets: placedTargets(scanned), choose: choosePlaced, makeParts };
   // A build draws the live map's own week line, which Ready then keeps in sight.
-  if (!drafted) element("map-week").hidden = true;
+  if (!drafted) hideMapRow();
   const free = !drafted && unreadable && scan && scan !== "asking" && draft !== "asking" && drawScan(body, unreadable, scan, acts);
   if (drafted) {
     if (hasWords(draft.groups)) markMap("words", unreadable.project);
