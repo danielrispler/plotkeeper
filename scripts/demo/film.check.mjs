@@ -1,11 +1,13 @@
 // The film (spec #1608, "The film"), with `npm run demo:check`: the scene is recorded on its own map and on the free one, and each is rendered as
-// `film.mjs` is run by hand.
+// `film.mjs` is run by hand. Two rules of the film's clock are held on an empty page.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { startChrome } from "./chrome.mjs";
+import { clockScript } from "./film-clock.js";
 import { linesOf } from "./player/replies.mjs";
 import { makeScene, recordScenes } from "./scene.mjs";
 import { cutTape } from "./visitor.mjs";
@@ -134,6 +136,47 @@ take("what can't be rendered stops it, with what and when", async () => {
     assert.equal(taken[i].code, 1, String(why));
     assert.match(taken[i].said, why);
   }
+});
+
+// Runs `script` on an empty page with the film's clock, and without the film's Chrome flags, which its rules don't need. `realFrame` there is
+// the browser's own.
+async function underClock(name, script) {
+  const chrome = await startChrome(join(scene.work, name));
+  try {
+    const tab = await chrome.tab({ script: `window.realFrame = requestAnimationFrame.bind(window); ${clockScript}` });
+    await tab.send("Page.navigate", { url: "about:blank" });
+    return await tab.js(`(async () => { ${script} })()`);
+  } finally {
+    await chrome.stop();
+  }
+}
+
+take("an answer that the page waits for is read before an animation that is due ends", async () => {
+  assert.deepEqual(await underClock("order", `
+    const order = [];
+    // Its last bytes come two of the browser's own frames after the page asked, and an animation's end takes one.
+    const answer = () => new Response(new ReadableStream({ start(body) {
+      realFrame(() => realFrame(() => { body.enqueue(new TextEncoder().encode("{}")); body.close(); }));
+    } }));
+    setTimeout(() => void answer().json().then(() => order.push("answer")), 60_000);
+    document.documentElement.animate({ opacity: [0, 1] }, 60_000).onfinish = () => order.push("end");
+    await film.to(0);
+    await film.to(60_000);
+    return order;
+  `), ["answer", "end"]);
+});
+
+take("what begins to move is held before the browser draws it", async () => {
+  assert.deepEqual(await underClock("held", `
+    document.head.innerHTML = "<style>@keyframes named { from { opacity: 0 } } .named { animation: named 60s } .moves { transition: opacity 60s } .moves.gone { opacity: 0 }</style>";
+    document.body.innerHTML = '<p class="moves"></p><p></p><p></p>';
+    const [moves, named, own] = document.querySelectorAll("p");
+    await film.to(0);
+    moves.classList.add("gone");
+    named.classList.add("named");
+    own.animate({ opacity: [0, 1] }, 60_000);
+    return new Promise((done) => realFrame(() => done(document.getAnimations().map(({ playState }) => playState))));
+  `), ["paused", "paused", "paused"]);
 });
 
 // `explained` on a machine that holds the page up for `ms` now and then, in the browser's own time, which the page can't tell but by an event.
