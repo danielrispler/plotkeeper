@@ -290,6 +290,8 @@ impl TurnWriting {
         if !self.state.on.load(Ordering::Acquire) {
             return;
         }
+        // Before the look: a deletion after it drops what is asked for here.
+        let since = self.state.mark();
         let session = self.state.present(&session_id);
         let Some(session) = session.filter(|s| s.capabilities.turn_trees) else {
             return;
@@ -305,7 +307,6 @@ impl TurnWriting {
             return;
         }
         let state = self.state.clone();
-        let since = state.mark();
         self.queue(
             session_id,
             Box::new(move || state.write_part_lines(row, &turns, since)),

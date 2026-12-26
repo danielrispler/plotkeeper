@@ -45,7 +45,9 @@ use studio_core::{
     Erasure, Position, StoredSession, Studio, is_state_without, line_session, project_of,
     state_without,
 };
-use studio_understanding::{SESSION_STORES, TurnRef, TurnRefs, anchors_made, millis, turn_refs};
+use studio_understanding::{
+    SESSION_STORES, TurnRef, TurnRefs, anchors_made, is_there, millis, turn_refs,
+};
 use studio_workbench::write_checked;
 
 /// The version of the files in `deleting/`. A new field has a default and leaves it.
@@ -910,9 +912,15 @@ fn delete_refs_of(app: &App, at: u64, said: Deletion) {
         project: String::new(),
         ..said.clone()
     };
-    // Each repository once, whichever of its worktrees the turns ran in.
-    let mut there: BTreeMap<PathBuf, (TurnRefs, BTreeSet<TurnRef>, BTreeSet<String>)> =
-        BTreeMap::new();
+    /// A repository that answers.
+    struct Found {
+        repository: TurnRefs,
+        refs: BTreeSet<TurnRef>,
+        /// Its worktrees that the turns ran in.
+        paths: BTreeSet<String>,
+    }
+    // By each one's identity.
+    let mut there: BTreeMap<PathBuf, Found> = BTreeMap::new();
     let mut away = BTreeSet::new();
     let mut why = BTreeMap::new();
     for repo in &said.repos {
@@ -920,10 +928,13 @@ fn delete_refs_of(app: &App, at: u64, said: Deletion) {
         let path = match place(&repo.repo, &refs, &said.project) {
             Place::There(path, found) => {
                 let id = found.repository().to_owned();
-                let (_, all, paths) =
-                    (there.entry(id)).or_insert_with(|| (found, BTreeSet::new(), BTreeSet::new()));
-                all.extend(refs.clone());
-                paths.insert(path.clone());
+                let found = there.entry(id).or_insert_with(|| Found {
+                    repository: found,
+                    refs: BTreeSet::new(),
+                    paths: BTreeSet::new(),
+                });
+                found.refs.extend(refs.clone());
+                found.paths.insert(path.clone());
                 path
             }
             Place::Away {
@@ -947,10 +958,11 @@ fn delete_refs_of(app: &App, at: u64, said: Deletion) {
     if next != said && !say_left(app, at, &next, &why) {
         return;
     }
-    for (repository, refs, paths) in there.into_values() {
-        if let Err(reason) = repository.delete(&refs, || recorded(app, &own)) {
-            away.extend(paths.iter().cloned());
-            why.extend(paths.into_iter().map(|path| (path, reason.clone())));
+    for found in there.into_values() {
+        if let Err(reason) = (found.repository).delete(&found.refs, || recorded(app, &own)) {
+            away.extend(found.paths.iter().cloned());
+            let said = |path| (path, reason.clone());
+            why.extend(found.paths.into_iter().map(said));
         }
     }
     next.repos.retain(|repo| away.contains(&repo.repo));
@@ -1010,7 +1022,7 @@ fn place(root: &str, refs: &BTreeSet<TurnRef>, project: &str) -> Place {
             Ok(false) => away(root, said, false),
             Err(e) => away(root, Some(e), true),
         },
-        Ok(None) => away(root, said, !Path::new(project).exists()),
+        Ok(None) => away(root, said, !is_there(project.into()).unwrap_or(false)),
         Err(e) => away(root, Some(e), true),
     }
 }

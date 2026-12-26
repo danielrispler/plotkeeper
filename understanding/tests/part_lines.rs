@@ -420,6 +420,63 @@ fn a_stored_session_left_while_its_turns_are_read_gets_its_lines_when_it_opens_a
     assert_eq!((day.calls(), day.lines()), (1, vec![line("core", 0)]));
 }
 
+/// The session is deleted for good once its lines are owed, while they are asked for, or while their job looks for it: nothing is owed
+/// any more. One that comes back under its id, whose turn he has seen, has none to send.
+#[test]
+fn a_session_deleted_for_good_is_owed_no_behaviour_lines() {
+    for when in ["owed", "asked for", "looked for"] {
+        let mut day = Day::new();
+        let setup = day.writing.setup();
+        day.writing.settings(setup, true);
+        day.turn(&["core/a.rs"]);
+        day.core.lock().unwrap().select("s1");
+        let ids = BTreeSet::from(["s1".to_string()]);
+        let at = day.at;
+        let delete = |core: &mut Studio, store: &mut CardStore| {
+            let erasure = studio_core::Erasure {
+                ids: ids.clone(),
+                at,
+            };
+            core.erase(&erasure);
+            store.forget(&ids, &BTreeSet::new()).unwrap();
+            day.writing.forget(&ids);
+        };
+        // Time for the other thread to come to the lock that is held.
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(200));
+        std::thread::scope(|threads| match when {
+            "owed" => {
+                day.writing.selected("s1");
+                day.core.lock().unwrap().let_go(&["s1".into()]);
+                day.writing.run_queued();
+                delete(
+                    &mut day.core.lock().unwrap(),
+                    &mut day.store.lock().unwrap(),
+                );
+            }
+            "asked for" => {
+                let mut store = day.store.lock().unwrap();
+                threads.spawn(|| day.writing.selected("s1"));
+                wait();
+                delete(&mut day.core.lock().unwrap(), &mut store);
+            }
+            _ => {
+                day.writing.selected("s1");
+                let mut core = day.core.lock().unwrap();
+                threads.spawn(|| day.writing.run_queued());
+                wait();
+                delete(&mut core, &mut day.store.lock().unwrap());
+            }
+        });
+        day.writing.run_queued();
+        assert_eq!(day.calls(), 0, "{when}");
+
+        day.turn(&["ui/b.rs"]);
+        day.see();
+        day.open();
+        assert_eq!(day.calls(), 0, "{when}: the resumed one's turn is seen");
+    }
+}
+
 /// Spec #1521, "Late results": a session deleted for good while its lines are written, or while their job waits, gets
 /// none.
 #[test]
@@ -443,6 +500,8 @@ fn a_session_deleted_for_good_gets_no_behaviour_lines() {
         }
         day.writing.run_queued();
         assert_eq!(day.lines(), vec![], "while writing: {while_writing}");
+        let calls = usize::from(while_writing);
+        assert_eq!(day.calls(), calls, "none is asked for once it is gone");
     }
 }
 
