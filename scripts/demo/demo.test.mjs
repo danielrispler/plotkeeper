@@ -1,7 +1,11 @@
 // The player's rules, as tables (spec #1608, "Testing Decisions"): which reply answers at a time, the recorded time from the played one and
 // back, the pairs a longest wait gives and the ones that are refused, and what the playable leaves out of a reply.
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { writePlayer } from "./page.mjs";
 import { answersOf, asPlayed, changesIn, cutLines, later, offeredIn, pairsFor, partsOf, playedAt, recordedAt, refusedExplanations, refusedPairs } from "./player/model.mjs";
 
 const project = "/Users/Shared/demo/shop";
@@ -128,10 +132,23 @@ test("two replies go on without what the playable leaves out", () => {
   for (const [what, name, body, given, expected] of [
     ["commits as plain text", "map_week", week, null, { parts: { cart: { lines: 3, commits: [{ sha: "c1", subject: "Empty it", url: null, pr: null }] } }, areas_changed: 1 }],
     ["no saved camera, and its own arrangement", "map_state", state(), null, state({ view: null })],
-    ["a layout's arrangement, of what is on the map", "map_state", state(), layout, state({ view: null, positions: { cart: [0, 0], buyer: [9, 9] }, inside: {}, widths: { cart: 204 }, heights: { cart: 76 } })],
+    ["a layout's arrangement, of what is on the map and seen whole", "map_state", state(), layout, state({ view: { scale: 1, x: 0, y: 0, mode: "fitted" }, positions: { cart: [0, 0], buyer: [9, 9] }, inside: {}, widths: { cart: 204 }, heights: { cart: 76 } })],
     ["a layout made for another map", "map_state", state(), { positions: { math: [0, 0] } }, state({ view: null })],
     ["any other reply", "map_history", { entries: [{ url: "https://example.com" }] }, layout, { entries: [{ url: "https://example.com" }] }],
   ]) assert.deepEqual(asPlayed(name, body, given), expected, what);
+});
+
+// Safari before 27 can run a second script of the player's before `player.mjs`, which waits for the recording, is done (#1691).
+test("the page starts the player by one script, and preloads each module it brings", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "plotkeeper-player-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(join(folder, "index.html"), '<head><script type="module" src="main.js"></script></head>');
+  writeFileSync(join(folder, "main.js"), "");
+  writePlayer(folder, {});
+  const page = readFileSync(join(folder, "index.html"), "utf8");
+  const all = (tag) => [...page.matchAll(tag)].map(([, name]) => name).sort();
+  assert.deepEqual(all(/<script type="module" src="([^"]+)"/g), ["player/strip.mjs"]);
+  assert.deepEqual(all(/<link rel="modulepreload" href="([^"]+)"/g), ["main.js", ...["clock", "input", "lights", "model", "player", "replies", "strip"].map((name) => `player/${name}.mjs`)]);
 });
 
 test("a round is the same recording with every time later", () => {

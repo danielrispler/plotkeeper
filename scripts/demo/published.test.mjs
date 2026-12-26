@@ -20,6 +20,11 @@ test("the published player is the one in scripts/demo/player/", { skip }, () => 
   assert.deepEqual(filesOf(join(play, "player")), filesOf(join(import.meta.dirname, "player")), "build site/play/ again");
 });
 
+// What `demo.test.mjs` holds of a page that is built, for the one that is served (#1691).
+test("the published page starts the player by one script", { skip }, () => {
+  assert.deepEqual([...readFileSync(join(play, "index.html"), "utf8").matchAll(/<script type="module" src="([^"]+)"/g)].map(([, name]) => name), ["player/strip.mjs"], "build site/play/ again");
+});
+
 // A video that is full range, or doesn't say what its colours are, looks too dark on some phones: a box in the page's black (spec #1665).
 test("every video says that its colours are bt709, in limited range", () => {
   const videos = readdirSync(site, { recursive: true }).filter((path) => path.endsWith(".mp4"));
