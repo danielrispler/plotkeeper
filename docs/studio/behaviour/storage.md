@@ -75,6 +75,18 @@ Lines that a later migration adds to a migrated part come after what a file cove
 
 A file that can't be read, or that a newer plotkeeper wrote, is said in the Studio log and left as it is, and is never written over. Its row stays in History, marked `unreadable`, with what the index last said of it, or, with no index, its id from the file's name. Opening, hiding or unhiding it is refused with the reason. Its line in the index has no stamp, so each start tries the file again. The log's lines of that session then make a session of their own, which stays in memory and has a row beside the damaged one's, of the same id: one row for both would hide either what was lost or what can be read. When memory has the session from its start, that copy stands alone, and the cleanup that stores it replaces a damaged file whose first line still reads.
 
+**Measured (#1543),** 26 December 2026, on an Apple M5 MacBook (10 cores, 32 GB, macOS 27.2.1), release build `22ba549ca`, on a copy of the maintainer's data folder without the retired cards: median of 3, memory is the server's own physical footprint (not its git's), with a page connected. Other work ran on the machine (load average 2 to 13).
+
+| | Target | Measured | |
+|---|---|---|---|
+| First start, which moves the old sessions: peak, settled | under 400 MB, under 250 MB | 781 MB, 405 MB (354 to 529) | missed |
+| Every later start: peak, settled | under 400 MB, under 250 MB | 347 MB, 167 MB | met |
+| After a day's updates fed in 10 minutes (not 24 hours of running): peak, settled | under 400 MB, under 250 MB | 464 MB, 379 MB (239 to 447) | missed |
+| Largest stored session (185 turns) opens, its file out of the disk cache | under 50 ms | 18.6 ms (18 to 31, 15 opens), without drawing the page | met |
+| A generated year: settled at day 365 against day 30 | within 10% | 132 MB (105 to 132) against 106 MB, 24% more | missed |
+
+Of the copy's sessions, 1,122 moved to files (41 MB; the state went from 270 MB to 79 MB) and 208 stayed: 203 with an event in the last 7 days, 3 not ended or hidden, 2 with a summary job or an open round. All 1,122 files equal what a start that could move none held, and all 1,122 opened. A page of History took about 1 ms with 1,325 rows.
+
 ## The hooks' binaries
 
 `bin/` in the data folder, `~/Library/Application Support/plotkeeper/bin/`, holds copies of `plotkeeper-hook` and `plotkeeper-answer` (`plotkeeper-hook.exe` and `plotkeeper-answer.exe` on Windows), so the hooks run them at a path that never moves (#356). Each `plotkeeper` start compares each copy with the binary of the same name beside its own executable (its real path, through any symbolic link) and replaces one that differs, writing a temporary file in `bin/` and renaming it into place, so a hook runs a complete binary. On Windows, if the old copy is running, the start moves it to `<name>.old-<n>.exe` just before placing the new one at the stable path. A hook waiting for an answer can finish on its old copy. Each start removes old copies whose processes have exited. A start with no `bin/` creates it; equal copies are left untouched. An upgrade so reaches the hooks at the next start, with no install rerun and no npm install script. They are copies, not symbolic links, so removing or upgrading a Node version cannot break or stale them. When either binary is missing beside the executable, the start says so in one line on stderr and touches no copy, so the hooks never run two builds' binaries together. A start that would move the old `events.jsonl` into the day files stops instead (above). `npm run start` installs `plotkeeper-hook` and `plotkeeper-answer` beside `plotkeeper`, as an npm install lays them out.
