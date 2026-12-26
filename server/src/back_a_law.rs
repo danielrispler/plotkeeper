@@ -1035,7 +1035,9 @@ pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> 
     let from = studio_core::paths::read(from, cfg!(windows));
     if partial {
         // A clone would fetch the files of the checkout's commit too.
-        git(repo, &["init", "-q", into])?;
+        let format = crate::map::git(repo, &["rev-parse", "--show-object-format"])?;
+        let format = format!("--object-format={}", format.trim());
+        git(repo, &["init", "-q", &format, into])?;
         for [name, value] in [
             ["core.symlinks", "false"],
             ["core.autocrlf", "false"],

@@ -115,6 +115,11 @@ fn formats() -> Vec<Format> {
             before: "redis://:".into(),
             ..url(&body(12))
         },
+        // A host that the writer left out.
+        Format {
+            after: "@...".into(),
+            ..url(&body(12))
+        },
         Format {
             before: format!("POSTGRES+SSL://{}:", "u".repeat(100)),
             near_miss: format!("postgres://{}:{}@db.internal", "u".repeat(101), body(12)),

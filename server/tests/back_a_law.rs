@@ -653,28 +653,31 @@ fn discard_deletes_the_patch() {
 fn a_run_on_a_partial_clone_starts_and_one_whose_files_do_not_come_says_why() {
     type Break = fn(&Path, &str);
     let leave: Break = |_, _| {};
-    let rows: [(&str, bool, Break, Option<&str>); 4] = [
-        ("partial", true, leave, None),
+    // A partial clone's hash; none for a whole clone.
+    let sha1 = Some("sha1");
+    let rows: [(&str, Option<&str>, Break, Option<&str>); 5] = [
+        ("partial", sha1, leave, None),
+        ("partial, with SHA-256", Some("sha256"), leave, None),
         (
             "partial, with no remote",
-            true,
+            sha1,
             |origin, _| fs::rename(origin, origin.with_file_name("moved.git")).unwrap(),
             Some("could not be fetched from its remote: '"),
         ),
         (
             "partial, with an object its remote lost",
-            true,
+            sha1,
             |origin, id| fs::remove_file(object(origin, id)).unwrap(),
             Some("its remote no longer has an object it lacks: "),
         ),
         (
             "whole, with an object lost",
-            false,
+            None,
             |origin, id| fs::remove_file(object(&origin.with_file_name("repo/.git"), id)).unwrap(),
             Some("unable to read "),
         ),
     ];
-    for (name, partial, breaks, refused) in rows {
+    for (name, hash, breaks, refused) in rows {
         let look = "git cat-file --batch-all-objects --batch-check > ../objects
 cat src/new.mjs > ../new
 ";
@@ -682,7 +685,19 @@ cat src/new.mjs > ../new
         let root = bench.dir.path().canonicalize().unwrap();
         let (origin, seed) = (root.join("origin.git"), root.join("seed"));
         let asked = root.join("prompts");
-        if partial {
+        if let Some(hash) = hash {
+            let format = format!("--object-format={hash}");
+            fs::remove_dir_all(&origin).unwrap();
+            fs::remove_dir_all(seed.join(".git")).unwrap();
+            git(
+                &root,
+                &["init", "-q", "--bare", "-b", "main", &format, "origin.git"],
+            );
+            git(&seed, &["init", "-q", "-b", "main", &format]);
+            git(&seed, &["remote", "add", "origin", "../origin.git"]);
+            git(&seed, &["add", "-A"]);
+            git(&seed, &["commit", "-q", "-m", "First"]);
+            git(&seed, &["push", "-q", "origin", "main"]);
             git(&origin, &["config", "uploadpack.allowFilter", "true"]);
             fs::remove_dir_all(&bench.repo).unwrap();
             let url = format!("file://{}", origin.display());
@@ -740,7 +755,11 @@ cat src/new.mjs > ../new
         };
         assert!(line.starts_with("the clone failed: "), "{name}: {line}");
         assert!(line.contains(why), "{name}: {line}");
-        assert_eq!(line.contains("partial clone"), partial, "{name}: {line}");
+        assert_eq!(
+            line.contains("partial clone"),
+            hash.is_some(),
+            "{name}: {line}"
+        );
         assert_eq!(
             fs::read_dir(root.join("runs")).unwrap().count(),
             0,

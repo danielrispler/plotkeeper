@@ -375,9 +375,12 @@ fn is_password(password: &[u8], rest: &[u8]) -> bool {
     let stands_for_one = password.strip_prefix(b"$").is_some_and(variable);
     let host = rest.iter().take_while(|b| word(b) || b".-".contains(b));
     let (host, after) = rest.split_at(host.count());
-    // A full stop after a host ends the sentence.
+    if host.is_empty() {
+        return false;
+    }
+    // A full stop after a host ends the sentence. A host of nothing else stands for one.
     let host = &host[..host.len() - host.iter().rev().take_while(|b| **b == b'.').count()];
-    if stands_for_one || password.iter().all(|b| *b == b'*') || host.is_empty() {
+    if stands_for_one || password.iter().all(|b| *b == b'*') {
         return false;
     }
     let Some(slash) = password.iter().position(|b| *b == b'/') else {
