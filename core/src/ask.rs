@@ -8,6 +8,7 @@ use crate::{
     ledger::Row,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{convert::Infallible, path::Path};
 
 /// The most steps listed before a first edit, and the most listed for a subagent.
@@ -70,14 +71,34 @@ pub struct AskFacts {
     pub sections: Vec<AskSection>,
 }
 
-impl AskFacts {
+impl AskRecorded {
     fn add(&mut self, label: &str, facts: Vec<AskFact>) {
         if !facts.is_empty() {
-            self.sections.push(AskSection {
+            self.facts.sections.push(AskSection {
                 label: label.into(),
                 facts,
             });
         }
+    }
+
+    /// The steps `rows`, each in a few words: its tool and what it worked on. The text of a search waits for `read`.
+    fn steps(&mut self, label: &str, rows: &[&Row]) {
+        let section = self.facts.sections.len();
+        let facts = rows.iter().enumerate().map(|(fact, row)| {
+            let target = match (&row.file, &row.pattern) {
+                (None, Some(_)) => {
+                    self.searches.push((section, fact, (*row).clone()));
+                    "(search text left out)"
+                }
+                (file, _) => (file.as_deref().or(row.command.as_deref())).unwrap_or_default(),
+            };
+            AskFact {
+                at: row.started_at,
+                text: format!("{} {target}", row.tool).trim().to_string(),
+            }
+        });
+        let facts = facts.collect();
+        self.add(label, facts);
     }
 
     fn line(&mut self, label: &str, text: impl Into<String>) {
@@ -113,22 +134,11 @@ fn on_file(row: &Row, root: &str, path: &str) -> bool {
     })
 }
 
-/// What a step did, in a few words: its tool and what it worked on.
-fn describe(row: &Row) -> String {
-    let target = row
-        .file
-        .as_deref()
-        .or(row.pattern.as_deref())
-        .or(row.command.as_deref())
-        .unwrap_or("");
-    format!("{} {target}", row.tool).trim().to_string()
-}
-
 impl Studio {
     /// What was recorded in turn `turn` about `name`, a file, a symbol or a phrase (danielrispler/plotkeeper#126): the
     /// steps that changed, read or searched it, the commands that name it, and where Daniel's prompt or the agent's
     /// replies mention it. No sections when the turn never touched it. `None` when the session or turn is not known.
-    pub fn ask_named(&self, session: &str, turn: usize, name: &str) -> Option<AskFacts> {
+    pub fn ask_named(&self, session: &str, turn: usize, name: &str) -> Option<AskRecorded> {
         let session = self.session(session)?;
         let turn_ = session.turns.get(turn)?;
         let name = name.trim().to_lowercase();
@@ -138,28 +148,24 @@ impl Studio {
         let mut searched = vec![];
         let mut named = vec![];
         for row in session.ledger.turn(turn) {
-            let fact = AskFact {
-                at: row.started_at,
-                text: describe(row),
-            };
             let on = |text: &Option<String>| text.as_deref().is_some_and(has);
             if row.edits() && on(&row.file) {
-                changed.push(fact);
+                changed.push(row);
             } else if row.tool == "Read" && on(&row.file) {
-                read.push(fact);
+                read.push(row);
             } else if matches!(row.tool.as_str(), "Grep" | "Glob")
                 && (on(&row.pattern) || on(&row.file))
             {
-                searched.push(fact);
+                searched.push(row);
             } else if on(&row.command) || on(&row.file) || on(&row.pattern) {
-                named.push(fact);
+                named.push(row);
             }
         }
-        let mut facts = AskFacts::default();
-        facts.add("Changed it", changed);
-        facts.add("Read it", read);
-        facts.add("Searched for it", searched);
-        facts.add("Named in a command", named);
+        let mut facts = AskRecorded::default();
+        facts.steps("Changed it", &changed);
+        facts.steps("Read it", &read);
+        facts.steps("Searched for it", &searched);
+        facts.steps("Named in a command", &named);
         if has(&turn_.prompt) {
             facts.line("Named in Daniel's prompt", turn_.prompt.clone());
         }
@@ -207,7 +213,7 @@ impl Studio {
         let mut turns: Vec<usize> = files.iter().map(|f| f.turn).collect();
         turns.sort_unstable();
         turns.dedup();
-        let mut facts = AskFacts::default();
+        let mut facts = AskRecorded::default();
         facts.add(
             "Daniel asked",
             (turns.iter())
@@ -241,26 +247,23 @@ impl Studio {
                 })
                 .collect(),
         );
-        let edited = (turns.iter())
+        let edited: Vec<&Row> = (turns.iter())
             .flat_map(|t| session.ledger.turn(*t).map(move |r| (*t, r)))
             .filter(|(t, r)| {
                 r.edits() && (files.iter()).any(|f| f.turn == *t && on_file(r, &f.root, &f.path))
             })
             .take(STEPS)
-            .map(|(_, r)| AskFact {
-                at: r.started_at,
-                text: describe(r),
-            })
+            .map(|(_, r)| r)
             .collect();
-        facts.add("Steps that edited them", edited);
-        Some(AskRecorded { facts, check: None })
+        facts.steps("Steps that edited them", &edited);
+        Some(facts)
     }
 
     /// The recorded facts of `anchor` in session `session`: from its ledger, and from the event log at `log` through the
-    /// ledger's offsets. `None` when the session or the thing is not known. It reads the log, so a caller that holds a
-    /// lock on the studio takes `ask_recorded` and reads after.
+    /// ledger's offsets, with no search's text. `None` when the session or the thing is not known. It reads the log, so a
+    /// caller that holds a lock on the studio takes `ask_recorded` and reads after.
     pub fn ask_facts(&self, session: &str, anchor: &Anchor, log: &Path) -> Option<AskFacts> {
-        Some(self.ask_recorded(session, anchor)?.read(log))
+        Some(self.ask_recorded(session, anchor)?.read(log, |_| false))
     }
 
     /// The facts of `anchor` the ledger holds, and the row whose output the event log holds, with no file read (spec
@@ -280,8 +283,7 @@ impl Studio {
                 .find(|a| &a.agent.id == id)
                 .map_or(id.clone(), |a| a.name.clone()),
         };
-        let mut facts = AskFacts::default();
-        let mut check = None;
+        let mut facts = AskRecorded::default();
         match anchor {
             Anchor::File {
                 turn, root, path, ..
@@ -306,25 +308,17 @@ impl Studio {
                 );
                 if let Some(first) = edited.first() {
                     let at = rows.iter().position(|r| std::ptr::eq(*r, *first))?;
-                    let before: Vec<AskFact> = rows[..at]
-                        .iter()
+                    let before: Vec<&Row> = (rows[..at].iter().copied())
                         .filter(|r| r.agent == first.agent && !r.edits())
-                        .map(|r| AskFact {
-                            at: r.started_at,
-                            text: describe(r),
-                        })
                         .collect();
                     let skip = before.len().saturating_sub(BEFORE);
-                    facts.add(
-                        "Read or searched before the first edit",
-                        before.into_iter().skip(skip).collect(),
-                    );
+                    facts.steps("Read or searched before the first edit", &before[skip..]);
                 }
             }
             Anchor::Check { agent, call } => {
                 let row = ledger.row(agent.as_deref(), call)?;
                 facts.line("Command", row.command.clone().unwrap_or_default());
-                check = Some(row.clone());
+                facts.check = Some(row.clone());
             }
             Anchor::Subagent { agent } => {
                 let worker = session.agents.iter().find(|a| &a.agent.id == agent)?;
@@ -334,16 +328,7 @@ impl Studio {
                     .iter()
                     .filter(|r| r.agent.as_deref() == Some(agent))
                     .collect();
-                facts.add(
-                    "Its steps",
-                    rows.iter()
-                        .take(STEPS)
-                        .map(|r| AskFact {
-                            at: r.started_at,
-                            text: describe(r),
-                        })
-                        .collect(),
-                );
+                facts.steps("Its steps", &rows[..rows.len().min(STEPS)]);
                 let mut files: Vec<&str> = rows
                     .iter()
                     .filter(|r| r.edits())
@@ -399,47 +384,59 @@ impl Studio {
                 );
             }
         }
-        Some(AskRecorded { facts, check })
+        Some(facts)
     }
 }
 
 /// What the studio holds of an Ask anchor (`Studio::ask_recorded`): a plain value copied out of it, so the event log
 /// is read with no lock on the studio held.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AskRecorded {
     facts: AskFacts,
+    /// Each step that shows no text of its search yet: its section, its place there and its ledger row.
+    searches: Vec<(usize, usize, Row)>,
     /// A check's ledger row: its exit code and output are in the event log.
     check: Option<Row>,
 }
 
 impl AskRecorded {
     /// The facts, with a check's exit code and the end of its output read from the event log at `log`; none when the
-    /// log holds no end of the check, as when its day was deleted.
-    pub fn read(self, log: &Path) -> AskFacts {
-        let Ok(facts) = self.read_with(log, |output| Ok::<_, Infallible>(output.to_string()));
+    /// log holds no end of the check, as when its day was deleted. A search shows its text when the log still holds its
+    /// call and `shown` says so of it: a ledger row does not say which files were searched.
+    pub fn read(self, log: &Path, shown: impl Fn(Value) -> bool) -> AskFacts {
+        let Ok(facts) =
+            self.read_with(log, shown, |output| Ok::<_, Infallible>(output.to_string()));
         facts
     }
 
     /// `read`, with the whole output passed through `clear` before its end is cut.
     pub fn read_with<E>(
-        self,
+        mut self,
         log: &Path,
+        shown: impl Fn(Value) -> bool,
         clear: impl FnOnce(&str) -> Result<String, E>,
     ) -> Result<AskFacts, E> {
-        let mut facts = self.facts;
-        let Some(row) = self.check else {
-            return Ok(facts);
+        for (section, fact, row) in std::mem::take(&mut self.searches) {
+            let call = row.details(log).ok().and_then(|d| d.start.or(d.end));
+            if let (Some(call), Some(text)) = (call, &row.pattern)
+                && shown(call)
+            {
+                self.facts.sections[section].facts[fact].text = format!("{} {text}", row.tool);
+            }
+        }
+        let Some(row) = self.check.take() else {
+            return Ok(self.facts);
         };
         match logged_output(&row, log) {
             Ok(None) => {}
             Ok(Some(output)) => {
                 let code =
                     exit_code(&row).map_or("The log does not say".to_string(), |c| c.to_string());
-                facts.line("Exit code", code);
-                facts.line("End of the output", tail(&clear(&output)?));
+                self.line("Exit code", code);
+                self.line("End of the output", tail(&clear(&output)?));
             }
-            Err(e) => facts.line("Output", format!("It could not be read: {e}")),
+            Err(e) => self.line("Output", format!("It could not be read: {e}")),
         }
-        Ok(facts)
+        Ok(self.facts)
     }
 }

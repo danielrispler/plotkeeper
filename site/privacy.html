@@ -46,7 +46,7 @@
       <li>A file a run reads outside its copy is not checked. Text in UTF-16 counts as binary and is copied to a run unchecked.</li>
       <li>Back a law works in a clone with the secret-named files left out, so tests that need them fail there. That run can read the committed history, and a key committed in an ordinary file.</li>
       <li>Saved diffs you deleted can come back from a second plotkeeper with a data folder of its own, or from an older version, which save them again.</li>
-      <li>What an earlier version already recorded is not rewritten. Event log days are deleted after 30 days; the saved state of your sessions, the files of the old ones and the list of your answers, which may hold what you answered a permission request about, stay until you delete them. A search it recorded in a secret-named file can still be sent, with the text that was searched for, when you press Ask.</li>
+      <li>What an earlier version already recorded is not rewritten. Event log days are deleted after 30 days; the saved state of your sessions, the files of the old ones and the list of your answers, which may hold what you answered a permission request about, stay until you delete them.</li>
       </ul>
       <h2>What is sent to an AI provider</h2>
       <p>For all of these but an API key, plotkeeper runs the provider’s own command on your computer (<code>claude</code>, <code>codex</code> and so on), with your own login. The text goes wherever that command is set up to send it, except that plotkeeper ignores your Codex config file and uses only your Codex login.</p>

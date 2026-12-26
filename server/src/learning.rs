@@ -256,6 +256,12 @@ pub fn recorded(
     core.lock().unwrap().ask_part(session, &kept)
 }
 
+/// Whether an Ask shows and sends the text of the search `call`, a line of the event log: not when it names a secret-named file.
+/// The hook leaves such a text out; up to 0.12.0 it did not.
+fn search_shown(mut call: serde_json::Value) -> bool {
+    !studio_hook::secrets::leave_out_contents(&mut call)
+}
+
 /// The recorded facts of an Ask anchor (danielrispler/plotkeeper#125): from the ledger and the event log through its
 /// offsets, with no writer in the call. `None` when the session or the thing is not known.
 pub fn ask_facts(
@@ -266,7 +272,7 @@ pub fn ask_facts(
     let log = studio_hook::event_log(&std::env::home_dir().ok_or("no home folder")?);
     // The lock is held only to copy what the studio holds: the map and the log are read after it is freed.
     let recorded = recorded(&app.core, &session, &anchor, crate::part_lines::placed);
-    Ok(recorded.map(|r| r.read(&log)))
+    Ok(recorded.map(|r| r.read(&log, search_shown)))
 }
 
 /// A file's hunk of turn `turn` (danielrispler/plotkeeper#114), whole for the diff pane (#131) when `all`: `git diff` between the turn's two trees of worktree
@@ -430,7 +436,7 @@ pub fn ask_anchor(
     let mut clearing = Clearing::default();
     // The event log is read with the studio's lock freed.
     let facts = (recorded.ok_or("nothing is recorded about this")?)
-        .read_with(&log, |output| clearing.text(output))
+        .read_with(&log, search_shown, |output| clearing.text(output))
         .map_err(|failed| failed.to_string())?;
     let whole = match (&anchor, trees) {
         (
@@ -496,7 +502,9 @@ pub fn ask_why_not(
             studio.session(&session).map(|s| s.transcript.clone()),
         )
     };
-    let facts = facts.ok_or("this turn is not known")?;
+    // The event log is read with the studio's lock freed.
+    let log = studio_hook::event_log(&std::env::home_dir().ok_or("no home folder")?);
+    let facts = (facts.ok_or("this turn is not known")?).read(&log, search_shown);
     studio_understanding::why_not(&*app.writer, &transcript.unwrap_or_default(), &name, facts)
         .map_err(String::from)
 }

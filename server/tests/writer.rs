@@ -496,6 +496,78 @@ impl log::Log for Removals {
     fn flush(&self) {}
 }
 
+/// 0.12.0 logged a search with its text, also one of a secret-named file. An Ask shows and sends the text of a search only when the
+/// log still has its line and the hook's rule keeps it.
+#[test]
+fn an_ask_sends_no_search_text_of_a_secret_named_file_or_of_a_search_the_log_no_longer_has() {
+    isolated_home::set();
+    let log = studio_hook::event_log(&std::env::home_dir().unwrap());
+    let data = log.parent().unwrap();
+    fs::create_dir_all(data).unwrap();
+    let search = |id: &str, input: serde_json::Value| {
+        let call = json!({ "tool_name": "Grep", "tool_use_id": id, "tool_input": input });
+        [("PreToolUse", call.clone()), ("PostToolUse", call)]
+    };
+    let edited = json!({ "tool_name": "Edit", "tool_use_id": "e1",
+        "tool_input": { "file_path": data.canonicalize().unwrap().join("repo/a.rs"), "old_string": "a", "new_string": "b" } });
+    let during: Vec<_> = search(
+        "g1",
+        json!({ "pattern": "KEY=planted-one", "glob": ".env*" }),
+    )
+    .into_iter()
+    .chain(search("g2", json!({ "pattern": "KEY=an-ordinary-search" })))
+    .chain([("PreToolUse", edited.clone()), ("PostToolUse", edited)])
+    .collect();
+    let log = log_with(data, now() - 60_000, &[("a.rs", "b\n")], &during);
+    let dir = tempfile::tempdir().unwrap();
+    let behaviour = Behaviour {
+        stdout: r#"{"answer": "It looked first."}"#.into(),
+        record: true,
+        ..Behaviour::default()
+    };
+    let claude = fake(dir.path(), "claude", &behaviour);
+    let writer = ClaudeWriter::new(claude.clone(), dir.path().into());
+    let (app, _) = app_with(&log, Arc::new(writer));
+    Follower::start(&app, &log).pass();
+    let root = studio_hook::record_tree(&data.join("repo")).unwrap().0;
+    let file = json!({ "kind": "file", "turn": 0, "root": root, "path": "a.rs" });
+    let asks = [
+        ("ask_facts", json!({ "session": "s1", "anchor": file })),
+        (
+            "ask_anchor",
+            json!({ "session": "s1", "anchor": file, "what": "this", "question": "why?" }),
+        ),
+        (
+            "ask_why_not",
+            json!({ "session": "s1", "turn": 0, "name": "KEY=" }),
+        ),
+    ];
+    for logged in [true, false] {
+        if !logged {
+            for day in studio_hook::day_files(&log).unwrap() {
+                fs::write(day, "").unwrap();
+            }
+        }
+        for (command, args) in &asks {
+            let before = calls(&claude).len();
+            let reply = studio_server::api::call(&app, &NoPage, command, args.clone()).unwrap();
+            let sent: String = calls(&claude)[before..]
+                .iter()
+                .map(|c| c.stdin.clone())
+                .collect();
+            assert_eq!(sent.is_empty(), *command == "ask_facts", "{command}");
+            let seen = format!("{reply}{sent}");
+            assert!(seen.contains("Grep"), "{command} {logged}: {seen}");
+            assert!(!seen.contains("planted-one"), "{command} {logged}: {seen}");
+            assert_eq!(
+                seen.contains("an-ordinary-search"),
+                logged,
+                "{command} {logged}: {seen}"
+            );
+        }
+    }
+}
+
 /// The page shows 40 lines of a file's hunk and of a check's output, and an Ask sends as much: a private key across that cut has
 /// one of its ends cut off, so each is checked before the cut.
 #[test]

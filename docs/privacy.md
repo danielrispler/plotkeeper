@@ -29,7 +29,7 @@ From version 0.13.0, plotkeeper keeps and sends less. Secret-named files are tol
 - A file a run reads outside its copy is not checked. Text in UTF-16 counts as binary and is copied to a run unchecked.
 - Back a law works in a clone with the secret-named files left out, so tests that need them fail there. That run can read the committed history, and a key committed in an ordinary file.
 - Saved diffs you deleted can come back from a second plotkeeper with a data folder of its own, or from an older version, which save them again.
-- What an earlier version already recorded is not rewritten. Event log days are deleted after 30 days; the saved state of your sessions, the files of the old ones and the list of your answers, which may hold what you answered a permission request about, stay until you delete them. A search it recorded in a secret-named file can still be sent, with the text that was searched for, when you press Ask.
+- What an earlier version already recorded is not rewritten. Event log days are deleted after 30 days; the saved state of your sessions, the files of the old ones and the list of your answers, which may hold what you answered a permission request about, stay until you delete them.
 
 ## What is sent to an AI provider
 

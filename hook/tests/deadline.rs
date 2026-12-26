@@ -64,3 +64,26 @@ fn a_free_lock_writes_the_log_and_leaves_the_drops_file_alone() {
     // Cleanup: a leftover temp file fails no test.
     fs::remove_dir_all(&home).ok();
 }
+
+/// The trees and the line's contents are apart: a call on a secret-named file whose trees are given up is logged without its text.
+#[test]
+fn a_line_whose_trees_are_given_up_holds_no_text_of_a_secret_named_file() {
+    let home = scratch("given-up");
+    let log = studio_hook::event_log(&home);
+    let patch = "*** Begin Patch\n*** Update File: .env.local\n+K=planted\n*** End Patch";
+    let mut cmd = hook_command(&home);
+    cmd.args(["--agent", "codex"])
+        .env("PLOTKEEPER_HOOK_TREES_BUDGET_MS", "0")
+        .stderr(Stdio::piped());
+    let call = serde_json::json!({ "session_id": "s-1", "turn_id": "t-1", "hook_event_name": "PreToolUse",
+        "cwd": home, "tool_name": "apply_patch", "tool_input": { "command": patch } });
+    let out = feed(cmd, &call).wait_with_output().unwrap();
+    let said = String::from_utf8(out.stderr).unwrap();
+    let logged = crate::common::logged_text(&log);
+    // Cleanup: a leftover temp file fails no test.
+    fs::remove_dir_all(&home).ok();
+
+    assert!(said.contains("they took over"), "{said}");
+    assert!(logged.contains(".env.local"), "{logged}");
+    assert!(!logged.contains("planted"), "{logged}");
+}

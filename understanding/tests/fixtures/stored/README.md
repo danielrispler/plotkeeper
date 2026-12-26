@@ -160,7 +160,7 @@ transcript whether its agent waits for the usage limit to reset (`limit_wait`, a
 wait; #1672): two Claude Code sessions, one at your turn after an API error, one that waits. `FORMAT` stayed 19: the older samples, with
 none of the three, read with none. `understanding/tests/stored_fixtures.rs` loads it.
 
-`state-v19-4/` holds `studio-state.json`, the saved state at format 19 as written once a turn's file says that its contents are not kept
+`state-v19-5/` holds `studio-state.json`, the saved state at format 19 as written once a turn's file says that its contents are not kept
 (`not_kept`, left out when false): one Claude Code session whose turn changed such a file, a binary one and an ordinary one. `FORMAT`
 stayed 19: a file's row written before (in `full/`'s summary) reads with false. `understanding/tests/stored_fixtures.rs` loads it.
 

@@ -217,9 +217,9 @@ fn a_question_on_a_failed_check_gives_its_command_exit_code_and_output_tail() {
 
 #[test]
 fn why_didnt_it_touch_a_name_the_session_never_saw_says_so_with_no_model_call() {
-    let (studio, _log, _dir) = parse_session();
+    let (studio, log, _dir) = parse_session();
     let writer = asked(Ok("never"));
-    let facts = studio.ask_named(SESSION, 0, "lexer.rs").unwrap();
+    let facts = (studio.ask_named(SESSION, 0, "lexer.rs").unwrap()).read(&log, |_| true);
 
     let result = studio_understanding::why_not(&writer, &transcript(), "lexer.rs", facts).unwrap();
 
@@ -231,9 +231,9 @@ fn why_didnt_it_touch_a_name_the_session_never_saw_says_so_with_no_model_call() 
 #[test]
 fn why_didnt_it_touch_a_name_it_read_gives_the_writer_the_recorded_facts_and_returns_the_reasons_apart()
  {
-    let (studio, _log, _dir) = parse_session();
+    let (studio, log, _dir) = parse_session();
     let writer = asked(Ok(r#"{"answer": "Perhaps the prompt did not need it."}"#));
-    let facts = studio.ask_named(SESSION, 0, "parser").unwrap();
+    let facts = (studio.ask_named(SESSION, 0, "parser").unwrap()).read(&log, |_| true);
 
     let result = studio_understanding::why_not(&writer, &transcript(), "parser", facts).unwrap();
 

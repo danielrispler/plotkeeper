@@ -388,7 +388,7 @@ fn a_part_anchor_resolves_to_the_parts_files_over_its_turns_by_the_maps_placemen
     ];
     for (name, session, anchor, want) in cases {
         let recorded = studio_server::learning::recorded(&core, session, &anchor, place);
-        let facts = recorded.map(|r| r.read(log.path()));
+        let facts = recorded.map(|r| r.read(log.path(), |_| true));
         let section = |facts: &studio_core::AskFacts, label: &str| -> Vec<String> {
             let found = facts.sections.iter().find(|s| s.label == label);
             found.map_or(vec![], |s| s.facts.iter().map(|f| f.text.clone()).collect())
