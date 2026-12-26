@@ -4,7 +4,9 @@
 
 use crate::App;
 use std::{collections::BTreeSet, path::Path, sync::atomic::Ordering};
-use studio_core::{Cut, Session, SummaryRequest, TranscriptFormat, paths, wants_summary};
+use studio_core::{
+    Cut, Session, SummaryRequest, TranscriptFormat, WRITTEN_BEFORE, paths, wants_summary,
+};
 use studio_understanding::RuledOutNote;
 
 /// The notes of project `project`'s sessions on part `part`, live and dismissed, newest first. A session's project is its map's, the
@@ -30,11 +32,6 @@ pub fn ruled_out_dismiss(app: &App, id: &str, dismissed: bool) -> Result<(), Str
         Err(e) => Err(format!("save the ruled-out notes: {e}")),
     }
 }
-
-/// How long before its hook a turn's first transcript line may be written. Claude Code writes a prompt's line, and a subagent
-/// hand-back's, 5 to 51 ms before the hook that starts the turn is received (about 900 real ones, December 2026); a busy machine
-/// runs the hook later.
-const WRITTEN_BEFORE: u64 = 2_000;
 
 /// How many writer calls a run over session `session`, its id or a unique prefix, makes: one per ended turn that passes the gate
 /// of a turn's end and was not distilled, or with `redo` was distilled too, as the run clears them. It changes nothing.
@@ -87,7 +84,9 @@ fn turn_requests(app: &App, session: &str) -> Result<Vec<SummaryRequest>, String
             path.display().to_string()
         ));
     }
-    let cuts = studio_core::cuts(path, format)
+    // A resumed session with no prompt yet has no turn of its own to read (#1537).
+    let since = session.reads_since().unwrap_or(u64::MAX);
+    let cuts = studio_core::cuts(path, format, since)
         .map_err(|e| format!("the transcript of session {row} does not read: {e}"))?;
     let mut paired: Vec<Option<Cut>> = vec![None; session.turns.len()];
     for cut in cuts {

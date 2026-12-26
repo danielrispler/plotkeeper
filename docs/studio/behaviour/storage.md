@@ -53,6 +53,14 @@ Three caches beside the log keep what git answered, so a restart asks git only f
 - `ratify-changes.json`: the map items each landed commit changed, by repository and commit, the Ratify step's and the map's pending items. A commit never changes, so an entry never expires; a read git did not answer is not kept.
 - `part-births.json`: when each part first entered the map on the default branch, by repository and part, the staleness baseline of a part added later. A part not on it yet is kept with the default branch's commit it was read at, and read again once that commit moves.
 
+## The agents' transcripts
+
+plotkeeper keeps no copy of them. It reads Claude Code's and agy's where the agent writes them, for the session view, a subagent's log and `plotkeeper ruled-out`, and Copilot's for a turn's final reply.
+
+It passes over every line from before it knew the session (#1537): one dated earlier than the first event it has of the session, less 2 seconds (`WRITTEN_BEFORE`: an agent writes a prompt's line a few milliseconds before the hook). So a session already running when plotkeeper was installed starts with no earlier reply. For a session whose first event is a resume or a fork, its first prompt is the limit instead, and nothing is read before that prompt, since a fork copies the old conversation into its new transcript. Each line is judged by its own time, as lines are not in time order, and a message with no time counts as old.
+
+The first event is the one the saved state or the session file holds, so a session known from its start reads whole after a restart, from its file, and after the days of its first events are pruned. Only when a start refuses the saved state, and rebuilds the sessions from the log, is the first event the first one the log still has.
+
 ## Session files
 
 `sessions/` beside the log holds the sessions that left memory, one file each, `<id>.session` (spec #1521, #1529), so the saved state and a plotkeeper left running hold only the recent ones. An id is written with every character but letters, digits, `-` and `_` as `%` and its bytes in hex. A file is one line of plain JSON, the session's summary, then the whole session as gzipped JSON.

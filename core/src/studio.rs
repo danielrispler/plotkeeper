@@ -206,7 +206,10 @@ impl Studio {
                 continue;
             }
             let before = session.transcript.clone();
-            if let Some(why) = session.transcript_file.follow(&mut session.transcript) {
+            // A resume or a fork waits for its first prompt, which says from when its lines are its own (#1537).
+            if let Some(since) = session.reads_since()
+                && let Some(why) = (session.transcript_file).follow(&mut session.transcript, since)
+            {
                 log(format!(
                     "session {}: transcript unavailable, showing steps only: {why}",
                     session.agent.id

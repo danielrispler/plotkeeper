@@ -203,6 +203,48 @@ fn each_copilot_turn_takes_its_reply_from_the_transcript_and_a_long_one_asks_for
     }
 }
 
+/// A resumed Copilot session's final reply is none from before its first prompt (#1537), by each record's own time: a
+/// stop read while the transcript holds only old records takes no reply, and one landed out of order is passed over.
+#[test]
+fn a_resumed_copilot_session_takes_no_reply_from_before() {
+    // 2026-11-04T09:00:00Z; the resume is 10 minutes later.
+    const T: u64 = 1_793_782_800_000;
+    let message = |time: &str, content: &str| json!({ "type": "assistant.message", "data": { "content": content }, "timestamp": time });
+    let old = message("2026-11-04T09:01:00.000Z", "An old reply.");
+    let new = message("2026-11-04T09:10:31.000Z", "A new reply.");
+    for (records, reply) in [
+        (vec![old.clone()], ""),
+        (vec![new.clone(), old], "A new reply."),
+        (
+            vec![json!({ "type": "assistant.message", "data": { "content": "No time." } })],
+            "",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let text: String = records.iter().map(|r| format!("{r}\n")).collect();
+        std::fs::write(&path, text).unwrap();
+        let line = |event: &str, ms: u64, extra: serde_json::Value| {
+            let mut line = json!({
+                "sessionId": "s", "cwd": "/w/calc", "timestamp": T + ms, "studio_event": event,
+                "studio_agent": "copilot", "studio_received_ms": T + ms,
+                "transcriptPath": path.display().to_string(),
+            });
+            (line.as_object_mut().unwrap()).extend(extra.as_object().unwrap().clone());
+            line.to_string()
+        };
+
+        let studio = Studio::replayed([
+            line("sessionStart", 600_000, json!({ "source": "resume" })),
+            line("userPromptSubmitted", 630_000, json!({ "prompt": "go on" })),
+            line("agentStop", 635_000, json!({ "stopReason": "end_turn" })),
+        ]);
+
+        let turns = &studio.session("s").unwrap().turns;
+        assert_eq!(turns.last().unwrap().reply, reply, "{records:?}");
+    }
+}
+
 /// Each edit and run tool seen in #423's trial records its file or command, so a turn's summary
 /// has its changes and runs: Copilot CLI 1.0.114's `bash` and `apply_patch` (camelCase, the patch
 /// naming its file relative to the session's folder), and VS Code 1.139.1's `run_in_terminal` and

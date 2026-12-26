@@ -258,8 +258,9 @@ pub struct Cut {
 }
 
 /// The turns of the transcript at `path` in `format`, oldest first, read whole by the reader that follows a session, or why it
-/// cannot be read. Only a `.jsonl` path is opened, and a last line with no newline yet waits, as when it is followed.
-pub fn cuts(path: &Path, format: TranscriptFormat) -> Result<Vec<Cut>, String> {
+/// cannot be read. Only a `.jsonl` path is opened, and a last line with no newline yet waits, as when it is followed. A line
+/// from before `since` is passed over, as when it is followed.
+pub fn cuts(path: &Path, format: TranscriptFormat, since: u64) -> Result<Vec<Cut>, String> {
     if path.extension().is_none_or(|e| e != "jsonl") {
         return Err("the transcript path is not a .jsonl file".into());
     }
@@ -273,6 +274,10 @@ pub fn cuts(path: &Path, format: TranscriptFormat) -> Result<Vec<Cut>, String> {
         && line.ends_with(b"\n")
     {
         let text = String::from_utf8_lossy(&line);
+        if older(&text, since) {
+            line.clear();
+            continue;
+        }
         let opened = match format {
             TranscriptFormat::Claude => transcript.take(&text)?,
             TranscriptFormat::Agy => transcript.take_agy(&text)?,
@@ -298,8 +303,35 @@ pub fn cuts(path: &Path, format: TranscriptFormat) -> Result<Vec<Cut>, String> {
     Ok(cuts)
 }
 
+/// How long before its hook a turn's first transcript line may be written. Claude Code writes a prompt's line, and a subagent
+/// hand-back's, 5 to 51 ms before the hook that starts the turn is received (about 900 real ones, December 2026); a busy machine
+/// runs the hook later.
+pub const WRITTEN_BEFORE: u64 = 2_000;
+
+/// Whether transcript line `line` is from before `since`, in Unix milliseconds: such a line is passed over, as plotkeeper did
+/// not know the session then (`Session::reads_since`, #1537). Each line is judged by its own time, as lines are not in time
+/// order. A message with no time counts as old; a `system` notice with none is no message, and is read. A line that does not
+/// parse is the reader's to report.
+fn older(line: &str, since: u64) -> bool {
+    /// Claude Code writes `timestamp`, agy `created_at`.
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Stamp {
+        r#type: Value,
+        timestamp: Value,
+        created_at: Value,
+    }
+    let Ok(stamp) = serde_json::from_str::<Stamp>(line) else {
+        return false;
+    };
+    match stamp.timestamp.as_str().or(stamp.created_at.as_str()) {
+        Some(time) => unix_ms(time).is_none_or(|at| at < since),
+        None => stamp.r#type != "system",
+    }
+}
+
 /// The Unix milliseconds of a UTC time as the transcripts write it, `2026-11-04T09:00:01.000Z`; `None` for any other text.
-fn unix_ms(time: &str) -> Option<u64> {
+pub(crate) fn unix_ms(time: &str) -> Option<u64> {
     let time = time
         .strip_suffix('Z')
         .or_else(|| time.strip_suffix("+00:00"))?;
@@ -377,15 +409,15 @@ pub(crate) struct TranscriptFile {
 }
 
 impl TranscriptFile {
-    /// Reads the complete lines added to the transcript since the last read into `transcript`. Returns
-    /// `transcript.unavailable`'s new reason when it changed to one, for one stderr line.
-    pub(crate) fn follow(&mut self, transcript: &mut Transcript) -> Option<String> {
+    /// Reads the complete lines added to the transcript since the last read into `transcript`, passing over those from
+    /// before `since` (`older`). Returns `transcript.unavailable`'s new reason when it changed to one, for one stderr line.
+    pub(crate) fn follow(&mut self, transcript: &mut Transcript, since: u64) -> Option<String> {
         let before = transcript.unavailable.clone();
         // A corrupted transcript stays so; a gone file may come back.
         if before.as_deref().is_some_and(|why| why != GONE) {
             return None;
         }
-        match self.read(transcript) {
+        match self.read(transcript, since) {
             Ok(()) => transcript.unavailable = None,
             Err(why) => {
                 *transcript = Transcript::default();
@@ -399,7 +431,7 @@ impl TranscriptFile {
             .flatten()
     }
 
-    fn read(&mut self, transcript: &mut Transcript) -> Result<(), String> {
+    fn read(&mut self, transcript: &mut Transcript, since: u64) -> Result<(), String> {
         if self.format == TranscriptFormat::Unread {
             return Ok(());
         }
@@ -426,6 +458,7 @@ impl TranscriptFile {
             self.read_to += line.len() as u64;
             let text = String::from_utf8_lossy(&line);
             match self.format {
+                _ if older(&text, since) => {}
                 TranscriptFormat::Agy => transcript.read_agy(&text)?,
                 TranscriptFormat::Claude => transcript.read(&text)?,
                 TranscriptFormat::Unread => {}
@@ -481,13 +514,15 @@ pub struct SubagentLogFile {
     pub(crate) format: TranscriptFormat,
     pub(crate) from: u64,
     pub(crate) cwd: String,
+    /// Its lines from before this are passed over (`older`).
+    pub(crate) since: u64,
 }
 
 impl SubagentLogFile {
     /// Reads the complete lines of the log from its byte offset that belong to its subagent (a Claude
     /// line by its `agentId`, never `sessionId`; every line of an agy subagent's own transcript), or
-    /// `None` when the file is missing or is no `.jsonl`. A line that does not parse is skipped. Its
-    /// `cwd` shortens the paths of the calls' details.
+    /// `None` when the file is missing or is no `.jsonl`. A line that does not parse is skipped, and so is one from
+    /// before `since` (`older`). Its `cwd` shortens the paths of the calls' details.
     pub fn read(&self) -> Option<SubagentLog> {
         let (path, from, cwd) = (&self.path, self.from, &self.cwd);
         if path.extension().is_none_or(|e| e != "jsonl") {
@@ -499,7 +534,10 @@ impl SubagentLogFile {
         let (mut entries, mut offset, mut line) = (Vec::new(), from, Vec::new());
         while reader.read_until(b'\n', &mut line).ok()? > 0 && line.ends_with(b"\n") {
             offset += line.len() as u64;
-            if let Ok(value) = serde_json::from_slice::<Value>(&line) {
+            let text = String::from_utf8_lossy(&line);
+            if !older(&text, self.since)
+                && let Ok(value) = serde_json::from_str::<Value>(&text)
+            {
                 match self.format {
                     TranscriptFormat::Claude => {
                         if value["agentId"] == self.agent {

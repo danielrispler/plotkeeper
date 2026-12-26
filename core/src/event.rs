@@ -138,6 +138,9 @@ pub(crate) enum Happened {
     ElicitationAsked,
     /// What the agent's last message said, on a turn's or a subagent's end.
     Reply(String),
+    /// Copilot's final reply is in its transcript, not on its stop, whose `timestamp` this is: `copilot::read_reply` makes it a
+    /// `Reply` once the session, and with it the time its records are read from, is known.
+    TranscriptReply(serde_json::Value),
     /// The tasks running in the background, by id, when a turn ends.
     BackgroundTasks(Vec<String>),
     /// The id of the background task a tool call started.

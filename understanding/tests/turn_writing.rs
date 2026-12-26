@@ -3220,7 +3220,9 @@ const REPORT: &str = "[Subagent hand-back] The report follows:\n  Ruled out a sh
 
 /// A transcript line as Claude Code writes it: a `kind` line with `content`, meta when `meta`.
 fn transcript_line(kind: &str, content: Value, meta: bool) -> String {
-    json!({"type": kind, "isSidechain": false, "isMeta": meta, "message": {"role": kind, "content": content}})
+    json!({"type": kind, "isSidechain": false, "isMeta": meta, "message": {"role": kind, "content": content},
+        // After every event: the day's clock is the real one.
+        "timestamp": "2100-01-01T00:00:00.000Z"})
         .to_string()
         + "\n"
 }
