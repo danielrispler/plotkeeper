@@ -4,25 +4,17 @@ use super::*;
 
 // The session view's commands.
 
-/// The session list, in its order.
-pub fn sessions(app: &App) -> Vec<Row> {
+/// The session list as the page gets it, in its order. Each session is read where it is, never copied with its steps
+/// (#1533); the core is unlocked before the card store is locked, which ends each row's line.
+pub fn sessions(app: &App) -> serde_json::Value {
     let studio = app.core();
     let now = studio.now();
-    let list: Vec<Session> = studio.sessions().into_iter().cloned().collect();
-    let landed: HashSet<String> = (list.iter())
-        .filter(|s| studio.landed(s))
-        .map(|s| s.agent.id.clone())
+    let rows: Vec<Row> = (studio.sessions().into_iter())
+        .map(|session| Row::of(session, studio.landed(session), now))
         .collect();
     drop(studio);
     let cards = app.cards();
-    let row = |mut session: Session| Row {
-        line: cards.line(&session, now),
-        session: {
-            session.landed = landed.contains(&session.agent.id);
-            session
-        },
-    };
-    list.into_iter().map(row).collect()
+    rows.into_iter().map(|row| cards.row(row)).collect()
 }
 
 /// Daniel clicked session `id`'s row, or, with no `id`, went back to the bare map; returns the selection,

@@ -1,9 +1,14 @@
 //! `session_calls` (#1086, spec #1085): every call of a session's step ledger that has a time, as Timeline mode reads it,
-//! through `api::call` on sessions built from hook lines.
+//! through `api::call` on sessions built from hook lines. And `sessions`, the list whose rows leave those calls out (#1533).
 
 mod isolated_home;
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex, mpsc},
+    thread,
+    time::Duration,
+};
+use studio_core::TaskFacts;
 use studio_server::App;
 use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
 
@@ -191,4 +196,108 @@ fn a_session_s_calls_are_sent_with_their_kind_turn_agent_time_and_outcome() {
             studio_server::api::call(&app, &NoPage, "session_calls", json!({ "id": id })).unwrap();
         assert_eq!(got, want, "{name}");
     }
+}
+
+/// The session list as the page gets it.
+fn listed(app: &Arc<App>) -> Vec<Value> {
+    let list = studio_server::api::call(app, &NoPage, "sessions", json!({})).unwrap();
+    list.as_array().unwrap().clone()
+}
+
+#[test]
+fn a_row_of_the_list_is_the_session_with_whether_it_landed_and_its_line() {
+    const TASK: &str = "/repo/.claude/worktrees/issue-7-done";
+    let check = json!({ "command": "npm run check" });
+    let question = json!({ "questions": [{ "question": "Which one?", "header": "One", "multiSelect": false,
+        "options": [{ "label": "A", "description": "a" }, { "label": "B", "description": "b" }] }] });
+    let lines = [
+        session("new", vec![]),
+        session(
+            "asks",
+            vec![
+                starts(
+                    "asks",
+                    "AskUserQuestion",
+                    question.clone(),
+                    "q1",
+                    60_000,
+                    None,
+                ),
+                line(
+                    "asks",
+                    "PermissionRequest",
+                    60_000,
+                    json!({ "tool_name": "AskUserQuestion", "tool_input": question }),
+                ),
+            ],
+        ),
+        session(
+            "runs",
+            vec![starts("runs", "Bash", check, "b1", 2_000, None)],
+        ),
+        vec![
+            line(
+                "done",
+                "UserPromptSubmit",
+                1_500,
+                json!({ "prompt": "Fix it.", "cwd": TASK }),
+            ),
+            line(
+                "done",
+                "Stop",
+                3_000,
+                json!({ "last_assistant_message": "Fixed.\nAll tests pass.", "cwd": TASK }),
+            ),
+        ],
+    ]
+    .concat();
+    let app = app(&lines);
+    let shipped = TaskFacts {
+        safe: true,
+        merged: true,
+        issue_closed: true,
+    };
+    app.core().set_task_facts(TASK, Some(shipped));
+    app.core().tick(60_000 + 5 * 60_000);
+
+    let rows = listed(&app);
+    let shown: Vec<Value> = (rows.iter())
+        .map(|row| json!([row["id"], row["landed"], row["line"]]))
+        .collect();
+    let want = [
+        json!(["asks", false, "AskUserQuestion Which one? · 5m"]),
+        json!(["new", false, "No step yet"]),
+        json!(["runs", false, "Bash npm run check"]),
+        json!(["done", true, "Fixed."]),
+    ];
+    assert_eq!(shown, want);
+    // The rest of a row is its session as the selection sends it.
+    for mut row in rows {
+        let id = row["id"].as_str().unwrap().to_owned();
+        row.as_object_mut().unwrap().remove("line").unwrap();
+        row["landed"] = false.into();
+        let selected = studio_server::select(&app, Some(id.clone()));
+        assert_eq!(row, selected["session"], "{id}");
+    }
+}
+
+#[test]
+fn the_core_is_free_while_the_list_waits_for_the_card_store() {
+    let app = app(&session("s1", vec![]));
+    let held = app.cards();
+    let list = thread::spawn({
+        let app = app.clone();
+        move || listed(&app).len()
+    });
+    // The list has no sign of its own for where it waits: a start slower than this passes the test, and fails nothing.
+    thread::sleep(Duration::from_millis(200));
+    let (free, freed) = mpsc::channel();
+    thread::spawn({
+        let app = app.clone();
+        move || free.send(app.core().now())
+    });
+    let core = freed.recv_timeout(Duration::from_secs(10));
+    drop(held);
+    assert!(core.is_ok(), "the list holds the core while it waits");
+    assert_eq!(list.join().unwrap(), 1);
 }

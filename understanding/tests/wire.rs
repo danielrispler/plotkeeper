@@ -173,11 +173,8 @@ fn the_wire_samples_of_the_understanding_layer_are_written_for_tsc() {
     // The session list's rows, as `sessions` sends them.
     let sessions = studio.sessions().into_iter().chain(checks.sessions());
     for session in sessions.chain(terminal.sessions()) {
-        let row = Row {
-            line: store.line(session, AT),
-            session: session.clone(),
-        };
-        samples.push(("Session", json(row)));
+        let row = store.row(Row::of(session, false, AT));
+        samples.push(("Session", row));
     }
 
     // A session's cards: the store's own, and one with every slot filled.

@@ -343,7 +343,7 @@ fn a_command_answers_as_the_function_behind_it_does() {
     let f = fixture();
     let sessions = post(&f, "sessions", "{}");
     assert_eq!(sessions.status, 200);
-    let expected = serde_json::to_value(studio_server::sessions(&f.app)).unwrap();
+    let expected = studio_server::sessions(&f.app);
     assert!(!expected.as_array().unwrap().is_empty());
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&sessions.body).unwrap(),

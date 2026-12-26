@@ -27,7 +27,7 @@ use studio_core::{
 use studio_test_support::git;
 use studio_understanding::{
     AnswerSource, CardStore, CardWriter, Core, Effects, FakeWriter, Fingerprints, FormAnswers,
-    MapPart, MapParts, PartGroup, Pick, Round, RoundAnswer, RoundStatus, RuledOutNote,
+    MapPart, MapParts, PartGroup, Pick, Round, RoundAnswer, RoundStatus, Row, RuledOutNote,
     RuledOutRequest, StoredSummary, SummarySetup, Tag, TurnPaths, TurnSummary, TurnWriting, Writer,
     You, answer_by_form, copy_reply, diff_turn, fingerprint_changes, found_files, worktree_root,
 };
@@ -977,8 +977,9 @@ impl Day {
 
     /// What the session's row says at `now`.
     fn line_at(&self, now: u64) -> String {
-        let session = self.core.lock().unwrap().session("s1").cloned().unwrap();
-        self.store.lock().unwrap().line(&session, now)
+        let row = Row::of(self.core.lock().unwrap().session("s1").unwrap(), false, now);
+        let row = self.store.lock().unwrap().row(row);
+        row["line"].as_str().unwrap().to_owned()
     }
 
     fn line(&self) -> String {
