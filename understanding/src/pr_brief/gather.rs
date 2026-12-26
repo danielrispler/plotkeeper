@@ -1,7 +1,11 @@
 //! Gathering: git and gh fill a `PrSource`.
 
 use super::{CommitOnly, PrMeta, PrSource, Spec, TaggedTest, ids};
-use std::{collections::BTreeSet, path::Path, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    time::Duration,
+};
 use studio_workbench::run::{self as runner, RunError, run_until};
 /// The longest one `git` read or `gh` lookup of the gathering may take.
 const GATHER_LIMIT: Duration = Duration::from_secs(30);
@@ -162,8 +166,6 @@ fn gather_on(
     let laws: BTreeSet<String> = serde_json::from_str::<serde_json::Value>(&map_text)
         .map(|m| ids(&m, "laws"))
         .unwrap_or_default();
-    let mut tagged = Vec::new();
-    let mut read = (String::new(), String::new());
     // `git grep` exits 1 when nothing matches.
     let mut grep = runner::git(repo);
     let grep = match run_until(grep.args(["grep", "-n", "@law:", head]), GATHER_LIMIT) {
@@ -171,7 +173,9 @@ fn gather_on(
         Err(RunError::Start(e)) => return Err(format!("git did not run: {e}")),
         Err(e) => return Err(format!("git grep {e}")),
     };
-    for line in String::from_utf8_lossy(&grep.stdout).lines() {
+    let grep = String::from_utf8_lossy(&grep.stdout);
+    let mut tags = Vec::new();
+    for line in grep.lines() {
         let mut f = line.splitn(4, ':');
         let (_, path, num, text) = (
             f.next(),
@@ -192,20 +196,26 @@ fn gather_on(
         {
             continue;
         }
-        // `git grep` names a file's tags one after another: each file is read once.
-        if read.0 != path {
-            read = (
-                path.into(),
-                run("git", repo, &["show", &format!("{head}:{path}")])?,
-            );
-        }
-        tagged.push(TaggedTest {
+        tags.push((law, path, num.parse().unwrap_or(0)));
+    }
+    let paths: BTreeSet<&str> = tags.iter().map(|(_, path, _)| *path).collect();
+    let files: Vec<_> = paths.iter().map(|path| format!("{head}:{path}")).collect();
+    let texts = runner::texts(repo, &files, GATHER_LIMIT);
+    let mut bodies = BTreeMap::new();
+    for ((path, file), text) in paths.into_iter().zip(&files).zip(texts) {
+        // One the batch did not give is asked for alone, which says what is wrong with it.
+        let body = text.map_or_else(|| run("git", repo, &["show", file]), Ok)?;
+        bodies.insert(path, body);
+    }
+    let tagged = tags
+        .into_iter()
+        .map(|(law, path, line)| TaggedTest {
             law: law.to_string(),
             path: path.to_string(),
-            test: tagged_test_name(&read.1, num.parse().unwrap_or(0)),
+            test: tagged_test_name(&bodies[path], line),
             changed: false,
-        });
-    }
+        })
+        .collect();
     Ok(PrSource {
         meta,
         map_text,

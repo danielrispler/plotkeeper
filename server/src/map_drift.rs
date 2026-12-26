@@ -794,16 +794,18 @@ fn text_commits(
                 .and_then(|source| system_map::parse_lenient(source).ok())
         });
     };
-    let mut commits = log.lines().peekable();
-    while let Some(commit) = commits.next() {
+    let commits: Vec<_> = log.lines().collect();
+    // `current` is the map of the first; the rest are read as the walk comes to them.
+    let mut older = crate::history::map_versions(repo, commits.get(1..).unwrap_or_default());
+    for &commit in &commits {
         if legacy.contains(commit) {
             keep(commit, &current);
         }
         if open.is_empty() {
             break;
         }
-        let previous = commits.peek().map_or(MapRead::Absent, |parent| {
-            crate::ratify::map_at(repo, parent)
+        let previous = older.next().map_or(MapRead::Absent, |(parent, text)| {
+            text.map_or_else(|| crate::ratify::map_at(repo, parent), MapRead::Read)
         });
         let at = std::mem::replace(&mut current, previous);
         let before = match &current {
