@@ -14,6 +14,18 @@
 set -eu
 rule=$1
 shift
+# On macOS `/usr/bin/git` is a stub that asks `xcrun` for the real `git` on every call, and under a temporary HOME, as in
+# most tests, each call also runs `xcodebuild -license check`: about 83 ms of processor against 4 for the real one. A
+# check's tests make about 18,000 `git` calls (#803). So when the stub is the first `git` on PATH, the folder of the `git`
+# it forwards to goes right before `/usr/bin`. Every folder before `/usr/bin` keeps its place, and the folder's other tools
+# pass over only `/usr/bin`'s stubs, which run those same tools. Any other first `git`, such as Homebrew's or a test's fake,
+# is left first.
+if [ "$(command -v git)" = /usr/bin/git ] && [ "$(uname)" = Darwin ] && real=$(xcrun -f git 2>/dev/null) && [ -n "$real" ]; then
+  path=:$PATH:
+  path=${path%%:/usr/bin:*}:${real%/git}:/usr/bin:${path#*:/usr/bin:}
+  path=${path#:}
+  export PATH="${path%:}"
+fi
 if [ -z "${IN_MUZZLE:-}" ]; then
   if ! command -v muzzle >/dev/null 2>&1; then
     [ -n "${MUZZLE_MISSING:-}" ] || echo "check: muzzle is not on PATH, so $rule runs without its queue" >&2

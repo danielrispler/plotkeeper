@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const root = join(import.meta.dirname, "../..");
 const script = join(root, "scripts/check/muzzle.sh");
@@ -68,6 +68,29 @@ test("without muzzle, commands that run through the script in one another say so
   assert.equal(ran.status, 3, ran.stderr);
   assert.equal(ran.stderr, "check: muzzle is not on PATH, so rust-full runs without its queue\n");
 });
+
+// The `git` the wrapped command finds first on PATH (#803). On macOS `/usr/bin/git` is a stub that runs `xcrun` on every
+// call, so the script puts the `git` it forwards to right before `/usr/bin`; any other first `git`, such as a test's fake,
+// stays first. The command prints its `git` and its PATH, whose other folders must keep their places.
+const xcodeGit = process.platform === "darwin" ? spawnSync("xcrun", ["-f", "git"], { encoding: "utf8" }).stdout.trim() : "";
+const stub = { skip: !xcodeGit && "no xcrun git here", want: (bin) => `${xcodeGit} ${bin}:${dirname(xcodeGit)}:/usr/bin:/bin` };
+const GIT_ON_PATH = [
+  { kind: "the macOS stub `/usr/bin/git`", muzzle: admits, ...stub },
+  { kind: "the macOS stub and no muzzle", ...stub },
+  { kind: "the macOS stub, in a claim inside another", muzzle: admits, nested: true, ...stub },
+  { kind: "a fake `git` before the stub", skip: false, muzzle: admits, nested: false, fake: true, want: (bin) => `${bin}/git ${bin}:/usr/bin:/bin` },
+];
+
+for (const { kind, skip, muzzle, nested, fake, want } of GIT_ON_PATH) {
+  test(`the wrapped command's git, with ${kind} first on PATH`, { skip }, () => {
+    const dir = scratch(muzzle);
+    if (fake) writeFileSync(join(dir, "bin/git"), "#!/bin/sh\n", { mode: 0o755 });
+    const command = ["/bin/sh", "-c", 'echo "$(command -v git) $PATH"'];
+    const ran = gate(dir, "core-tests", {}, nested ? ["/bin/sh", script, "clippy", ...command] : command);
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.equal(ran.stdout.trim(), want(join(dir, "bin")));
+  });
+}
 
 // What takes several cores for more than a moment: a build or a run of Rust, every Node test, Chrome's pictures.
 const HEAVY = /\bcargo (\+\S+ )?(bench|build|check|clippy|install|nextest|run|test)\b|\bnode scripts\/snap\/|\bffmpeg\b/;
