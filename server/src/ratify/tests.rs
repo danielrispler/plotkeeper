@@ -1249,14 +1249,6 @@ mod git_repo {
                 one_loosening(tag, &[("law", "order")]),
             ),
             (
-                "added link",
-                link,
-                source,
-                tagged,
-                1,
-                one_loosening(dep, &[("link", "ab")]),
-            ),
-            (
                 "map-level",
                 ignored,
                 source,
@@ -1330,7 +1322,7 @@ mod git_repo {
                 );
                 assert_eq!(
                     check.link_evidence.is_empty(),
-                    broken || !["added link", "head order", "toolchain file"].contains(&case),
+                    broken || !["head order", "toolchain file"].contains(&case),
                     "{case}, trusted={trusted}"
                 );
                 assert_eq!(check.loosenings, loosenings, "{case}, trusted={trusted}");

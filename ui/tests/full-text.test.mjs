@@ -114,7 +114,7 @@ test("a folded turn line's prompt holds its full text in a hint, its Headline sc
   const turn = { id: null, prompt: "First line of a long prompt\nsecond line", message: headline, checks: [] };
   studio.selection = null;
   // The folded line reads only the session's id, and the block's turn.
-  const node = foldedTurn(/** @type {import("../../dist/types.js").Session} */ ({ id: "s" }), /** @type {import("../../dist/story.js").FeedTurn} */ (/** @type {unknown} */ ({ index: 0, turn, cards: [] })));
+  const node = foldedTurn(/** @type {import("../../dist/types.js").Session} */ (/** @type {unknown} */ ({ id: "s", state: "your_turn", turns: [turn] })), /** @type {import("../../dist/story.js").FeedTurn} */ (/** @type {unknown} */ ({ index: 0, turn, cards: [] })));
   holds(node, "prompt", "First line of a long prompt\nsecond line");
   cuts(node, "headline-text", headline);
   noEmptyTitle(node);

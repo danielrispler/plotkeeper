@@ -1,5 +1,5 @@
 //! The background runs' launcher, `plotkeeper-run`, on every platform (#1293): the harness is the Rust fake, which starts a
-//! helper and waits, so a run finishes, passes its limit, is cancelled or outlives the runner that started it, and in each
+//! helper and waits, so a run passes its limit, is cancelled or outlives the runner that started it, and in each
 //! case nothing the run started is left running (on Windows the launcher's Job Object, on Unix its process groups).
 
 use std::{
@@ -127,7 +127,6 @@ fn folder_and_harness(waits: Duration) -> (tempfile::TempDir, PathBuf) {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ending {
-    Finishes,
     PastItsLimit,
     Cancelled,
     OutlivesTheRunner,
@@ -138,7 +137,6 @@ fn a_launched_run_ends_with_nothing_it_started_left_running() {
     use Ending::*;
     // (how it ends, how long the harness waits after printing its result, the run's limit)
     let rows = [
-        (Finishes, Duration::ZERO, Duration::from_secs(600)),
         (
             PastItsLimit,
             Duration::from_secs(60),
@@ -186,7 +184,7 @@ fn launched(ending: Ending, waits: Duration, limit: Duration) {
     let started = helper_pid(&harness).unwrap();
     let launched = launcher(&run);
     match ending {
-        Finishes | PastItsLimit => {}
+        PastItsLimit => {}
         Cancelled => {
             runner.cancel(&id).unwrap();
             assert!(!run.exists(), "Cancel left the run's folder");

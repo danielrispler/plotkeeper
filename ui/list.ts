@@ -15,6 +15,7 @@ import { closePanel, panelShown, redrawPanel, showHistory } from "./panel.js";
 import { isSelected, setListed, studio } from "./state.js";
 import { titled } from "./keys.js";
 import { stateLabels, type MarkWhy, type ProjectMark, type Session, type SessionState, type Subagent } from "./types.js";
+import { shownState } from "./words.js";
 import { hoverAgents, isFound, refreshAgents, rowNote } from "./map-agents.js";
 import { showTitle } from "./alerts.js";
 import { briefMarkFor, openBriefOnMap, waitingOf } from "./rail-brief.js";
@@ -207,7 +208,7 @@ export function row(session: Session, children: Children, token: string | null =
   const clock = text("span", "", "clock");
   const first = rowLines(
     button,
-    session.state,
+    shownState(session),
     [nameNode(session), markNode(session), ...(token ? [cut(text("span", token, "id token"))] : [])],
     line === null
       ? null
@@ -309,7 +310,7 @@ export function hiding(session: Session): HTMLElement | null {
   const button = icon("hide", CROSS, () => void deps.askHide(now()).catch(failure("hide", "error")));
   button.dataset.key = `${session.id} hide`;
   button.setAttribute("aria-label", `Hide ${sessionName(session)}…`);
-  hint(button, "Hide this session from the list and History…", "start");
+  hint(button, "Hide this session from the list and History, into Hidden…", "start");
   return button;
 }
 
@@ -363,8 +364,8 @@ export function strip(sessions: Session[], shown = sessions.filter((session) => 
     ...shown.map((session, i) => {
       const button = selecting(session.id, null, `strip ${session.id}`);
       button.setAttribute("aria-pressed", String(isSelected(session.id)));
-      button.append(glyph(`strip ${session.id}`, session.state, session.unseen, session.landed), labels[i] ?? "");
-      return hint(button, `${sessionName(session)} · ${status(session.state, session.unseen, session.landed)[1]}`, "start");
+      button.append(glyph(`strip ${session.id}`, shownState(session), session.unseen, session.landed), labels[i] ?? "");
+      return hint(button, `${sessionName(session)} · ${status(shownState(session), session.unseen, session.landed)[1]}`, "start");
     }),
     ...(rest ? [idle(rest, toggle)] : []),
   ];
@@ -535,13 +536,14 @@ export function drawSidebar() {
   patch(element("history-link"), [...historyLink(studio.listed), ...clearLanded(landedToClear(studio.listed, landedClear.hidden))]);
 }
 
-// The session list's link: "History · N", with N ended or cleared sessions; none with none of them. It opens History in the left panel.
+// The session list's link: "History · N", with N ended or cleared sessions, or "History" with hidden ones alone, whose view is there (#1536);
+// none with none of them. It opens History in the left panel.
 function historyLink(sessions: Session[]): HTMLElement[] {
   const count = sessions.filter(inHistory).length;
-  if (!count) return [];
-  const link = pressable(text("button", `History · ${count}`, "history-link"), null, showHistory);
+  if (!count && !studio.hidden?.length) return [];
+  const link = pressable(text("button", count ? `History · ${count}` : "History", "history-link"), null, showHistory);
   link.dataset.key = "history";
-  return [hint(link, "Show the ended and cleared sessions", "start")];
+  return [hint(link, "Show the ended, cleared and hidden sessions", "start")];
 }
 
 // "Clear landed" at the list's end (#382), quiet, only while a landed session shows: Home's Clear (#244), with its Undo.

@@ -13,7 +13,7 @@ import { closeButton, element, keyed, patch, text } from "./dom.js";
 import { inAgentColours, logo, logoKey } from "./logos.js";
 import { overlayFocus } from "./overlay-focus.js";
 import { sessionName } from "./list-model.js";
-import { lookWords, plural } from "./words.js";
+import { doing, plural } from "./words.js";
 import { own, type Part } from "./map-model.js";
 import { weekList } from "./map-week.js";
 import type { MapWeek } from "./types.js";
@@ -53,7 +53,7 @@ function agentRow({ key, session, subagent, look, files }: AgentHere): HTMLEleme
   what.append(
     text("span", subagent ? subagent.name : name, "here-name"), " ",
     ...(subagent ? [text("span", `in ${name}`, "here-of"), " "] : []),
-    text("span", lookWords[look], `here-look${look === "needs-you" ? " needs-you" : ""}`),
+    text("span", doing({ look, session, subagent }), `here-look${look === "needs-you" ? " needs-you" : ""}`),
     ...(files.length ? [" ", list(files.map((file) => {
       const item = keyed(text("li", "", "here-file"), file);
       item.append(path(file));

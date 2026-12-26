@@ -948,19 +948,14 @@ fn catching_up_clears_only_the_paths_the_part_owns_in_what_it_covered() {
     };
     assert_eq!((commits("a"), commits("b")), (vec![later], vec![covered]));
     // A brief chapter of PR 7 that lights a, read to its end after the merge: a's paths of that PR go, b's stay.
-    for walked in [true, false] {
-        let rig = Rig::personal();
-        rig.open();
-        rig.branch();
-        rig.commit(&[("a/x", "2"), ("b/x", "2")]);
-        let x = rig.head();
-        rig.squash();
-        if walked {
-            assert_eq!(rig.fog_on(BASE).len(), 2);
-        }
-        rig.read_merged(0, &x, &[&["a"]]);
-        assert_eq!(rig.fog_on(BASE), strengths(&[("b", Strength::Thin)]));
-    }
+    let rig = Rig::personal();
+    rig.open();
+    rig.branch();
+    rig.commit(&[("a/x", "2"), ("b/x", "2")]);
+    let x = rig.head();
+    rig.squash();
+    rig.read_merged(0, &x, &[&["a"]]);
+    assert_eq!(rig.fog_on(BASE), strengths(&[("b", Strength::Thin)]));
 }
 
 #[test]

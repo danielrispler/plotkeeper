@@ -243,6 +243,11 @@ impl Studio {
                 session.identity.pr = None;
                 session.identity.named();
             }
+            // A limit that reset settles nothing: Claude Code's own prompt, a moment later, does, with no "your turn" between.
+            let cancelled = std::mem::take(&mut session.transcript.limit_cancelled);
+            if cancelled || session.transcript.limit_wait && !before.limit_wait {
+                session.settle_state();
+            }
             changed |= session.transcript != before;
         }
         changed
