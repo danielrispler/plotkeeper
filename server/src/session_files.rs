@@ -812,3 +812,6 @@ fn pending(app: &App, stored: &StoredSession) -> bool {
                 .any(|r| matches!(r.status, RoundStatus::Open | RoundStatus::Extracting))
     })
 }
+
+#[cfg(test)]
+mod tests;
