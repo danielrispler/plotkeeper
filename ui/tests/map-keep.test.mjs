@@ -5,7 +5,7 @@ import { El, fakeDocument, tauri } from "./dom.mjs";
 
 // The server's setup texts (`map_setup`): a project on GitHub gets the workflow too, `/w/gitlab` none.
 const file = (name, preview) => ({ file: name, exists: false, present: false, preview });
-const line = "When you change files, update `system-map.json` and run `npx -y plotkeeper map check` until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n";
+const line = "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n";
 const workflow = "name: Map check\non: [pull_request]\njobs:\n  map:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 22\n      - run: npx -y plotkeeper map check\n";
 tauri([], (command, args) =>
   command === "map_setup" ? { tracked: true, agent: file("CLAUDE.md", line), ci: args.project === "/w/gitlab" ? null : file(".github/workflows/map-check.yml", workflow), github: args.project !== "/w/gitlab" } : null,

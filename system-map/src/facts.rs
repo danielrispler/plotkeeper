@@ -450,10 +450,12 @@ fn numbered(text: &str) -> String {
     numbered
 }
 
-/// Accept's own files change neither a group's size nor its facts.
+/// plotkeeper's own setup files change neither a group's size nor its facts.
 pub fn is_setup_file(path: &str) -> bool {
-    matches!(path.rsplit('/').next(), Some("CLAUDE.md" | crate::MAP_FILE))
-        || path == ".github/workflows/map-check.yml"
+    matches!(
+        path.rsplit('/').next(),
+        Some("CLAUDE.md" | "AGENTS.md" | crate::MAP_FILE)
+    ) || path == ".github/workflows/map-check.yml"
 }
 
 fn excluded(path: &str) -> bool {

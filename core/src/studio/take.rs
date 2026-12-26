@@ -1397,10 +1397,10 @@ impl Take<'_> {
             }
         }
         session.running.retain(|c| c.id != self.id);
-        if !failed {
-            self.touch(tool, turn);
+        if !failed || self.event.ran() && self.event.not_found().is_some() {
+            self.touch(tool, turn, failed);
         }
-        self.decided_in_terminal(tool, failed);
+        self.decided_in_terminal(tool);
         self.question_answered(tool, failed);
         // A denied or interrupted call, or a failed Edit or Write, changed nothing: only a
         // command that ran and failed has its exit code in its error.
@@ -1409,13 +1409,17 @@ impl Take<'_> {
         if self.own {
             session.agent.step_done(event.call_id(), self.at);
         }
-        // A check's time counts toward its typical duration when it ran and did not fail.
+        // A check's time counts toward its typical duration when it ran and is known not to have failed.
         let list = self.check_lists.of(&session.cwd);
         let row = session
             .ledger
             .row(event.agent_id.as_deref(), event.call_id());
         let took = row.and_then(|r| r.began().zip(r.finished()));
-        let counted = self.own && ran && !failed && row.is_some_and(|r| !r.background);
+        let counted = self.own
+            && ran
+            && !failed
+            && !event.code_unknown()
+            && row.is_some_and(|r| !r.background);
         if let (Some((began, ended)), true) = (took, counted) {
             let command = tool.command.as_deref().unwrap_or_default();
             self.durations
@@ -1424,16 +1428,18 @@ impl Take<'_> {
     }
 
     /// A call of turn `turn` that succeeded puts its agent on the file it changed or read (spec #1556, "What the server
-    /// says"); a command reads the last file it names to a program that prints one. A file outside the session's
+    /// says"); a command reads the last file it names to a program that prints one, and one that `failed` still did when that
+    /// read surely ran (#1670). A file outside the session's
     /// repository moves nobody on the page, so it touches nothing.
-    fn touch(&mut self, tool: &Tool, turn: Option<usize>) {
+    fn touch(&mut self, tool: &Tool, turn: Option<usize>, failed: bool) {
         let (session, event) = (&mut *self.session, self.event);
         let inside = |path: &str| session.places(path, &event.cwd, self.roots);
         let shell_read = || {
             shell_reads::last_read(
                 tool.command.as_deref()?,
                 &event.cwd,
-                event.not_found(),
+                event.not_found().unwrap_or_default(),
+                failed,
                 inside,
             )
         };
@@ -1448,18 +1454,18 @@ impl Take<'_> {
     }
 
     /// A plan or a permission that still waited on Daniel was decided in the terminal: allowed if
-    /// its call went on, denied if Daniel rejected it. Its block resolves either way.
-    fn decided_in_terminal(&mut self, tool: &Tool, failed: bool) {
+    /// its call went on, a command that exited non-zero included, denied if Daniel rejected it. Its block resolves either way.
+    fn decided_in_terminal(&mut self, tool: &Tool) {
         let (session, event, id) = (&mut *self.session, self.event, &self.id);
         // shortcut: a call that failed for another reason, such as an Edit whose text was
         // not found, records no decision; read its error if that loses real ones.
         let held = session.blocks.iter().find(|w| {
             w.tool == tool.name && w.calls.iter().any(|(call, _)| Some(call) == id.as_ref())
         });
-        let answer = match failed {
-            false => Some("allow"),
-            true if event.rejected() => Some("deny"),
-            true => None,
+        let answer = match event.ran() {
+            true => Some("allow"),
+            false if event.rejected() => Some("deny"),
+            false => None,
         };
         if let (Some(block), Some(answer), Some(call)) = (held, answer, id)
             && tool.kind != ToolKind::Question

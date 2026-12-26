@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::Path;
 use studio_core::CheckStatus as Status;
-use studio_core::{PlanMode, Source, State, Studio};
+use studio_core::{Outcome, PlanMode, Source, State, Studio};
 use studio_understanding::{AnswerSource, CardStore, Level, Pick, PromptFrom, Reason, RoundStatus};
 use studio_understanding::{CheckResult, RiskLevel, RiskNotes, RiskView, Surface, Tag, Tap, You};
 
@@ -870,4 +870,41 @@ fn the_saved_state_of_format_19_loads_with_its_sessions() {
     // Hidden, so no list has it, and still there.
     assert_eq!(studio.sessions().len(), 4);
     assert_eq!(turns("sess-5"), [("Old work.".to_owned(), true)]);
+}
+
+// @law: old-stored-files-load
+#[test]
+fn the_saved_state_of_format_19_with_a_command_whose_code_is_not_known_loads() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stored/state-v19-2/studio-state.json");
+    let mut studio = Studio::default();
+
+    let at = studio.resume(&fs::read(sample).unwrap(), |file| {
+        (file == "2026-12-24.jsonl").then_some(u64::MAX)
+    });
+
+    assert!(at.is_some(), "the sample is taken");
+    let session = studio.session("sess-6").unwrap();
+    let outcomes: Vec<_> = session.ledger.rows().iter().map(|r| r.outcome).collect();
+    let failed = Outcome::Failed {
+        exit_code: Some(101),
+    };
+    assert_eq!(
+        outcomes,
+        [
+            Some(failed),
+            Some(Outcome::Succeeded),
+            Some(Outcome::CodeUnknown)
+        ]
+    );
+    let checks = session.turns[0].checks.iter();
+    let shown: Vec<_> = checks.map(|c| (c.suite.as_str(), c.status)).collect();
+    assert_eq!(
+        shown,
+        [
+            ("cargo test", Status::Failed),
+            ("cargo clippy", Status::Passed),
+            ("cargo build", Status::Ran)
+        ]
+    );
 }

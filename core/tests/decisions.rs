@@ -2,6 +2,7 @@
 //! question, plan or permission leaves the open list and enters its session's history, with what it
 //! asked, the answer, when, and whether the plotkeeper card or the terminal answered it.
 
+use crate::common;
 use serde_json::{Value, json};
 use studio_core::{Answer, Decision, PlanMode, Source, Studio};
 
@@ -268,4 +269,56 @@ fn a_plan_answered_on_the_card_keeps_its_mode_or_message() {
     let studio = replayed(&[lines[0], lines[1], lines[2], lines[3], &allowed, lines[4]]);
     let decision = &studio.session(PROBE).unwrap().decisions[0];
     assert_eq!((&decision.mode, &decision.message), (&None, &None));
+}
+
+/// #1670: a command Daniel allowed in the terminal went on when it exited, whatever its code; one that never ran records nothing.
+#[test]
+fn a_command_allowed_in_the_terminal_is_a_decision_whatever_its_exit_code() {
+    let line = |agent: &str, name: &str, ms: u64, extra: Value| {
+        let mut base = common::base("s", name, "/w/trial", ms);
+        base["studio_agent"] = agent.into();
+        base["turn_id"] = "t1".into();
+        base["prompt_id"] = "t1".into();
+        base["tool_name"] = "Bash".into();
+        base["tool_input"] = json!({ "command": "cargo test" });
+        common::with(base, extra)
+    };
+    let id = json!({ "tool_use_id": "c1" });
+    let ended =
+        |code: Value| json!({ "tool_use_id": "c1", "tool_response": "", "exit_code": code });
+    let failed = |error: &str| json!({ "tool_use_id": "c1", "error": error });
+    let allow = Some("allow");
+    let rows = [
+        ("codex", "PostToolUse", ended(json!(0)), allow),
+        ("codex", "PostToolUse", ended(json!(1)), allow),
+        ("codex", "PostToolUse", ended(Value::Null), allow),
+        (
+            "claude",
+            "PostToolUseFailure",
+            failed("Exit code 1\nboom"),
+            allow,
+        ),
+        (
+            "claude",
+            "PostToolUseFailure",
+            failed("The user doesn't want to proceed with this tool use."),
+            Some("deny"),
+        ),
+        ("claude", "PostToolUseFailure", failed("it timed out"), None),
+    ];
+    for (agent, name, end, expected) in rows {
+        let case = format!("{agent} {end}");
+        let studio = Studio::replayed([
+            line(agent, "UserPromptSubmit", 1, json!({ "prompt": "Go." })),
+            line(agent, "PreToolUse", 2, id.clone()),
+            line(agent, "PermissionRequest", 3, json!({})),
+            line(agent, name, 4, end),
+        ]);
+        let session = studio.session("s").unwrap();
+        let answers: Vec<_> = (session.decisions.iter())
+            .map(|d| d.answer.as_str())
+            .collect();
+        let expected: Vec<_> = expected.into_iter().map(Some).collect();
+        assert_eq!(answers, expected, "{case}");
+    }
 }

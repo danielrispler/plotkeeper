@@ -136,3 +136,8 @@ line first. It is the replay of a made-up log: a Claude Code session with two tu
 question, an accepted plan, a command auto mode blocked and an open permission; one in a task's worktree that triages, asks a round and
 was cleared; a Codex session waiting on its question; an agy session; and an ended one, hidden. `understanding/tests/stored_fixtures.rs`
 loads it.
+
+`state-v19-2/` holds `studio-state.json`, the saved state at format 19 as written once a command can end with no exit code known
+(`code_unknown`, #1670): one Codex session whose turn ran a failed, a passed and such a check. `FORMAT` stayed 19, as every state saved
+before still reads; an older build can't read a state that holds the new outcome, and keeps it as a backup (#1522).
+`understanding/tests/stored_fixtures.rs` loads it.
