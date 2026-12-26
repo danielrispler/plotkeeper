@@ -110,6 +110,52 @@ pub fn run_until_streamed(
     run(command, Some(input), deadline, &|| false, false, heard)
 }
 
+/// The text of each of `objects`, a `<commit>:<path>`, in order, read by one `git cat-file --batch` in `repo` within
+/// `deadline`. None for each it did not give: one that is missing or no file, one whose name has a line break, and those
+/// left when git stopped. It does not say which, so the caller asks for such a one by itself.
+pub fn texts(repo: &Path, objects: &[String], deadline: Duration) -> Vec<Option<String>> {
+    // Git reads a name a line, and drops a return before the break.
+    let one_line = |object: &&String| !object.contains(['\n', '\r']);
+    let input: String = objects
+        .iter()
+        .filter(one_line)
+        .flat_map(|object| [object, "\n"])
+        .collect();
+    if input.is_empty() {
+        return vec![None; objects.len()];
+    }
+    let mut printed = Vec::new();
+    // What git printed before it failed or was stopped still counts.
+    run_until_streamed(
+        git(repo).args(["cat-file", "--batch"]),
+        input.as_bytes(),
+        deadline,
+        &mut |piece| printed.extend_from_slice(piece),
+    )
+    .ok();
+    let mut left = printed.as_slice();
+    objects
+        .iter()
+        .map(|object| one_line(&object).then(|| next_text(&mut left)).flatten())
+        .collect()
+}
+
+/// Takes the next answer of `git cat-file --batch` off `left`: `<id> <type> <size>`, the content and a line break, or one
+/// line that ends in no size for an object git does not have. The text of a whole file; none for anything else.
+fn next_text(left: &mut &[u8]) -> Option<String> {
+    let end = left.iter().position(|byte| *byte == b'\n')?;
+    let header = String::from_utf8_lossy(&left[..end]);
+    *left = &left[end + 1..];
+    let mut fields = header.rsplit(' ');
+    let size: usize = fields.next()?.parse().ok()?;
+    let Some(content) = left.get(..size) else {
+        *left = &[];
+        return None;
+    };
+    *left = left.get(size + 1..).unwrap_or_default();
+    (fields.next() == Some("blob")).then(|| String::from_utf8_lossy(content).into_owned())
+}
+
 /// [`run_until`], for a caller that may stop waiting first: once `given_up` is true the group is killed as at the
 /// deadline, and the run ends as [`RunError::TimedOut`].
 pub fn run_until_unless(

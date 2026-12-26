@@ -9,8 +9,9 @@ use std::{
     rc::Rc,
     sync::{Arc, LazyLock, Mutex},
 };
+use studio_workbench::run;
 
-use crate::map::{default_ref, git};
+use crate::map::{GIT_READ_LIMIT, default_ref, git};
 
 /// The two inputs that can independently change a strip, even with origin still.
 #[derive(Debug, PartialEq, Serialize)]
@@ -180,6 +181,26 @@ fn map_text(repo: &Path, commit: &str) -> Option<String> {
         &["show", &format!("{commit}:{}", system_map::MAP_FILE)],
     )
     .ok()
+}
+
+/// How many map versions one git reads: a walk that stops early has read few it did not need.
+const VERSIONS: usize = 64;
+
+/// Each of `commits` with the text of its map, trimmed at the end as [`git`] does, [`VERSIONS`] read by one git once the walk comes
+/// to them. None where that git gave no text, for the caller to ask about that commit alone.
+pub(crate) fn map_versions<'a>(
+    repo: &Path,
+    commits: &[&'a str],
+) -> impl Iterator<Item = (&'a str, Option<String>)> {
+    commits.chunks(VERSIONS).flat_map(move |commits| {
+        let maps: Vec<_> = commits
+            .iter()
+            .map(|commit| format!("{commit}:{}", system_map::MAP_FILE))
+            .collect();
+        let texts = run::texts(repo, &maps, GIT_READ_LIMIT);
+        let trimmed = |text: Option<String>| text.map(|text| text.trim_end().to_string());
+        commits.iter().copied().zip(texts.into_iter().map(trimmed))
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -520,11 +541,18 @@ pub fn part_births(repo: &Path, wanted: &[String]) -> Option<BTreeMap<String, u6
         ],
     )
     .ok()?;
-    for (commit, at) in log.lines().filter_map(|line| line.split_once(' ')) {
+    let (commits, times): (Vec<_>, Vec<_>) =
+        log.lines().filter_map(|line| line.split_once(' ')).unzip();
+    let mut versions = map_versions(repo, &commits);
+    for at in times {
         if wanted.iter().all(|id| born.contains_key(id)) {
             break;
         }
-        let (Ok(at), Some(text)) = (at.parse::<u64>(), map_text(repo, commit)) else {
+        let Some((commit, text)) = versions.next() else {
+            break;
+        };
+        let (Ok(at), Some(text)) = (at.parse::<u64>(), text.or_else(|| map_text(repo, commit)))
+        else {
             continue;
         };
         let Ok(map) = serde_json::from_str::<serde_json::Value>(&text) else {
