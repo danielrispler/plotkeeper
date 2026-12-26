@@ -85,20 +85,25 @@ fn production_set(set: &str) -> bool {
             .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Whether a file is outside production code (spec #590, "The source root and `skips`"). Its source root is its folder
-/// less a trailing package path; when the folder does not end with the package path, or the file has no package line, the
-/// whole folder stands in for it. The root is outside production when it holds a `src` folder followed by a set that is
-/// no production set (`src/test`, `src/jmh`), or, with no such `src/<set>` shape, a folder named `test` or `tests`.
-fn outside_production(file: &str, package: Option<&str>) -> bool {
-    let folder: Vec<&str> = match file.rsplit_once('/') {
+/// The source root of `file` (spec #590, "The source root and `skips`"), as its folders: its folder less a trailing
+/// package path; when the folder does not end with the package path, or the file has no package line, the whole folder
+/// stands in for it.
+pub(super) fn source_root<'f>(file: &'f str, package: Option<&str>) -> Vec<&'f str> {
+    let mut folder: Vec<&str> = match file.rsplit_once('/') {
         Some((folder, _)) => folder.split('/').collect(),
         None => Vec::new(),
     };
     let package: Vec<&str> = package.map_or_else(Vec::new, |p| p.split('.').collect());
-    let root = match folder.len().checked_sub(package.len()) {
-        Some(at) if !package.is_empty() && folder[at..] == package[..] => &folder[..at],
-        _ => &folder[..],
-    };
+    if folder.ends_with(&package) {
+        folder.truncate(folder.len() - package.len());
+    }
+    folder
+}
+
+/// Whether a file is outside production code: its source root holds a `src` folder followed by a set that is no
+/// production set (`src/test`, `src/jmh`), or, with no such `src/<set>` shape, a folder named `test` or `tests`.
+fn outside_production(file: &str, package: Option<&str>) -> bool {
+    let root = source_root(file, package);
     let mut shaped = false;
     for pair in root.windows(2) {
         if pair[0] == "src" {
@@ -113,25 +118,25 @@ fn outside_production(file: &str, package: Option<&str>) -> bool {
 
 /// One `import` declaration.
 #[derive(Debug)]
-struct Import {
-    is_static: bool,
+pub(super) struct Import {
+    pub(super) is_static: bool,
     /// The dotted name's segments, a `.*` left out.
-    name: Vec<String>,
-    on_demand: bool,
+    pub(super) name: Vec<String>,
+    pub(super) on_demand: bool,
     /// The raw line of the `import` keyword.
-    line: u32,
+    pub(super) line: u32,
 }
 
 /// What the reader takes from a Java file: its package line, its imports and the top-level types it declares.
 #[derive(Debug, Default)]
-struct Unit {
-    package: Option<String>,
-    imports: Vec<Import>,
+pub(super) struct Unit {
+    pub(super) package: Option<String>,
+    pub(super) imports: Vec<Import>,
     /// The modules its `import module M;` declarations name.
     module_imports: Vec<String>,
     /// The name of the module a `module-info.java` declares.
     module: Option<String>,
-    types: Vec<String>,
+    pub(super) types: Vec<String>,
 }
 
 type Tokens = [(Tok, u32)];
@@ -371,9 +376,8 @@ impl Index {
     }
 }
 
-/// Each Java file paired with the files that declare the types it imports.
-fn java_imports(repo: &Repo) -> Output {
-    // Each file the map reads, with its unit: tracked, not ignored, not outside production code. Each is read once.
+/// Each file the map reads, with its unit: tracked, not ignored, not outside production code. Each is read once.
+pub(super) fn units<'r>(repo: &Repo<'r>) -> BTreeMap<&'r str, Unit> {
     let mut units: BTreeMap<&str, Unit> = BTreeMap::new();
     for &file in repo.files() {
         if !JavaImports.reads(file) || repo.is_ignored(file) {
@@ -389,6 +393,12 @@ fn java_imports(repo: &Repo) -> Output {
             units.insert(file, unit);
         }
     }
+    units
+}
+
+/// Each Java file paired with the files that declare the types it imports.
+fn java_imports(repo: &Repo) -> Output {
+    let units = units(repo);
     let index = Index::new(&units);
     // Each module a `module-info.java` declares, with its roots: the folders of its declarers.
     let mut modules: BTreeMap<&str, Vec<&str>> = BTreeMap::new();

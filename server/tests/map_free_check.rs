@@ -1214,4 +1214,15 @@ fn only_parts_whose_code_is_all_skipped_tests_explain_missing_imports() {
     bench.commit("system-map.json", &map.to_string());
     assert!(bench.focus());
     assert_eq!(bench.state()["skipped_test_parts"], json!(["a"]));
+
+    // Kotlin: a source set named for tests is one, though no folder is named `test`; a flavour's is not.
+    map["extractors"] = json!(["kotlin-imports"]);
+    map["parts"][0]["paths"] = json!(["ui/src/androidTest/"]);
+    map["parts"][1]["paths"] = json!(["ui/src/free/"]);
+    let code = "package app\nclass A\n";
+    write(&bench.main, "ui/src/androidTest/kotlin/app/A.kt", code);
+    write(&bench.main, "ui/src/free/kotlin/app/A.kt", code);
+    bench.commit("system-map.json", &map.to_string());
+    assert!(bench.focus());
+    assert_eq!(bench.state()["skipped_test_parts"], json!(["a"]));
 }
