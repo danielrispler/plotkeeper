@@ -598,47 +598,94 @@ test("the dialog says what stays, and the lines that only sometimes apply once i
   }
 });
 
-test("confirming takes the row away at once; only a failure that deleted nothing brings it back, with the reason (#1542)", async () => {
-  const gone = "The session is deleted, but some of it could not be erased yet. plotkeeper tries the rest again later: usage: denied";
-  /** @type {[string | null, string[], RegExp | null][]} */
-  const outcomes = [
-    [null, ["Two"], null],
-    ["plotkeeper is still reading its event log. Try again in a moment", ["One", "Two"], /One was not deleted: plotkeeper is still reading/],
-    [gone, ["Two"], /The session is deleted, but .* usage: denied/],
-  ];
-  for (const view of /** @type {const} */ (["history", "hidden"])) {
+// How a deletion can end: its error, the rows after it, and what is said.
+const gone = "The session is deleted, but some of it could not be erased yet. plotkeeper tries the rest again later: usage: denied";
+/** @type {[string | null, string[], RegExp | null][]} */
+const outcomes = [
+  [null, ["Two"], null],
+  ["plotkeeper is still reading its event log. Try again in a moment", ["One", "Two"], /One was not deleted: plotkeeper is still reading/],
+  [gone, ["Two"], /The session is deleted, but .* usage: denied/],
+];
+// Where its row comes from.
+/** @type {["history" | "hidden", string, (id: string, name: string, at: number) => any][]} */
+const kinds = [
+  ["history", "stored", (id, name, at) => stored(id, name, { last_event_at: at })],
+  ["hidden", "hidden", (id, name, at) => hidden(id, name, { last_event_at: at })],
+  ["history", "in the list", (id, name, at) => session(id, "ended", at, { name })],
+];
+
+test("confirming takes the row away at once, says so once it takes over a second, and only a failure that deleted nothing brings it back, with the reason (#1542)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const [view, kind, make] of kinds) {
     for (const [error, after, words] of outcomes) {
-      const make = view === "hidden" ? hidden : stored;
-      const rows = [make("a", "One", { last_event_at: 3 }), make("b", "Two", { last_event_at: 2 })];
-      const page = await historyPage([], rows);
+      const rows = [make("a", "One", 3), make("b", "Two", 2)];
+      const inList = kind === "in the list";
+      const page = await historyPage(inList ? rows : [], inList ? [] : rows);
       await page.open(view);
       /** @type {(value?: unknown) => void} */
       let done = () => {};
       page.server.answers.erase_facts = () => ({ retired_cards: false, unreadable: [] });
       // The server lists the deletion as unfinished while git still runs, which the notice must not flash.
-      page.server.answers.unfinished_deletions = () => [{ id: "a", at: 5, left: ["/w: 2 git refs"], can_forget: true }];
+      page.server.answers.unfinished_deletions = () => [{ id: "a", at: 5, left: ["the git refs of its turns in /w"], can_forget: true }];
       page.server.answers.erase_session = () =>
         new Promise((resolve, reject) => (done = () => (error ? reject(new Error(error)) : resolve(null))));
       await ask(page, "a");
       await press("delete");
-      assert.deepEqual([dialog().open, page.names(), page.focus()], [false, ["Two"], "b erase"], `${view} ${error}: at once`);
+      assert.deepEqual([dialog().open, page.names(), page.focus()], [false, ["Two"], "b erase"], `${kind} ${error}: at once`);
+      t.mock.timers.tick(900);
+      assert.doesNotMatch(said(), /Deleting/, `${kind} ${error}: a quick one says nothing`);
+      t.mock.timers.tick(200);
+      assert.match(said(), /Deleting One…/, `${kind} ${error}: a slow one says that it runs`);
+      assert.equal(node("reply-toast").hidden, false);
       // Another event meanwhile reads the row again, and it stays away.
       await page.changed();
       readDeletions();
       await settled();
-      assert.deepEqual(page.names(), ["Two"], `${view} ${error}: while it runs`);
-      assert.equal(node("deletion-toast").hidden, true, `${view} ${error}: no notice while it runs`);
-      if (error !== gone && error) page.server.kept = rows;
-      else page.server.kept = [rows[1]];
+      assert.deepEqual(page.names(), ["Two"], `${kind} ${error}: while it runs`);
+      assert.equal(node("deletion-toast").hidden, true, `${kind} ${error}: no notice while it runs`);
+      if (!error || error === gone) {
+        // The list comes before the answer.
+        if (inList) await page.now([rows[1]], []);
+        else page.server.kept = [rows[1]];
+      }
       done();
       await settled();
+      assert.doesNotMatch(said(), /Deleting/, `${kind} ${error}: it runs no more`);
+      assert.equal(/One/.test(said()), !!words, `${kind} ${error}: only a failure has more to say`);
       assert.deepEqual(page.calls.filter(([command]) => command === "erase_session").at(-1), ["erase_session", { id: "a" }]);
-      assert.deepEqual(page.names(), after, `${view} ${error}`);
-      assert.equal(node("deletion-toast").hidden, false, `${view} ${error}: what is left shows once it answered`);
-      if (words) assert.match(said(), words, view);
+      assert.deepEqual(page.names(), after, `${kind} ${error}`);
+      assert.equal(node("deletion-toast").hidden, false, `${kind} ${error}: what is left shows once it answered`);
+      if (words) assert.match(said(), words, kind);
       dismiss();
     }
   }
+});
+
+test("dismissing the notice while a deletion runs keeps it closed for what it showed, and what that deletion leaves shows later (#1521)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = await historyPage([], [stored("a", "One")]);
+  const old = { id: "old", at: 3, left: ["usage: denied"], can_forget: false };
+  const its = { id: "a", at: 5, left: ["the git refs of its turns in /w"], can_forget: true };
+  /** @type {(value?: unknown) => void} */
+  let done = () => {};
+  page.server.answers.erase_facts = () => ({ retired_cards: false, unreadable: [] });
+  page.server.answers.erase_session = () => new Promise((resolve) => (done = resolve));
+  page.server.answers.unfinished_deletions = () => [old, its];
+  const notice = node("deletion-toast");
+  await ask(page, "a");
+  await press("delete");
+  readDeletions();
+  await settled();
+  assert.deepEqual([notice.hidden, notice.querySelectorAll(".deletion").length], [false, 1], "the other one's");
+  notice.querySelector('[aria-label="Dismiss"]').click();
+  readDeletions();
+  await settled();
+  assert.equal(notice.hidden, true, "nothing new to show");
+  done();
+  await settled();
+  assert.deepEqual([notice.hidden, notice.querySelectorAll(".deletion").length], [false, 2], "what the deletion left is new");
+  t.mock.timers.tick(2000);
+  assert.doesNotMatch(said(), /Deleting/, "it was done within a second");
 });
 
 test("a session that starts again while the dialog is open closes it, and nothing is deleted (#1542)", async () => {

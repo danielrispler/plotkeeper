@@ -25,6 +25,11 @@ export function showNotice(message: string) {
   drawReplies();
 }
 
+/** Takes `message`, which `showNotice` showed, away again: it is true no more. */
+export function dropNotice(message: string) {
+  if (replies.delete(message.trim())) drawReplies();
+}
+
 // Settings reads replace the earlier diagnostics, keeping the parser's original words.
 export function setSettingsErrors(settingsErrors: string[]) {
   messageToast("settings-toast", settingsErrors.join("\n"));

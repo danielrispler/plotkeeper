@@ -1027,7 +1027,7 @@ export const mapDeletionNotice = (): Fixture =>
       checkAll("with the deletion notice");
       log("panel ok");`, {
     unfinished_deletions: [
-      { id: "4f1c2d8a-77b1-4c0e-9d52-1a6f3e90c4b7", at: Date.now() - 3600e3, left: ["/Users/you/work/falinks: 4 git refs, as the folder is not there"], can_forget: true },
+      { id: "4f1c2d8a-77b1-4c0e-9d52-1a6f3e90c4b7", at: Date.now() - 3600e3, left: ["the git refs of its turns in /Users/you/work/falinks"], can_forget: true },
       { id: "b9e04a13-5c2f-4d61-8f07-2e9a6c1d3f58", at: Date.now() - 600e3, left: ["rounds.json: Permission denied (os error 13)"], can_forget: false },
     ],
     contrast: true,

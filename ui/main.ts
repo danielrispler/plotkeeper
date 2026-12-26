@@ -32,7 +32,7 @@ import { drawSidebar, holdList, listedAway, listOrder, listUnread, showSessions,
 import { listSpace, secondLine, sessionName, sidebarSessions } from "./list-model.js";
 import { deselect, openTurn, pressSession, select, sessionKept, show } from "./selection.js";
 import { diffIn, logIn, startPanes } from "./panes.js";
-import { readDeletions } from "./erase.js";
+import { YES as DELETE_YES, readDeletions } from "./erase.js";
 import { drawHistory, historyChanged, readHistory } from "./history.js";
 import { besideSheet, closePanel, panelShown, showHistory, showPanel, startPanel } from "./panel.js";
 import { followProject, openPrPanel, prPanelIn } from "./pr-panel.js";
@@ -359,7 +359,7 @@ for (const [id, words] of [
   ["rename-dialog-cancel", "Keep the old name (Esc)"],
   ["hide-dialog-hide", "Take it off the list and out of History, into Hidden"],
   ["hide-dialog-cancel", "Keep it (Esc)"],
-  ["delete-dialog-delete", "Delete this session for good; this cannot be undone"],
+  ["delete-dialog-delete", DELETE_YES],
   ["delete-dialog-cancel", "Keep it (Esc)"],
   ["confirm-yes", "Go ahead; this cannot be undone"],
   ["confirm-dialog-cancel", "Keep it (Esc)"],

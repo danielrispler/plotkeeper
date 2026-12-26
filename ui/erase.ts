@@ -3,7 +3,7 @@
 
 import { availability, failure, invoke, isUnavailable, keyed, logLine, messageOf, patch, pressable, sayAction, text } from "./dom.js";
 import { element } from "./elements.js";
-import { showNotice } from "./notice.js";
+import { dropNotice, showNotice } from "./notice.js";
 import { messageToast } from "./toast-stack.js";
 import type { EraseFacts, UnfinishedDeletion } from "./types.js";
 
@@ -20,7 +20,8 @@ export type Deleting = { id: string; name: () => string; ended: () => boolean; t
 let asked: { row: Deleting; name: string } | null = null;
 let opening = 0;
 
-const YES = "Delete this session for good; this cannot be undone";
+/** What the dialog's Delete says it does. */
+export const YES = "Delete this session for good; this cannot be undone";
 
 const dialog = () => element("delete-dialog") as HTMLDialogElement;
 
@@ -81,15 +82,25 @@ export async function askDelete(row: Deleting) {
 
 // The sessions whose `erase_session` has not answered: the server lists one as unfinished while git deletes its refs.
 const running = new Set<string>();
+/** How long an `erase_session` runs before the page says so: git and a large saved state take seconds, and the row is gone. */
+const SLOW_MS = 1000;
 
 async function erase(row: Deleting, name: string) {
   const done = row.take();
   running.add(row.id);
+  const words = `Deleting ${name}…`;
+  const slow = setTimeout(() => showNotice(words), SLOW_MS);
+  const answered = () => {
+    clearTimeout(slow);
+    dropNotice(words);
+  };
   try {
     await invoke("erase_session", { id: row.id });
+    answered();
     done(true);
     sayAction(`${name} is deleted`);
   } catch (e) {
+    answered();
     const reason = messageOf(e);
     const gone = reason.startsWith(DELETED_BUT);
     done(gone);
@@ -108,7 +119,8 @@ let latest = 0;
 // What runs for a deletion, and why the last try of it failed.
 const busy = new Map<string, "retry_deletion" | "forget_deletion">();
 const failed = new Map<string, string>();
-// The deletions the notice held when it was dismissed: it stays closed while they are the same.
+// The deletions the notice holds, and those it held when it was dismissed: it stays closed while they are the same.
+let held = "";
 let dismissed = "";
 
 /** Reads the deletions that are not finished, and draws the notice. */
@@ -185,13 +197,13 @@ function drawNotice() {
   const toast = globalThis.document?.getElementById?.("deletion-toast");
   if (!toast) return;
   const listed = unfinished.filter(({ id }) => !running.has(id));
-  const held = listed.map(keyOf).join("\n");
+  held = listed.map(keyOf).join("\n");
   const count = listed.length;
   const words = held === dismissed || !count ? "" : count === 1 ? "A deletion is not finished" : `${count} deletions are not finished`;
   const focused = toast.contains(document.activeElement);
   messageToast("deletion-toast", words, {
     dismiss: () => {
-      dismissed = unfinished.map(keyOf).join("\n");
+      dismissed = held;
     },
     content: (body) => {
       let list = body.querySelector<HTMLElement>(".deletions");
