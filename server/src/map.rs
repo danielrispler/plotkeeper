@@ -144,6 +144,9 @@ pub struct MapState {
     /// The shown map’s open flags, one row per affected part and item.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drift_flags: Vec<crate::map_drift::DriftFlag>,
+    /// The check of what landed (spec #1683), while it runs or after it failed: `fog`, `unread` and `ratify` may lack the newest commits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub landed_check: Option<LandedCheck>,
 }
 
 impl MapState {
@@ -657,6 +660,7 @@ fn read_from(repo: &Path, pending: impl FnOnce(&str) -> Option<PathBuf>) -> MapS
         drifted: Vec::new(),
         not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
+        landed_check: None,
     };
     let Ok(main) = studio_workbench::main_checkout(repo) else {
         state.status = Status::NotGit;
@@ -896,16 +900,219 @@ fn fetch_later(
     })
 }
 
-/// After the Map view's fetch of `project`, done or skipped: its fog is walked, and its first walk starts it clear at the fetched
-/// tip. A fetch that `moved` the default branch draws the map again.
-fn landed(app: &crate::App, project: &str, moved: bool) {
-    let repo = Path::new(project);
+/// After the Map view's fetch of `project`, done or skipped: what landed is checked, and a project's first open starts its fog clear at
+/// the fetched tip. A fetch that `moved` the default branch, and a check that ended, draw the map again.
+fn landed(app: &Arc<crate::App>, project: &str, moved: bool) {
     let Ok(file) = state_file() else { return };
-    if let Err(why) = crate::fog::refresh(repo, &file, project, true) {
-        log::warn!("map: fog of {project} failed: {why}");
+    if read_user(&file, project).fog.processed.is_none()
+        && let Err(why) = crate::fog::refresh(Path::new(project), &file, project, true)
+    {
+        log::warn!("map: the mist of {project} was not started: {why}");
     }
-    if moved {
+    let checked = check_landed(app, project, &file, false);
+    if moved || checked {
         app.events.emit("map-landed", project.into());
+    }
+}
+
+/// What the map says of the check of what landed (spec #1683); `LandedCheck` in `ui/types.ts`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum LandedCheck {
+    Checking,
+    /// The words of Why?: what the failure means for the map, what happened, and what to do, with a command to run when there is one.
+    Failed {
+        means: String,
+        why: String,
+        fix: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+    },
+}
+
+/// The commits a check of what landed is about: the walked branch's tip and the default branch's. The inner none: the repository has no
+/// such branch. The outer: git did not answer.
+type Tips = Option<Option<(String, String)>>;
+
+/// `repo`'s [`Tips`] as git has them now.
+fn landed_tips(repo: &Path) -> Tips {
+    let read = || -> Result<_, CheckFailed> {
+        let (Some(walked), Some((reference, _))) =
+            (checked_walked_ref(repo)?, checked_default_ref(repo)?)
+        else {
+            return Ok(None);
+        };
+        let tips = checked_git(repo, &walked, &["rev-parse", &walked, &reference])?;
+        Ok(tips
+            .split_once('\n')
+            .map(|(walked, landed)| (walked.to_string(), landed.to_string())))
+    };
+    read().ok()
+}
+
+/// The check of what landed, one at a time per project (spec #1683): the walk that files the mist (`fog::refresh`), then the map changes
+/// that wait for a decision (`ratify::read_changes`). The map's read starts it behind its answer; the thread after a fetch and the end of
+/// an agent's turn run it themselves. The state is kept in memory only.
+#[derive(Default)]
+pub struct LandedChecks(Mutex<HashMap<String, LandedSlot>>);
+
+#[derive(Default)]
+struct LandedSlot {
+    running: bool,
+    /// A call came while the check ran, so it looks once more whether the tips moved before it ends.
+    again: bool,
+    /// The tips the last check that ended was of, and why it failed when it did.
+    ended: Option<(Tips, Option<LandedCheck>)>,
+}
+
+/// What a call to look at a project's check is told: what the map says of it, and the check when it is this call's to run.
+type Looked = (Option<LandedCheck>, Option<LandedClaim>);
+
+/// The right to run a project's one check. Dropped before the check ended (its thread panicked, or was never started), it frees the
+/// project, which never stays at "checking".
+struct LandedClaim {
+    checks: Arc<LandedChecks>,
+    project: String,
+    ended: bool,
+}
+
+impl Drop for LandedClaim {
+    fn drop(&mut self) {
+        if !self.ended
+            && let Some(slot) = self.checks.slots().get_mut(&self.project)
+        {
+            slot.running = false;
+            slot.again = false;
+        }
+    }
+}
+
+impl LandedChecks {
+    fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<String, LandedSlot>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Looks at `project`'s check, whose branches are at `tips`; `needed`: something landed was not checked. A running one is left to
+    /// it. One that ended at these tips is not run again, so the redraw it causes never starts it, unless it failed and `again` asks.
+    fn look(self: &Arc<Self>, project: &str, tips: &Tips, needed: bool, again: bool) -> Looked {
+        let mut slots = self.slots();
+        let slot = slots.entry(project.to_string()).or_default();
+        if slot.running {
+            slot.again = true;
+            return (Some(LandedCheck::Checking), None);
+        }
+        if !needed {
+            return (None, None);
+        }
+        if let Some((at, failed)) = &slot.ended
+            && at == tips
+            && !(again && failed.is_some())
+        {
+            return (failed.clone(), None);
+        }
+        slot.running = true;
+        drop(slots);
+        let claim = LandedClaim {
+            checks: self.clone(),
+            project: project.to_string(),
+            ended: false,
+        };
+        (Some(LandedCheck::Checking), Some(claim))
+    }
+}
+
+impl LandedClaim {
+    /// Runs `check`, which says why it failed, and again while the `tips` moved since it began. No lock is held while either runs.
+    fn run(mut self, tips: impl Fn() -> Tips, check: impl Fn() -> Option<LandedCheck>) {
+        let mut last: Option<(Tips, Option<LandedCheck>)> = None;
+        loop {
+            let now = tips();
+            if last.as_ref().is_none_or(|(at, _)| *at != now) {
+                last = Some((now, check()));
+            }
+            let mut slots = self.checks.slots();
+            let slot = slots.entry(self.project.clone()).or_default();
+            // Looked at and ended under one lock, so a call after it starts a check of its own.
+            if std::mem::take(&mut slot.again) {
+                continue;
+            }
+            slot.running = false;
+            slot.ended = last;
+            drop(slots);
+            self.ended = true;
+            return;
+        }
+    }
+}
+
+/// Whether something landed on `tips` that `user`'s mist does not have, or whose map changes are not `known`. Nothing is, before the
+/// project's first open started its mist.
+fn landed_unchecked(user: &UserState, tips: &Tips, known: bool) -> bool {
+    let fog = &user.fog;
+    let walked = match tips {
+        Some(Some((walked, _))) => fog.processed.as_ref() == Some(walked),
+        Some(None) => true,
+        None => false,
+    };
+    fog.processed.is_some() && !(walked && fog.reviews_started && known)
+}
+
+/// Checks what landed in `project` on this thread, unless a check of it runs, which then looks once more. `again`: also after a failure
+/// at the same tips. Whether a check ended here, so the map must be read again.
+pub(crate) fn check_landed(app: &crate::App, project: &str, file: &Path, again: bool) -> bool {
+    let repo = Path::new(project);
+    let user = read_user(file, project);
+    if user.fog.processed.is_none() {
+        return false;
+    }
+    let (_, known) = pending_ratify(app, project);
+    let tips = landed_tips(repo);
+    let needed = landed_unchecked(&user, &tips, known);
+    let (_, claim) = app.landed.look(project, &tips, needed, again);
+    claim.is_some_and(|claim| {
+        run_landed(app, claim, file);
+        true
+    })
+}
+
+/// Runs the claimed check of what landed: the walk, then the map changes.
+fn run_landed(app: &crate::App, claim: LandedClaim, file: &Path) {
+    let project = claim.project.clone();
+    let repo = Path::new(&project);
+    let check = || {
+        let walked = crate::fog::refresh(repo, file, &project, false);
+        let (half, failed) = match walked {
+            Err(failed) => ("mist", failed),
+            Ok(()) => {
+                let mine = ratify_project(&project).ok()?;
+                let read = crate::ratify::read_changes(&app.changes, repo, &mine);
+                ("map changes", read.err()?)
+            }
+        };
+        log::warn!("map: the {half} of {project} could not be checked: {failed}");
+        Some(LandedCheck::Failed {
+            means: String::new(),
+            why: failed.to_string(),
+            fix: String::new(),
+            command: None,
+        })
+    };
+    claim.run(|| landed_tips(repo), check);
+}
+
+/// `project`'s record of what was ratified, started now when it has none.
+fn ratify_project(project: &str) -> Result<crate::ratify::Project, String> {
+    let file = crate::ratify::file()?;
+    crate::ratify::start(&file, project, crate::ratify::now())
+}
+
+/// The items of `project` not yet ratified, of the landed commits whose changes are known, and whether all of them are.
+fn pending_ratify(app: &crate::App, project: &str) -> (Vec<crate::ratify::Pending>, bool) {
+    match ratify_project(project) {
+        Ok(mine) => crate::ratify::pending(&app.changes, Path::new(project), &mine),
+        Err(_) => (Vec::new(), true),
     }
 }
 
@@ -948,10 +1155,6 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     }
     let repo = Path::new(&project);
     let file = state_file()?;
-    // Only the fetch's thread starts a project's fog (`landed`), so a first open starts clear at the fetched tip.
-    if let Err(why) = crate::fog::refresh(repo, &file, &project, false) {
-        log::warn!("map: fog of {project} failed: {why}");
-    }
     // The first map with this build is every part's staleness baseline.
     if let Err(why) = crate::staleness::start(&file, &project, crate::ratify::now()) {
         log::warn!("map: staleness of {project} failed: {why}");
@@ -1000,10 +1203,8 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     state.ready = app.prs.ready(&project);
     state.pr_consent = crate::settings::pr_consent(&project);
     app.briefs.annotate(&project, &mut state.ready);
-    state.ratify = crate::ratify::file()
-        .and_then(|file| crate::ratify::start(&file, &project, crate::ratify::now()))
-        .map(|mine| crate::ratify::pending(&app.changes, repo, &mine))
-        .unwrap_or_default();
+    let known;
+    (state.ratify, known) = pending_ratify(app, &project);
     // The record of runs and the plan, read once for every cost figure the state carries.
     let costs = app.runner.costs();
     state.runs = app.runner.runs_with(&project, &costs);
@@ -1013,7 +1214,35 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     state.micro_worlds = app.worlds.state(&project, state.commit.as_deref(), &costs);
     state.law_patches = app.laws.patches(&project, &costs);
     state.law_estimate = Some(costs.estimate(crate::runner::Kind::BackLaw, 1));
+    state.landed_check = check_behind(app, &project, &file, &state.user, known, fetch);
     Ok(state)
+}
+
+/// What the answer that holds `user`'s mist says of the check of what landed. The check it needs starts on a thread of its own, last of
+/// all, so it holds up no answer; the page reads the map again when it ended (`map-landed`). `again`: the page asked with a fetch (Try
+/// again, a focus), so a failed one is started again.
+fn check_behind(
+    app: &Arc<crate::App>,
+    project: &str,
+    file: &Path,
+    user: &UserState,
+    known: bool,
+    again: bool,
+) -> Option<LandedCheck> {
+    // Only the fetch's thread starts a project's mist (`landed`), so a first open starts clear at the fetched tip and says nothing.
+    user.fog.processed.as_ref()?;
+    let tips = landed_tips(Path::new(project));
+    let needed = landed_unchecked(user, &tips, known);
+    let (said, claim) = app.landed.look(project, &tips, needed, again);
+    if let Some(claim) = claim {
+        let (app, file) = (app.clone(), file.to_path_buf());
+        std::thread::spawn(move || {
+            let project = claim.project.clone();
+            run_landed(&app, claim, &file);
+            app.events.emit("map-landed", project.into());
+        });
+    }
+    said
 }
 
 /// Fog on `source`, the map fog measures: each misted part, what it has not caught up on, and Next to read. The first map state whose

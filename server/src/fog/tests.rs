@@ -409,13 +409,18 @@ fn mark_as_caught_up_clears_the_commits_its_card_listed_and_no_others() {
         change("3");
         let both = card(&rig, "a");
         assert_eq!(both.len(), 2);
+        let newer: Vec<String> = both
+            .iter()
+            .filter(|c| !first.contains(c))
+            .cloned()
+            .collect();
         know(&rig, "a", &first);
-        assert_eq!(card(&rig, "a"), both[1..], "by file: {by_file}");
+        assert_eq!(card(&rig, "a"), newer, "by file: {by_file}");
         assert_eq!(card(&rig, "b"), both, "another part keeps its own");
 
         // The first tab's old list again: nothing newer goes.
         know(&rig, "a", &first);
-        assert_eq!(card(&rig, "a"), both[1..]);
+        assert_eq!(card(&rig, "a"), newer);
 
         // Cleared for good: a later walk brings back nothing, and files what is new.
         know(&rig, "a", &both);

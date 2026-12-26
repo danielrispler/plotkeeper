@@ -1079,3 +1079,438 @@ fn the_first_mist_shown_sets_the_misted_flag_for_good_and_names_next_to_read() {
     map_know(main.clone(), "b".into(), landed).unwrap();
     assert_eq!(shown(None), (None, true, true));
 }
+
+// ---- The check of what landed (spec #1683): behind the map's answer, one at a time per project.
+
+const LANDED: &str = r#"{"version":2,"parts":[
+    {"id":"a","name":"A","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["a/"]},
+    {"id":"b","name":"B","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["b/"]}],
+  "actors":[],"links":[],"ignored":[],"laws":[{"id":"l","on":"a","backing":"trust","text":"First."}]}"#;
+
+/// What the page hears.
+#[derive(Default)]
+struct Heard(Mutex<Vec<String>>);
+
+impl crate::Sink for Heard {
+    fn emit(&self, name: &str, _: serde_json::Value) {
+        self.0.lock().unwrap().push(name.into());
+    }
+    fn focused(&self) -> bool {
+        false
+    }
+    fn replayed(&self) {}
+}
+
+/// A repository, an app over it, and a `git` on the PATH that a test can hold or make fail.
+struct Landing {
+    home: tempfile::TempDir,
+    /// The fakes' folder, first on the PATH.
+    bin: tempfile::TempDir,
+    git: PathBuf,
+    dir: PathBuf,
+    app: Arc<crate::App>,
+    heard: Arc<Heard>,
+    _repo: Box<dyn std::any::Any>,
+}
+
+impl Landing {
+    fn new() -> Landing {
+        let (repo, main) = repo();
+        Landing::over(PathBuf::from(main), Box::new(repo), true)
+    }
+
+    fn over(dir: PathBuf, repo: Box<dyn std::any::Any>, opened: bool) -> Landing {
+        use studio_test_support::fake::{Behaviour, fake};
+        let (home, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let git = std::env::split_paths(&path)
+            .map(|folder| folder.join(if cfg!(windows) { "git.exe" } else { "git" }))
+            .find(|git| git.is_file())
+            .unwrap();
+        let says = |name: &str, stdout: String| {
+            let behaviour = Behaviour {
+                stdout,
+                ..Behaviour::default()
+            };
+            fake(bin.path(), name, &behaviour)
+        };
+        let gh = says("gh", "[]".into());
+        let shell = says("gh-lookup", gh.display().to_string());
+        let paths = std::iter::once(bin.path().to_path_buf()).chain(std::env::split_paths(&path));
+        // SAFETY: nextest runs each test in a process of its own, and this one starts no thread before this.
+        unsafe {
+            std::env::set_var("HOME", home.path());
+            std::env::set_var("USERPROFILE", home.path());
+            std::env::remove_var("XDG_DATA_HOME");
+            std::env::set_var("SHELL", shell);
+            std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
+            // Every commit lands after the project's first run, which is now.
+            std::env::set_var("GIT_COMMITTER_DATE", "@4000000000 +0000");
+            std::env::set_var("GIT_TRACE", home.path().join("git-trace"));
+        }
+        let heard = Arc::new(Heard::default());
+        let app = app(home.path());
+        app.events.set(heard.clone());
+        let rig = Landing {
+            home,
+            bin,
+            git,
+            dir,
+            app,
+            heard,
+            _repo: repo,
+        };
+        rig.answering();
+        if opened {
+            rig.commit(
+                "Map",
+                &[("system-map.json", LANDED), ("a/x", "1"), ("b/x", "1")],
+            );
+            let first = rig.read(true);
+            assert_eq!(
+                first["landed_check"],
+                serde_json::Value::Null,
+                "a first open"
+            );
+            rig.until("the first open", || rig.processed() == Some(head(&rig.dir)));
+        }
+        rig
+    }
+    /// The PATH's `git` is the real one but for `responses`, by the end of a call's arguments.
+    fn git_with(&self, responses: &[(&[&str], studio_test_support::fake::Behaviour)]) {
+        use studio_test_support::fake::{Behaviour, fake_by_args};
+        let real = Behaviour {
+            real: Some(self.git.clone()),
+            ..Behaviour::default()
+        };
+        fake_by_args(self.bin.path(), "git", &real, responses);
+    }
+    fn answering(&self) {
+        self.git_with(&[]);
+    }
+    /// Holds the walk at the newest commit, which changed `paths`, until the file it returns is gone.
+    fn hold(&self, paths: &str) -> PathBuf {
+        let held = self.home.path().join("held");
+        std::fs::write(&held, "").unwrap();
+        let (parent, commit) = (git(&self.dir, &["rev-parse", "HEAD~1"]), head(&self.dir));
+        let behaviour = studio_test_support::fake::Behaviour {
+            stdout: paths.into(),
+            hold_while: Some(held.clone()),
+            ..Default::default()
+        };
+        self.git_with(&[(&["--name-only", &parent, &commit], behaviour)]);
+        held
+    }
+    fn commit(&self, subject: &str, files: &[(&str, &str)]) {
+        for (name, text) in files {
+            let path = self.dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        git(&self.dir, &["add", "-A"]);
+        git(&self.dir, &["commit", "-q", "-m", subject]);
+    }
+    /// PR `pr` lands: it changes `part`'s file and the law's text.
+    fn land(&self, pr: u64, part: &str) {
+        let map = LANDED.replace("First.", &format!("Reworded by {pr}."));
+        let file = format!("{part}/x");
+        self.commit(
+            &format!("Title (#{pr})"),
+            &[(&file, &pr.to_string()), ("system-map.json", &map)],
+        );
+    }
+    /// Takes the object `name` names out of the repository; calling what it returns puts it back.
+    fn lose(&self, name: &str) -> impl FnOnce() + use<> {
+        let sha = git(&self.dir, &["rev-parse", name]);
+        let object = self
+            .dir
+            .join(".git/objects")
+            .join(&sha[..2])
+            .join(&sha[2..]);
+        let kept = self.home.path().join(&sha);
+        std::fs::rename(&object, &kept).unwrap();
+        move || std::fs::rename(kept, object).unwrap()
+    }
+    fn project(&self) -> String {
+        self.dir.display().to_string()
+    }
+    /// The map's answer as the page gets it.
+    fn read(&self, fetch: bool) -> serde_json::Value {
+        serde_json::to_value(map_state(self.project(), fetch, &self.app).unwrap()).unwrap()
+    }
+    /// The answer once no check runs, reading again each time the page is told to.
+    fn settled(&self) -> serde_json::Value {
+        let told = || {
+            self.heard
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|e| *e == "map-landed")
+                .count()
+        };
+        for _ in 0..10 {
+            let before = told();
+            let state = self.read(false);
+            if state["landed_check"]["state"] != "checking" {
+                return state;
+            }
+            self.until("the end of the check", || told() > before);
+        }
+        panic!("the check never settled");
+    }
+    fn turn_ends(&self) {
+        check_landed(&self.app, &self.project(), &state_file().unwrap(), true);
+    }
+    fn processed(&self) -> Option<String> {
+        read_user(&state_file().unwrap(), &self.project())
+            .fog
+            .processed
+    }
+    /// How many walks listed what landed.
+    fn walks(&self) -> usize {
+        let trace = std::fs::read_to_string(self.home.path().join("git-trace")).unwrap();
+        let listing = |line: &&str| line.contains("%H%x09%P%x09%s") && line.contains("built-in: ");
+        trace.lines().filter(listing).count()
+    }
+    fn until(&self, what: &str, done: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !done() {
+            assert!(Instant::now() < end, "waited a minute for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn misted(state: &serde_json::Value) -> Vec<&str> {
+    state["fog"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+#[test]
+fn the_map_answers_before_the_check_of_what_landed_which_every_caller_shares() {
+    let rig = Landing::new();
+    rig.land(2, "a");
+    let held = rig.hold("a/x\nsystem-map.json\n");
+    // Two reads that overlap, one with a fetch, and the end of a turn.
+    for fetch in [false, false, true] {
+        let early = rig.read(fetch);
+        assert_eq!(
+            early["landed_check"],
+            serde_json::json!({ "state": "checking" })
+        );
+        assert_eq!(early["status"], "loaded");
+        assert_eq!(misted(&early), [""; 0], "the mist as last stored");
+        assert_eq!(early["ratify"], serde_json::json!([]));
+    }
+    rig.turn_ends();
+    std::fs::remove_file(held).unwrap();
+    let late = rig.settled();
+    assert_eq!(late["landed_check"], serde_json::Value::Null);
+    assert_eq!(misted(&late), ["a"]);
+    assert_eq!(
+        late["ratify"],
+        serde_json::json!([{ "pr": 2, "kind": "law", "id": "l" }])
+    );
+    assert_eq!(rig.walks(), 1);
+}
+
+#[test]
+fn a_branch_that_moves_during_the_check_ends_in_the_newest_tips_mist() {
+    for asked_meanwhile in [true, false] {
+        let rig = Landing::new();
+        rig.land(2, "a");
+        let held = rig.hold("a/x\nsystem-map.json\n");
+        assert_eq!(rig.read(false)["landed_check"]["state"], "checking");
+        // The check has read the tip it walks to.
+        rig.until("the walk", || rig.walks() == 1);
+        rig.land(3, "b");
+        if asked_meanwhile {
+            assert_eq!(rig.read(false)["landed_check"]["state"], "checking");
+        }
+        std::fs::remove_file(held).unwrap();
+        let late = rig.settled();
+        assert_eq!(late["landed_check"], serde_json::Value::Null);
+        assert_eq!(
+            misted(&late),
+            ["a", "b"],
+            "asked meanwhile: {asked_meanwhile}"
+        );
+        assert_eq!(rig.processed(), Some(head(&rig.dir)));
+    }
+}
+
+#[test]
+fn a_failed_check_starts_again_only_by_a_fetch_a_new_tip_or_the_end_of_a_turn() {
+    type Trigger = fn(&Landing, u64) -> serde_json::Value;
+    let triggers: [(&str, Trigger); 3] = [
+        ("a read with a fetch", |rig, _| {
+            assert_eq!(rig.read(true)["landed_check"]["state"], "checking");
+            rig.settled()
+        }),
+        ("a new tip", |rig, pr| {
+            rig.land(pr, "b");
+            assert_eq!(rig.read(false)["landed_check"]["state"], "checking");
+            rig.settled()
+        }),
+        ("the end of a turn", |rig, _| {
+            rig.turn_ends();
+            rig.settled()
+        }),
+    ];
+    for (name, trigger) in triggers {
+        let rig = Landing::new();
+        rig.land(2, "a");
+        rig.land(5, "a");
+        let restore = rig.lose("main~1:system-map.json");
+        assert_eq!(rig.read(false)["landed_check"]["state"], "checking");
+        for walks in 1..=2 {
+            // The redraws a failure causes do not start it again.
+            for _ in 0..3 {
+                let failed = rig.settled();
+                assert_eq!(failed["landed_check"]["state"], "failed", "{name}");
+                assert_eq!(misted(&failed), [""; 0]);
+                assert_eq!(rig.walks(), walks, "{name}: a plain read started a check");
+            }
+            if walks == 1 {
+                assert_eq!(
+                    trigger(&rig, 3)["landed_check"]["state"],
+                    "failed",
+                    "{name}"
+                );
+            }
+        }
+        restore();
+        let after = trigger(&rig, 4);
+        assert_eq!(after["landed_check"], serde_json::Value::Null, "{name}");
+        assert_eq!(misted(&after)[0], "a", "{name}");
+        assert_eq!(rig.walks(), 3, "{name}");
+    }
+}
+
+#[test]
+fn a_git_that_fails_while_map_changes_are_read_fails_the_check() {
+    for listing_fails in [false, true] {
+        let rig = Landing::new();
+        rig.land(2, "a");
+        rig.land(3, "a");
+        // The mist is up to date; the changes of the two are not known.
+        let file = state_file().unwrap();
+        crate::fog::refresh(&rig.dir, &file, &rig.project(), false).unwrap();
+        let restore: Box<dyn FnOnce()> = if listing_fails {
+            let failing = studio_test_support::fake::Behaviour {
+                code: 128,
+                ..Default::default()
+            };
+            rig.git_with(&[(&["--format=%H%x09%P%x09%ct%x09%s", "main"], failing)]);
+            Box::new(|| rig.answering())
+        } else {
+            Box::new(rig.lose("main~1:system-map.json"))
+        };
+        assert_eq!(rig.read(false)["landed_check"]["state"], "checking");
+        for _ in 0..3 {
+            let failed = rig.settled();
+            assert_eq!(
+                failed["landed_check"]["state"], "failed",
+                "listing: {listing_fails}"
+            );
+            assert_eq!(misted(&failed), ["a"]);
+        }
+        restore();
+        assert_eq!(rig.read(true)["landed_check"]["state"], "checking");
+        let after = rig.settled();
+        assert_eq!(after["landed_check"], serde_json::Value::Null);
+        let prs: Vec<_> = after["ratify"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["pr"].clone())
+            .collect();
+        assert_eq!(prs, [3, 2]);
+    }
+}
+
+#[test]
+fn a_first_open_says_nothing_of_a_check_and_starts_clear_at_the_fetched_tip() {
+    let o = origin();
+    let seed = o.seed.clone();
+    let land = |name: &str, text: &str| {
+        std::fs::create_dir_all(seed.join("a")).unwrap();
+        commit_file(&seed, name, text);
+        git(&seed, &["push", "-q", "origin", "trunk"]);
+    };
+    land("system-map.json", LANDED);
+    git(&o.main, &["pull", "-q", "--ff-only"]);
+    land("a/x", "2");
+    let tip = head(&seed);
+    let rig = Landing::over(o.main.clone(), Box::new(o), false);
+    let first = rig.read(true);
+    assert_eq!(first["landed_check"], serde_json::Value::Null);
+    rig.until("the fetch", || rig.processed().is_some());
+    assert_eq!(rig.processed(), Some(tip));
+    let next = rig.settled();
+    assert_eq!(next["landed_check"], serde_json::Value::Null);
+    assert_eq!(misted(&next), [""; 0]);
+    assert_eq!(rig.walks(), 0);
+}
+
+/// Tips named for the test, as [`landed_tips`] reads them.
+fn tips(walked: &str) -> Tips {
+    Some(Some((walked.into(), walked.into())))
+}
+
+#[test]
+fn a_check_whose_thread_panics_or_never_runs_frees_its_project() {
+    let checks = Arc::new(LandedChecks::default());
+    let looks = |again| checks.look("p", &tips("1"), true, again);
+    // Its thread was never started: the next look has the check.
+    drop(looks(false));
+    let (said, claim) = looks(false);
+    assert_eq!(said, Some(LandedCheck::Checking));
+    let claim = claim.unwrap();
+    let broken = std::thread::spawn(|| claim.run(|| tips("1"), || panic!("the check broke")));
+    assert!(broken.join().is_err());
+    looks(false).1.unwrap().run(|| tips("1"), || None);
+    assert_eq!(checks.look("p", &tips("1"), false, false).0, None);
+    // A check that ended well is not started again at the same tips, whatever a look finds still missing.
+    let (said, claim) = looks(false);
+    assert!(said.is_none() && claim.is_none());
+}
+
+#[test]
+fn a_tip_that_moves_just_as_a_check_ends_is_checked() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    for round in 0..500 {
+        let checks = Arc::new(LandedChecks::default());
+        let (tip, checked) = (AtomicU64::new(1), AtomicU64::new(0));
+        let now = || tips(&tip.load(Ordering::SeqCst).to_string());
+        let check = || {
+            checked.store(tip.load(Ordering::SeqCst), Ordering::SeqCst);
+            None
+        };
+        let look = || {
+            if let (_, Some(claim)) = checks.look("p", &now(), true, false) {
+                claim.run(now, check);
+            }
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(look);
+            scope.spawn(|| {
+                while checked.load(Ordering::SeqCst) == 0 {
+                    std::hint::spin_loop();
+                }
+                tip.store(2, Ordering::SeqCst);
+                look();
+            });
+        });
+        assert_eq!(
+            checked.load(Ordering::SeqCst),
+            2,
+            "round {round}: the new tip was lost"
+        );
+    }
+}

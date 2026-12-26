@@ -596,15 +596,15 @@ pub fn ask(
     })
 }
 
-/// Refresh a turn's project through the shared fetch cooldown, reading CI when the fetch ran.
+/// Refresh a turn's project through the shared fetch cooldown, reading CI when the fetch ran, then `check` what landed.
 pub fn turn_end(
     fetches: &crate::map::Fetches,
     fetch: impl FnOnce() -> Result<(), String>,
     read_ci: impl FnOnce(),
+    check: impl FnOnce(),
     project: &str,
     file: &Path,
 ) -> bool {
-    let repo = Path::new(project);
     // A map never opened has no fog to refresh, so nothing is fetched for it either.
     if crate::map::read_user(file, project).fog.processed.is_none() {
         return false;
@@ -619,9 +619,7 @@ pub fn turn_end(
             read_ci();
         }
     }
-    if let Err(why) = crate::fog::refresh(repo, file, project, false) {
-        log::warn!("turn end: fog of {project} failed: {why}");
-    }
+    check();
     true
 }
 
@@ -641,6 +639,10 @@ pub fn turn_ended(app: &Arc<App>, folder: String) {
             &app.fetches,
             || studio_workbench::fetch(Path::new(&project)),
             || crate::ci_laws::refresh_later(&app.ci, &app.events, &project),
+            || {
+                // Told below, whether or not a check ended here.
+                crate::map::check_landed(&app, &project, &file, true);
+            },
             &project,
             &file,
         ) {

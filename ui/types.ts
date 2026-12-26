@@ -635,7 +635,15 @@ export type MapState = {
   // First map's reasons for Not verified, by part id.
   not_verified?: Record<string, string>;
   drift_flags?: DriftFlag[];
+  // The check of what landed on the default branch (#1685), while it runs or after it failed; absent when all of it is known. Until it ends,
+  // `fog`, `unread` and `ratify` may lack the newest commits.
+  landed_check?: LandedCheck;
 };
+/**
+ * The check of what landed (`LandedCheck` in `server/src/map.rs`). `failed` holds the words of Why?, the server's own: what it means for the
+ * map, what happened and what to do, with the command to run when there is one.
+ */
+export type LandedCheck = { state: "checking" } | { state: "failed"; means: string; why: string; fix: string; command?: string };
 /**
  * The pending edits over a default-branch map (`server/src/map_edits.rs`, #1099): how many there are, a note for each edit dropped because
  * it no longer applied once the default branch's map moved, and the draft PR Open a PR opened for them while it is open.

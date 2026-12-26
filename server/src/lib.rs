@@ -151,6 +151,8 @@ pub struct App {
     pub fetches: Arc<map::Fetches>,
     /// The Map view's free check (`map::FreeChecks`, #1102): the checkout files each project's last check listed.
     pub free_checks: map::FreeChecks,
+    /// The check of what landed on each project's default branch (`map::LandedChecks`, spec #1683).
+    pub landed: Arc<map::LandedChecks>,
     week: week::Cache,
     pub ci: Arc<ci_laws::CiCache>,
     /// The PRs found for each project's branches (`prs.rs`) and the PR briefs written for the ready ones (`pr_briefs.rs`).
@@ -387,6 +389,7 @@ impl App {
             fetches: Arc::default(),
             week: week::Cache::new(log),
             free_checks: map::FreeChecks::default(),
+            landed: Arc::default(),
             ci: Arc::new(ci_laws::load_cache()),
             prs: prs::Prs::default(),
             briefs,
