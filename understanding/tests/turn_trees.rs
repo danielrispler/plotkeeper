@@ -1046,10 +1046,17 @@ fn erased(at: u64) -> studio_core::Erasure {
     }
 }
 
+/// `repo`, its root as the hook records it: on Windows not the verbatim path, which takes no `/`.
+fn repo_as_git_spells_it() -> (tempfile::TempDir, String) {
+    let (dir, _) = repo();
+    let root = git(dir.path(), &["rev-parse", "--show-toplevel"]);
+    (dir, root)
+}
+
 /// A diff that began before its session was deleted for good (#1541) makes no ref after it. One of the session resumed does.
 #[test]
 fn a_turn_of_a_session_deleted_for_good_makes_no_ref() {
-    let (_dir, root) = repo();
+    let (_dir, root) = repo_as_git_spells_it();
     let start = tree(&root);
     fs::write(format!("{root}/a.rs"), "fn a2() {}\n").unwrap();
     let end = tree(&root);
@@ -1076,7 +1083,7 @@ fn a_turn_of_a_session_deleted_for_good_makes_no_ref() {
 /// The deletion comes while a turn's refs are being made: once it has waited for them, no more come.
 #[test]
 fn a_deletion_waits_for_the_refs_that_are_being_made() {
-    let (_dir, root) = repo();
+    let (_dir, root) = repo_as_git_spells_it();
     let start = tree(&root);
     fs::write(format!("{root}/a.rs"), "fn a2() {}\n").unwrap();
     let end = tree(&root);
@@ -1109,7 +1116,7 @@ fn refs_of(root: &Path) -> String {
 
 /// A repository whose files a turn of `SESSION` left alone, the one tree it recorded, and its two refs.
 fn anchored() -> (tempfile::TempDir, String, BTreeSet<TurnRef>) {
-    let (dir, root) = repo();
+    let (dir, root) = repo_as_git_spells_it();
     let start = tree(&root);
     let ask = ask_of(&root, &start, &start);
     diff_turn(&Mutex::new(Studio::default()), &ask, &mut drop);
@@ -1121,7 +1128,7 @@ fn anchored() -> (tempfile::TempDir, String, BTreeSet<TurnRef>) {
 
 /// A repository with the two refs of a turn that changed a file, as the session says them, and another one with its first tree.
 fn changed() -> (tempfile::TempDir, BTreeSet<TurnRef>) {
-    let (dir, root) = repo();
+    let (dir, root) = repo_as_git_spells_it();
     let start = tree(&root);
     fs::write(format!("{root}/a.rs"), "fn a2() {}\n").unwrap();
     let end = tree(&root);
