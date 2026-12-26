@@ -151,7 +151,7 @@ impl Studio {
     }
 
     /// Session `id` as a value, `id` its own, with what a restart drops left out: how many turns he had seen when he last
-    /// selected it, which the next selection sets, and the files a failed `git` left behind.
+    /// selected it, which the next selection sets, the files a failed `git` left behind, and a hand-back of a turn that is over.
     pub fn stored(&self, id: &str) -> Option<StoredSession> {
         let mut session = self.sessions.get(id)?.clone();
         session.seen_at_selection = 0;
@@ -159,6 +159,7 @@ impl Studio {
         for turn in &mut session.turns {
             turn.files_before = None;
         }
+        session.transcript.handback = None;
         let aliases = self.rows.iter().filter(|(_, row)| *row == id);
         let mut aliases: Vec<String> = aliases.map(|(own, _)| own.clone()).collect();
         aliases.sort();

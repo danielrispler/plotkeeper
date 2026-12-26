@@ -800,6 +800,50 @@ fn a_session_with_a_summary_to_come_stays_in_memory() {
     assert_eq!(running.in_memory(), ["a", "b"]);
 }
 
+/// What a transcript says for a turn alone, which no saved state holds, keeps no session in memory: one that was read before a
+/// restart, or whose last turn never stopped, is stored as any other. The transcript has a line of each kind that says something.
+#[test]
+fn a_session_is_stored_whatever_its_transcript_said_last() {
+    let handback = r#"<agent-message from="w1">Looked.</agent-message>"#;
+    let user = |content: &str| json!({ "type": "user", "message": { "content": content } });
+    let mut woken = user(handback);
+    woken["isMeta"] = true.into();
+    let notice = |text: &str| json!({ "type": "system", "content": text });
+    let said = json!({ "type": "assistant", "gitBranch": "dates", "effort": "high", "message": { "model": "claude-opus-5-6",
+        "usage": { "input_tokens": 10 }, "content": [{ "type": "text", "text": "Done." }, { "type": "tool_use", "name": "Read" }] } });
+    let transcript = [
+        user("p1"),
+        woken,
+        notice("Usage limit reached · continuing automatically at 10:10pm"),
+        notice("Usage limit reset"),
+        notice("Automatic continue cancelled"),
+        said,
+    ];
+    let transcript: String = transcript.iter().map(|line| format!("{line}\n")).collect();
+    for (name, stops) in [
+        ("read at a start", true),
+        ("ended in the turn it woke", false),
+    ] {
+        let folder = Folder::new();
+        folder.append("a.jsonl", &transcript);
+        let mut lines = turn("a", "p1", MIDNIGHT);
+        if !stops {
+            let wake = json!({ "prompt": handback, "prompt_id": "p2" });
+            lines.push(line("a", "UserPromptSubmit", MIDNIGHT + HOUR, wake));
+        }
+        for line in &mut lines {
+            line["transcript_path"] = folder.path("a.jsonl").to_str().unwrap().into();
+        }
+        folder.write(&lines);
+        let mut running = folder.start(MIDNIGHT + 2 * HOUR);
+        folder.write(&[end("a", MIDNIGHT + 3 * HOUR)]);
+        running.pass_at(MIDNIGHT + 3 * HOUR);
+        running.pass_at(MIDNIGHT + 12 * DAY);
+        assert_eq!(folder.stored(), ["a"], "{name}");
+        assert_eq!(running.in_memory(), [""; 0], "{name}");
+    }
+}
+
 /// However many sessions are stored, the saved state and memory hold the others alone.
 #[test]
 fn memory_and_the_saved_state_do_not_grow_with_the_stored_sessions() {
