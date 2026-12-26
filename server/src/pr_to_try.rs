@@ -489,7 +489,8 @@ mod tests {
                         ".gitattributes",
                         "system-map.json diff=broken\n",
                     );
-                    r.git(&["config", "diff.broken.command", "no-such-program"]);
+                    // Read only to print the hunks, not to count the lines.
+                    r.git(&["config", "diff.broken.xfuncname", "("]);
                     r.commit("Broken (#2)", "Other", 40, &TWO);
                 },
                 good,

@@ -318,7 +318,8 @@ pub(crate) const GIT_READ_LIMIT: Duration = Duration::from_secs(30);
 
 /// What `git args` prints in `dir`, read within [`GIT_READ_LIMIT`]; else what went wrong, for a failed git its own message.
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = run_until(run::git(dir).args(args), GIT_READ_LIMIT).map_err(|e| e.to_string())?;
+    let out =
+        run_until(&mut run::git_args(dir, args), GIT_READ_LIMIT).map_err(|e| e.to_string())?;
     Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
 }
 

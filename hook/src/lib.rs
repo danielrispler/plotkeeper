@@ -902,10 +902,8 @@ fn utf8_paths(listing: impl BufRead) -> impl Iterator<Item = String> {
 /// so it never holds up the agent's own `git` commands, and never starts auto maintenance, whose
 /// repacks stacked up by the dozen in #141.
 fn command(folder: &Path, args: &[&str], index: Option<&Path>) -> Command {
-    let mut command = studio_workbench::run::git(folder);
-    command
-        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
-        .args(args);
+    let quiet = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
+    let mut command = studio_workbench::run::git_args(folder, &[&quiet, args].concat());
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
     }

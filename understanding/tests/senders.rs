@@ -58,6 +58,9 @@ fn changed(path: &str, hunk: String) -> FactFile {
     FactFile { file, hunk }
 }
 
+/// The first line of the diff of `a.rs`.
+const HEADER: &str = "diff --git a/a.rs b/a.rs\n";
+
 /// A turn whose one file has `hunk`.
 fn turn(hunk: String) -> SummaryRequest {
     SummaryRequest {
@@ -66,7 +69,7 @@ fn turn(hunk: String) -> SummaryRequest {
         prompt: "Explain the parser".into(),
         responses: vec!["Done.".into()],
         facts: Facts {
-            files: vec![changed("a.rs", hunk)],
+            files: vec![changed("a.rs", format!("{HEADER}{hunk}"))],
             ..Facts::default()
         },
         ..SummaryRequest::default()
@@ -106,7 +109,7 @@ fn one_part(hunk: String) -> PartLinesRequest {
         hunks: vec![TurnHunk {
             turn: 0,
             path: "a.rs".into(),
-            hunk,
+            hunk: format!("{HEADER}{hunk}"),
         }],
     }
 }
@@ -535,7 +538,7 @@ fn a_key_across_a_cut_leaves_no_part_in_the_request() {
     add(
         "all hunks",
         "latest turn summaries",
-        &summary(turn(head(6000, 0))),
+        &summary(turn(head(6000, HEADER.len()))),
     );
     let mut long = turn(String::new());
     long.responses = vec![tail("\n</response>\n".len())];
@@ -599,7 +602,8 @@ fn a_key_across_a_cut_leaves_no_part_in_the_request() {
     );
     add("a part's hunks", "</part>", &|w| {
         let lead = "--- turn 1: a.rs\n".len();
-        w.part_lines(&setup(), &one_part(head(MOST, lead))).ok();
+        w.part_lines(&setup(), &one_part(head(MOST, lead + HEADER.len())))
+            .ok();
     });
     add("a PR's body", "=== DIFF ===", &|w| {
         write_brief(w, &pull_request(&repeated(80 << 10)));
@@ -771,6 +775,14 @@ fn a_file_never_committed_that_a_turn_changed_is_in_no_request() {
     drop(dir);
 }
 
+/// Settings of a user that change what a plain `git diff` prints; the last opens the files a repository holds sealed.
+const USERS_CONFIG: [(&str, &str); 4] = [
+    ("color.ui", "always"),
+    ("diff.external", r#"f() { cat "$2" "$5"; }; f"#),
+    ("diff.noprefix", "true"),
+    ("diff.sealed.textconv", "sed s/sealed/opened-value/"),
+];
+
 /// The commits of a repository whose second one renames `.env` to `config.txt` and changes a line of it, with a map, a
 /// source file and a tagged test in a file that is secret-named.
 fn renamed(root: &Path) -> (String, String) {
@@ -785,6 +797,8 @@ fn renamed(root: &Path) -> (String, String) {
     write("system-map.json", pr_brief::MAP);
     write("alpha/.env", &format!("{kept}TOKEN=old-value\n"));
     write("alpha/a.rs", "fn a() {}\n");
+    write(".gitattributes", "*.locked diff=sealed\n");
+    write("alpha/b.locked", "sealed 1\n");
     write(
         "alpha/secrets.toml",
         "# @law: alpha-keeps-order\ntest(\"holds tagged-value\")\n",
@@ -795,6 +809,7 @@ fn renamed(root: &Path) -> (String, String) {
     git(root, &["mv", "alpha/.env", "alpha/config.txt"]);
     write("alpha/config.txt", &format!("{kept}TOKEN=new-value\n"));
     write("alpha/a.rs", "fn a() {}\nfn b() {}\n");
+    write("alpha/b.locked", "sealed 2\n");
     git(root, &["add", "-f", "."]);
     git(root, &["commit", "-qm", "Rename it"]);
     (base, git(root, &["rev-parse", "HEAD"]))
@@ -810,24 +825,33 @@ fn a_secret_named_file_of_a_pull_request_is_one_line_in_its_brief_and_catch_up()
         head: head.clone(),
         ..brief::PrMeta::default()
     };
-    let pr = brief::gather(root, &base, &head, meta, None).unwrap();
-    let catch_up = catch_up::gather_catch_up(root, "alpha", &[head], None).unwrap();
-    let requests = [
-        ("brief", sent_to_claude(&|w| write_brief(w, &pr))),
-        (
-            "catch-up",
-            sent_to_claude(&|w| write_catch_up(w, &catch_up)),
-        ),
-    ];
-    for (name, requests) in requests {
-        let request = requests.first().expect(name);
-        assert!(request.contains("fn b() {}"), "{name}: {request}");
-        for line in ["alpha/config.txt", "alpha/secrets.toml"] {
-            let line = format!("Contents not kept: {line}");
-            assert!(request.contains(&line), "{name}: no {line} in {request}");
-        }
-        for value in ["kept-value", "old-value", "new-value", "tagged-value"] {
-            assert!(!request.contains(value), "{name}: {value} in {request}");
+    for (setting, value) in [("user.name", "Plain")].into_iter().chain(USERS_CONFIG) {
+        git(root, &["config", setting, value]);
+        let pr = brief::gather(root, &base, &head, meta.clone(), None).unwrap();
+        let fog = std::slice::from_ref(&head);
+        let catch_up = catch_up::gather_catch_up(root, "alpha", fog, None).unwrap();
+        git(root, &["config", "--unset", setting]);
+        let requests = [
+            ("brief", sent_to_claude(&|w| write_brief(w, &pr))),
+            (
+                "catch-up",
+                sent_to_claude(&|w| write_catch_up(w, &catch_up)),
+            ),
+        ];
+        for (name, requests) in requests {
+            let name = format!("{name}, {setting}");
+            let request = requests.first().expect(&name);
+            for line in ["+fn b() {}", "+sealed 2"] {
+                assert!(request.contains(line), "{name}: no {line} in {request}");
+            }
+            for line in ["alpha/config.txt", "alpha/secrets.toml"] {
+                let line = format!("Contents not kept: {line}");
+                assert!(request.contains(&line), "{name}: no {line} in {request}");
+            }
+            for value in ["kept", "old", "new", "tagged", "opened"] {
+                let value = format!("{value}-value");
+                assert!(!request.contains(&value), "{name}: {value} in {request}");
+            }
         }
     }
 }
@@ -842,9 +866,20 @@ fn a_saved_diff_of_a_secret_named_file_is_one_line_in_a_summary() {
         git(root, &["add", "-f", "."]);
         git(root, &["write-tree"])
     };
-    let (start, end) = (tree("old-value"), tree("new-value"));
+    fs::write(root.join(".gitattributes"), "*.locked diff=sealed\n").unwrap();
+    fs::write(root.join("a.locked"), "sealed 1\n").unwrap();
+    let start = tree("old-value");
+    fs::write(root.join("a.locked"), "sealed 2\n").unwrap();
+    let end = tree("new-value");
+    let locked = hunk(root, &start, &end, "a.locked", None).unwrap();
+    for (setting, value) in USERS_CONFIG {
+        git(root, &["config", setting, value]);
+        let hunk = hunk(root, &start, &end, "a.locked", None);
+        assert_eq!(hunk.as_ref(), Some(&locked), "{setting}");
+        git(root, &["config", "--unset", setting]);
+    }
     let saved = hunk(root, &start, &end, ".env", None).unwrap();
-    let raw = git(root, &["diff", &start, &end]);
+    let raw = git(root, &["diff", &start, &end, "--", ".env"]);
     for (name, diff) in [("read again", saved), ("as saved", raw)] {
         let requests = sent_to_claude(&|w| {
             w.summarize(&setup(), &turn(diff.clone()), &[]).ok();

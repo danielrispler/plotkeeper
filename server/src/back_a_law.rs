@@ -1007,11 +1007,25 @@ fn run_prompt(map: &serde_json::Value, on: &str, head: &str, first: [String; 2])
 /// only read. The clone gets what branches and tags reach, never the whole object store, which also holds the saved diffs. A
 /// link is checked out as a plain file holding its target, so the clone holds no link outward, and no line ending is converted
 /// (#1290). The secret-named files stay out of the checkout.
+///
+/// A partial clone (`git clone --filter`) lacks objects that Git fetches from its remote when they are asked for, which a
+/// clone of it does not do unless told to. It is told to, as it is Daniel's own repository, and what is fetched stays there.
+/// So that only the files at `commit` are fetched, within the limit, such a clone gets one commit and no history.
 pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> Result<(), String> {
+    let partial = r"^(extensions\.partialclone|remote\..*\.promisor)$";
+    let partial = crate::map::git(repo, &["config", "--get-regexp", partial]).is_ok();
+    let depth: &[&str] = if partial { &["--depth=1"] } else { &[] };
     let git_given = |dir: &Path, args: &[&str], input: &str| -> Result<Vec<u8>, String> {
-        run_until_with_input(run::git(dir).args(args), input.as_bytes(), HOST_GIT_LIMIT)
-            .map(|out| out.stdout)
-            .map_err(|e| e.to_string())
+        let mut git = run::git(dir);
+        git.args(args);
+        if partial {
+            git.env("GIT_NO_LAZY_FETCH", "0");
+        }
+        let ran = run_until_with_input(&mut git, input.as_bytes(), HOST_GIT_LIMIT);
+        ran.map(|out| out.stdout).map_err(|e| {
+            let said = e.to_string();
+            not_fetched(&said).unwrap_or(said)
+        })
     };
     let git = |dir: &Path, args: &[&str]| git_given(dir, args, "").map(drop);
     let (Some(from), Some(into)) = (repo.to_str(), work.to_str()) else {
@@ -1019,8 +1033,7 @@ pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> 
     };
     // Without `canonicalize`'s `\\?\`, which git reads as `host:path` and so as a remote.
     let from = studio_core::paths::read(from, cfg!(windows));
-    git(
-        repo,
+    let clone: [&[&str]; 3] = [
         &[
             "clone",
             "-q",
@@ -1031,13 +1044,15 @@ pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> 
             "core.autocrlf=false",
             "--no-local",
             "--no-checkout",
-            &from,
-            into,
         ],
-    )?;
+        depth,
+        &[&from, into],
+    ];
+    git(repo, &clone.concat())?;
     // `origin/main` is no branch of `repo`, so the clone lacks what it is ahead of the local one by.
     let full = crate::map::git(repo, &["rev-parse", "--symbolic-full-name", reference])?;
-    git(work, &["fetch", "-q", "origin", &full])?;
+    let fetch: [&[&str]; 3] = [&["fetch", "-q"], depth, &["origin", &full]];
+    git(work, &fetch.concat())?;
     // The committed bytes: `info/attributes` outranks every `.gitattributes`, so no line-ending or encoding conversion or `ident`
     // rewrites a file. A filter driver the host's own config defines (git-lfs's) still runs, as it did before; one the commit
     // names and no config defines does nothing.
@@ -1064,6 +1079,23 @@ pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> 
     git(work, &["checkout", "-q", "--detach", commit])?;
     run_copy::log_left_out(work.parent().unwrap_or(work), &secret)?;
     git(work, &["remote", "remove", "origin"])
+}
+
+/// Why an object that a partial clone lacks did not come from its remote, out of what `git` said; `None` when it said
+/// something else. A remote that no longer has the object is told from one that could not be asked.
+fn not_fetched(said: &str) -> Option<String> {
+    let (_, object) = said.split_once("could not fetch ")?;
+    let (object, _) = object.split_once(" from promisor remote")?;
+    if said.contains("not our ref") {
+        return Some(format!(
+            "this repository is a partial clone, and its remote no longer has an object it lacks: {object}"
+        ));
+    }
+    let why = said.lines().find_map(|line| line.split_once("fatal: "));
+    let why = why.map_or("", |(_, why)| why.trim());
+    Some(format!(
+        "this repository is a partial clone, and the files it lacks could not be fetched from its remote: {why}"
+    ))
 }
 
 /// `path` as a gitignore pattern that matches it alone. A line can't hold a line end, so `?` stands for one, and
@@ -1573,7 +1605,7 @@ fn prove_in(
     if head.trim() != asked.commit {
         return Err("The run moved the clone's HEAD: a run never commits".into());
     }
-    let diff = "diff --binary --no-renames --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/";
+    let diff = "diff --binary --no-renames --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ -U3 --inter-hunk-context=0 --submodule=short";
     let test = sandbox.git(clone, &format!("{diff} --cached"))?;
     let plant = sandbox.git(clone, diff)?;
     if test.trim().is_empty() {

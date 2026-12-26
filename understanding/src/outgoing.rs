@@ -11,55 +11,90 @@ use studio_hook::secrets::{Secret, secret_named};
 
 const GONE: &str = "[secret removed]";
 
-/// Where a key or token may begin: a word boundary, or after a `\n`-like escape of a JSON string.
-macro_rules! token {
-    ($pattern:literal) => {
-        concat!(r"(?-u)(?:\b|\\[bfnrt])(", $pattern, ")")
-    };
+/// Each kind by the words the page shows. A text that two kinds fit counts as the earlier one.
+const KINDS: [&str; 11] = [
+    PRIVATE_KEY,
+    "AWS key ID",
+    "GitHub token",
+    "Anthropic key",
+    "OpenAI key",
+    "Google key",
+    "Slack token",
+    "Stripe key",
+    "npm token",
+    JSON_WEB_TOKEN,
+    URL_PASSWORD,
+];
+const PRIVATE_KEY: &str = "private key";
+const JSON_WEB_TOKEN: &str = "JSON web token";
+const URL_PASSWORD: &str = "URL password";
+
+/// How many characters follow a token's start.
+#[derive(Clone, Copy)]
+enum Length {
+    /// So many, whatever follows.
+    First(usize),
+    /// So many, and then no letter or digit but those of a token that follows with nothing between.
+    Exactly(usize),
+    /// [`Length::Exactly`], and no small letter among them.
+    Capitals(usize),
+    /// So many or more, all of which go.
+    AtLeast(usize),
 }
 
-/// Each kind by the words the page shows, with a pattern whose first group is the secret. A text that two patterns
-/// match counts as the earlier one. A private key's group is only its first lines: `spans` takes the rest.
-const KINDS: [(&str, &str); 11] = [
-    (
-        "private key",
-        // The key starts on the BEGIN line or later, behind line ends, diff marks and an encrypted key's headers.
-        // One that the text cuts short counts too.
-        concat!(
-            r"(?-u)(-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----",
-            r"(?:(?:\s|\\[nrt]|[+-])+(?:(?:Proc-Type|DEK-Info): [0-9A-Za-z,-]+(?:\s|\\[nrt]|[+-])+)*[A-Za-z0-9+/=]{40}",
-            r"|[ \t]*(?:\r?\n|(?:\\r)?\\n)(?:\s|\\[nrt]|[+-])*[A-Za-z0-9+/=]*\z))",
-        ),
-    ),
-    ("AWS key ID", token!(r"(?:AKIA|ASIA)[A-Z0-9]{16}\b")),
-    (
-        "GitHub token",
-        token!(r"(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,})"),
-    ),
-    ("Anthropic key", token!(r"sk-ant-[A-Za-z0-9_-]{24,}")),
-    (
-        "OpenAI key",
-        token!(r"sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}"),
-    ),
-    ("Google key", token!(r"AIza[A-Za-z0-9_-]{35}")),
-    ("Slack token", token!(r"xox[abprs]-[A-Za-z0-9-]{20,}")),
-    ("Stripe key", token!(r"[rs]k_live_[A-Za-z0-9]{20,}")),
-    ("npm token", token!(r"npm_[A-Za-z0-9]{36}\b")),
-    (
-        "JSON web token",
-        token!(r"eyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{20,}"),
-    ),
-    (
-        "URL password",
-        concat!(
-            r"(?-u)(?:\b|\\[bfnrt])[a-z][a-z0-9+]{2,}://",
-            r#"[^\s:/@"'<>{}$]{1,40}:([^\s:/@"'<>{}$*]{8,})@[\w.-]+"#,
-        ),
-    ),
+/// The tokens that start with letters of their own: their kind, those letters, and how many characters follow, letters and
+/// digits or one of the marks.
+const TOKENS: [(&str, &str, Length, &str); 19] = [
+    ("AWS key ID", "AKIA", Length::Capitals(16), ""),
+    ("AWS key ID", "ASIA", Length::Capitals(16), ""),
+    ("GitHub token", "ghp_", Length::AtLeast(36), "._-"),
+    ("GitHub token", "gho_", Length::AtLeast(36), "._-"),
+    ("GitHub token", "ghu_", Length::AtLeast(36), "._-"),
+    ("GitHub token", "ghs_", Length::AtLeast(36), "._-"),
+    ("GitHub token", "ghr_", Length::AtLeast(36), "._-"),
+    ("GitHub token", "github_pat_", Length::AtLeast(60), "_"),
+    ("Anthropic key", "sk-ant-", Length::AtLeast(24), "_-"),
+    ("OpenAI key", "sk-", Length::AtLeast(32), "_-"),
+    ("Google key", "AIza", Length::First(35), "_-"),
+    ("Slack token", "xoxa-", Length::AtLeast(20), "-"),
+    ("Slack token", "xoxb-", Length::AtLeast(20), "-"),
+    ("Slack token", "xoxp-", Length::AtLeast(20), "-"),
+    ("Slack token", "xoxr-", Length::AtLeast(20), "-"),
+    ("Slack token", "xoxs-", Length::AtLeast(20), "-"),
+    ("Stripe key", "rk_live_", Length::AtLeast(20), ""),
+    ("Stripe key", "sk_live_", Length::AtLeast(20), ""),
+    ("npm token", "npm_", Length::Exactly(36), ""),
 ];
 
-static PATTERNS: LazyLock<Result<Vec<Regex>, regex::Error>> =
-    LazyLock::new(|| KINDS.iter().map(|(_, rx)| Regex::new(rx)).collect());
+/// What the check looks for with a pattern.
+struct Patterns {
+    /// A private key's first lines; its last one is `key_end`.
+    key: Regex,
+    key_end: Regex,
+    /// The letters any of `TOKENS` or a JSON web token starts with.
+    starts: Regex,
+    /// A URL with a password, its first group, up to the `@`.
+    url: Regex,
+}
+
+static PATTERNS: LazyLock<Result<Patterns, regex::Error>> = LazyLock::new(|| {
+    // What stands between two lines of a key: line ends and their escapes, diff and comment marks, the quotes and signs of
+    // strings put together, line numbers.
+    let between = r"(?:[^A-Za-z0-9]|\\[nrt]|[0-9]{1,6}[^A-Za-z0-9+/=])";
+    // The key starts on the BEGIN line or later, behind an encrypted key's headers. One that the text cuts short counts too.
+    let key = format!(
+        r"(?-u)-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----(?:{between}+(?:(?:Proc-Type|DEK-Info): [0-9A-Za-z,-]+{between}+)*[A-Za-z0-9](?:(?:\\*[A-Za-z0-9+/=]){{39}}|[A-Za-z0-9+/=]{{15,}}[^A-Za-z0-9]*\z)|[ \t]*(?:\r?\n|(?:\\r)?\\n)(?:\s|\\[nrt]|[+-])*[A-Za-z0-9+/=]*\z)"
+    );
+    let starts = TOKENS.map(|(_, start, ..)| start).join("|") + "|" + WEB_TOKEN;
+    Ok(Patterns {
+        key: Regex::new(&key)?,
+        key_end: Regex::new(r"(?-u)-----END (?:[A-Z]+ )?PRIVATE KEY-----")?,
+        starts: Regex::new(&starts)?,
+        url: Regex::new(
+            r#"(?-u)[A-Za-z][A-Za-z0-9+]{2,}://[^\s:/@"'<>{}$]{0,100}:([^\s:@"'<>{}]{8,})@"#,
+        )?,
+    })
+});
 
 /// A text that passed the check. Only [`Cleared::check`] makes one, so what takes this type cannot be given a text
 /// that skipped it.
@@ -128,10 +163,15 @@ impl Clearing {
     }
 
     /// `diff`, a `git diff` of any number of files, with each hunk checked by itself, so a private key that one hunk cuts
-    /// short takes nothing of the next, and one line for a file that is secret-named, by its old name too.
+    /// short takes nothing of the next, and one line for a file that is secret-named, by its old name too. A diff with text
+    /// that belongs to no file it can tell fails the check, as that text may be a secret-named file's.
     pub fn diff(&mut self, diff: &str) -> Result<String, CheckFailed> {
         let mut cleared = String::with_capacity(diff.len());
         for file in pieces(diff, "\ndiff --git ") {
+            let not_kept = file.starts_with(NOT_KEPT) && file.lines().count() == 1;
+            if !(file.is_empty() || not_kept || file.starts_with("diff --git ")) {
+                return Err(CheckFailed);
+            }
             if let Some(path) = secret_file(file) {
                 // Its first line stays, as the readers of a diff find its files by it.
                 let first = file.lines().next().unwrap_or_default();
@@ -217,26 +257,169 @@ fn secret_file(diff: &str) -> Option<&str> {
         .then_some(path)
 }
 
+/// What each of a JSON web token's first two parts starts with: `{"`, encoded.
+const WEB_TOKEN: &str = "eyJ";
+
+/// Whether a key or token may start at `at`: not inside a word. The letters of an escape before it are none of its word: a
+/// `\n` or a `\u003d` in a string, a `%3D` in a URL, a terminal's colour.
+fn starts_at(bytes: &[u8], at: usize) -> bool {
+    let before = &bytes[..at];
+    let Some((last, rest)) = before.split_last() else {
+        return true;
+    };
+    let hex = |mark: &str, digits: usize| {
+        let at = before.len().saturating_sub(digits);
+        before[..at].ends_with(mark.as_bytes()) && before[at..].iter().all(u8::is_ascii_hexdigit)
+    };
+    let colour = || {
+        let codes = (rest.iter().rev().take(20)).take_while(|b| b.is_ascii_digit() || **b == b';');
+        rest[..rest.len() - codes.count()].ends_with(b"[")
+    };
+    !last.is_ascii_alphanumeric()
+        || rest.ends_with(b"\\") && b"bfnrt".contains(last)
+        || hex("%", 2)
+        || hex("%25", 2)
+        || hex("\\x", 2)
+        || hex("\\u", 4)
+        || b"mK".contains(last) && colour()
+}
+
+/// Reads how far the characters of a token go. Starts that share one run read it once, so that no text takes longer than its
+/// length asks for.
+struct Runs<'a> {
+    bytes: &'a [u8],
+    /// The last run read, by who asked.
+    known: [Range<usize>; TOKENS.len() + 3],
+}
+
+impl Runs<'_> {
+    /// The end of the run from `from` of letters, digits and `marks`, which `who` always gives alike.
+    fn end(&mut self, who: usize, from: usize, marks: &str) -> usize {
+        let known = &mut self.known[who];
+        if !(known.start..=known.end).contains(&from) {
+            let held = |b: &&u8| b.is_ascii_alphanumeric() || marks.as_bytes().contains(b);
+            *known = from..from + self.bytes[from..].iter().take_while(held).count();
+        }
+        known.end
+    }
+
+    /// The end and the kind of the token at `at`, if there is one.
+    fn token(&mut self, at: usize) -> Option<(usize, &'static str)> {
+        let bytes = self.bytes;
+        let here = |from: usize, start: &str| bytes[from..].starts_with(start.as_bytes());
+        for (who, (kind, start, length, marks)) in TOKENS.into_iter().enumerate() {
+            if !here(at, start) {
+                continue;
+            }
+            let from = at + start.len();
+            let run = self.end(who, from, marks);
+            let end = match length {
+                Length::First(count) | Length::Exactly(count) | Length::Capitals(count) => {
+                    from + count
+                }
+                // A full stop after a token ends the sentence.
+                Length::AtLeast(count) => {
+                    let stops = (bytes[from..run].iter().rev().take(3)).take_while(|b| **b == b'.');
+                    (run - stops.count()).max(from + count)
+                }
+            };
+            let next = || {
+                let mut starts = TOKENS.iter().map(|(_, start, ..)| *start);
+                here(end, WEB_TOKEN) || starts.any(|start| here(end, start))
+            };
+            let fits = end <= run
+                && match length {
+                    Length::First(_) | Length::AtLeast(_) => true,
+                    Length::Exactly(_) => end == run || next(),
+                    Length::Capitals(_) => {
+                        let small = bytes[from..end].iter().any(u8::is_ascii_lowercase);
+                        !small && (end == run || next())
+                    }
+                };
+            if fits {
+                return Some((end, kind));
+            }
+        }
+        let mut from = at;
+        for (part, least) in [15, 15, 20].into_iter().enumerate() {
+            let last = part == 2;
+            if !last {
+                if !here(from, WEB_TOKEN) {
+                    return None;
+                }
+                from += WEB_TOKEN.len();
+            }
+            let end = self.end(TOKENS.len() + part, from, "_-");
+            if end < from + least || !last && !here(end, ".") {
+                return None;
+            }
+            from = if last { end } else { end + 1 };
+        }
+        Some((from, JSON_WEB_TOKEN))
+    }
+}
+
+/// Whether `password` is one, in a URL that goes on with `rest`, and not a name that stands for it. A password that holds a
+/// `/` is one only when a plain host follows, as a path can hold an `@` too.
+fn is_password(password: &[u8], rest: &[u8]) -> bool {
+    let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    let variable = |name: &[u8]| name.iter().all(word) || name.starts_with(b"(");
+    let stands_for_one = password.strip_prefix(b"$").is_some_and(variable);
+    let host = rest.iter().take_while(|b| word(b) || b".-".contains(b));
+    let (host, after) = rest.split_at(host.count());
+    if stands_for_one || password.iter().all(|b| *b == b'*') || host.is_empty() {
+        return false;
+    }
+    let Some(slash) = password.iter().position(|b| *b == b'/') else {
+        return true;
+    };
+    let port = slash > 0 && password[..slash].iter().all(u8::is_ascii_digit);
+    let dot = host.iter().rposition(|b| *b == b'.');
+    let top = dot.map_or(&b""[..], |dot| &host[dot + 1..]);
+    let named = host == b"localhost" || top.len() > 1 && top.iter().all(u8::is_ascii_alphabetic);
+    let numbered = after.first() == Some(&b':') && after.get(1).is_some_and(u8::is_ascii_digit);
+    !port && (named || numbered || after.first() == Some(&b'/'))
+}
+
 /// Where the secrets are, in order, none overlapping another, each with its place in `KINDS`.
 fn spans(text: &str) -> Result<Vec<(Range<usize>, usize)>, CheckFailed> {
-    static KEY_END: LazyLock<Result<Regex, regex::Error>> =
-        LazyLock::new(|| Regex::new(r"(?-u)-----END (?:[A-Z]+ )?PRIVATE KEY-----"));
     let patterns = PATTERNS.as_ref().map_err(|_error| CheckFailed)?;
-    let key_end = KEY_END.as_ref().map_err(|_error| CheckFailed)?;
     let bytes = text.as_bytes();
-    let mut found = Vec::new();
-    for (kind, pattern) in patterns.iter().enumerate() {
-        for captures in pattern.captures_iter(bytes) {
-            let mut span = captures.get(1).ok_or(CheckFailed)?.range();
-            if kind == 0 {
-                // A block the text cuts short has no end: all that follows is the key.
-                span.end = key_end
-                    .find_at(bytes, span.start)
-                    .map_or(bytes.len(), |end| end.end());
-            }
-            found.push((span, kind));
+    let mut found: Vec<(Range<usize>, &str)> = Vec::new();
+    let mut from = 0;
+    while let Some(key) = patterns.key.find_at(bytes, from) {
+        // A block the text cuts short has no end: all that follows is the key.
+        let end = patterns.key_end.find_at(bytes, key.start());
+        from = end.map_or(bytes.len(), |end| end.end());
+        found.push((key.start()..from, PRIVATE_KEY));
+    }
+    let mut runs = Runs {
+        bytes,
+        known: Default::default(),
+    };
+    let mut last_end = None;
+    for start in patterns.starts.find_iter(bytes).map(|start| start.start()) {
+        // In or right after a token, another needs nothing between.
+        if !(last_end.is_some_and(|end| start <= end) || starts_at(bytes, start)) {
+            continue;
+        }
+        if let Some((end, kind)) = runs.token(start) {
+            last_end = last_end.max(Some(end));
+            found.push((start..end, kind));
         }
     }
+    for url in patterns.url.captures_iter(bytes) {
+        let (whole, password) = (url.get(0), url.get(1));
+        let (whole, password) = whole.zip(password).ok_or(CheckFailed)?;
+        if is_password(password.as_bytes(), &bytes[whole.end()..]) {
+            found.push((password.range(), URL_PASSWORD));
+        }
+    }
+    let place = |kind| KINDS.iter().position(|known| *known == kind);
+    let mut found = (found.into_iter())
+        .map(|(span, kind)| Some((span, place(kind)?)))
+        .collect::<Option<Vec<_>>>()
+        .ok_or(CheckFailed)?;
     found.sort_by_key(|(span, _)| span.start);
     let mut spans: Vec<(Range<usize>, usize)> = Vec::new();
     for (span, kind) in found {
@@ -266,7 +449,7 @@ fn replace(text: &str) -> Result<Cleared, CheckFailed> {
         .iter()
         .zip(counts)
         .filter(|(_, count)| *count > 0)
-        .map(|((kind, _), count)| Removed {
+        .map(|(kind, count)| Removed {
             kind: (*kind).to_owned(),
             count,
         })

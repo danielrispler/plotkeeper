@@ -35,7 +35,7 @@ The log holds tool inputs and results: commands and their output, errors, exit c
 
 A call that names a secret-named file (`.env.local`, `id_rsa`, `*.pem` and the rest of the list in `hook/src/secrets.rs`) is logged with the file and without its text, for every agent:
 
-- **What names it.** The path fields of the call's input, the files a patch names, a search's file filter and the files OpenCode's permission is for. Only the name counts: `.npmrc`, `.envrc` and test data are left out here also when Git tracks them, since asking Git at each event costs time.
+- **What names it.** The path fields of the call's input, the files a patch names, a search's file filter and the files OpenCode's permission is for. A filter is read part by part, at its commas and `{…,…}`, whatever `*` stands before or after a name: `*.{ts,env}` and `.env*,*.json` name such a file, `*` and `*.json` do not. A field plotkeeper does not know as one for a path, such as an MCP tool's own, names nothing. Only the name counts: `.npmrc`, `.envrc` and test data are left out here also when Git tracks them, since asking Git at each event costs time.
 - **What stays.** Of the input and the response: the paths, the numbers and the booleans, and an object or a list only when it holds a path. Of a patch: its `*** … File: <path>` and `*** Move to: <path>` lines. Of the line: the fields that say which session, turn and call it is of. Every other text goes, a field plotkeeper does not know included.
 - **What is added.** The input gets `studio_not_kept`, how many bytes of it went, so two waiting calls on one file are told apart. A failed call's `error` becomes "contents not kept"; a refused one still says that the user refused it.
 - **An input that is a string** (Copilot, Cline) is read as JSON first and logged as an object. A patch that is the whole input becomes `path`, its first file, and `input`, its file lines. A string that can't be read and names such a file goes whole, and the line then names no file.
@@ -70,17 +70,17 @@ When a turn has ended, the read loop saves its diff in the turn's own repository
 `saved-diffs.json` in the data folder decides when they are deleted and not saved again:
 
 - `earlier_version`: whether an earlier version used this data folder. The first start that finds no such file writes it, before the event log's migration and before it saves a state of its own: `true` when the folder holds a `studio-state.json` or one set aside. It never changes after.
-- `repositories`: the answers, by the absolute path of the repository's shared Git folder, so its worktrees have one between them. An entry with `deleted_at` holds when its saved diffs were last deleted, in Unix milliseconds; one without it is a no.
+- `repositories`: the answers, by the absolute path of the repository's shared Git folder, so its worktrees have one between them. An entry with `deleted_at` holds when its saved diffs were last deleted, in Unix milliseconds; one without it is a no. `unfinished: true` stands beside it from before the refs go until they have gone, so a plotkeeper stopped in between asks again at its next start; an answer without it, an older file's included, counts as finished.
 
 The page's commands take a `project`, any checkout of the repository:
 
-- `saved_diffs` answers `{ ask, found }`. `found` says whether the repository has a ref under `refs/plotkeeper/turns/`. `ask` says that it has, that an earlier version used the folder, and that the repository has no answer yet. A folder that is gone or is no Git repository answers false for both.
+- `saved_diffs` answers `{ ask, found }`. `found` says whether the repository has a ref under `refs/plotkeeper/turns/`. `ask` says that it has, and either that an earlier version used the folder and the repository has no answer yet, or that its last deletion was stopped (`unfinished`). A folder that is gone or is no Git repository answers false for both.
 - `delete_saved_diffs` deletes every such ref there is at the press, in one Git transaction, and touches no other ref, no file and not the index. If one changed in between it deletes none, remembers nothing and says to press again. It works after either answer.
 - `keep_saved_diffs` remembers a no.
 
 Each of the two presses that succeeds sends the event `saved-diffs` with the project as given.
 
-A turn saves no diff when it began before its repository's last deletion or in the same millisecond, also after a restart and when its diff is taken later. Both times are the machine's wall clock in milliseconds: a turn's start is its first event's time in the event log, a deletion's is read just before the refs are listed. The answer is written before the refs are deleted and taken back when the deletion fails, so a plotkeeper killed between the two has an answer and still has the refs, which Settings can delete. When `saved-diffs.json` can't be read, no diff is saved and the log says why.
+A turn saves no diff when it began before its repository's last deletion or in the same millisecond, also after a restart and when its diff is taken later. Both times are the machine's wall clock in milliseconds: a turn's start is its first event's time in the event log, a deletion's is read just before the refs are listed. The answer is written before the refs are deleted and taken back when the deletion fails, so a plotkeeper killed between the two still has the refs, and `unfinished` has the page ask again. When `saved-diffs.json` can't be read, no diff is saved and the log says why.
 
 ## The hooks' binaries
 

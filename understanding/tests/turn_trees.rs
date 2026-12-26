@@ -6,8 +6,8 @@ use std::{fs, path::Path, process::Command, sync::Mutex};
 use studio_core::{Numstat, Planning, RootDiff, Studio, compute_turn_files, paths};
 use studio_test_support::git;
 use studio_understanding::{
-    MAX_TURN_FILES, anchor_turn, diff_turn, found_files, hunk, numstat, turn_diffs, turn_facts,
-    turn_hunk,
+    MAX_TURN_FILES, add_hunks, anchor_turn, diff_turn, found_files, hunk, numstat, turn_diffs,
+    turn_facts, turn_hunk,
 };
 
 const SESSION: &str = "5b1c7e30-9d2a-4f8b-8c63-1e0a7d4b9f52";
@@ -306,6 +306,10 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
         git(root, &["add", "-A"]);
         git(root, &["commit", "-qm", "more", "--allow-empty"]);
     }
+    fn stores_lf(root: &Path) {
+        git(root, &["config", "core.autocrlf", "true"]);
+        git(root, &["config", "core.safecrlf", "false"]);
+    }
     /// What happened, before and in the turn; each row, with whether its counts and lines show.
     type Row = (
         &'static str,
@@ -313,7 +317,7 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
         Change,
         &'static [(&'static str, bool)],
     );
-    let rows: [Row; 21] = [
+    let rows: [Row; 26] = [
         (
             "changed",
             |r| save(r, ".env.local", "K=before\n"),
@@ -421,6 +425,67 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
                 save(r, "config.txt", "K=app\n");
             },
             &[(".env", false), ("config.txt", false)],
+        ),
+        (
+            "a secret-named file with CRLF moved over an ordinary one, where Git stores LF",
+            |r| {
+                stores_lf(r);
+                save(r, ".env", "K=hidden\r\nL=2\r\nM=3\r\n");
+                save(r, "config.txt", "K=app\r\n");
+            },
+            |r| fs::rename(r.join(".env"), r.join("config.txt")).unwrap(),
+            &[(".env", false), ("config.txt", false)],
+        ),
+        (
+            "an ordinary file with CRLF moved over a secret-named one and written again, where Git stores LF",
+            |r| {
+                stores_lf(r);
+                save(r, "config.txt", "K=hidden\r\nL=2\r\nM=3\r\n");
+                save(r, ".env", "K=hidden too\r\n");
+            },
+            |r| {
+                fs::rename(r.join("config.txt"), r.join(".env")).unwrap();
+                save(r, "config.txt", "K=app\r\n");
+            },
+            &[(".env", false), ("config.txt", false)],
+        ),
+        (
+            "a secret-named file committed with CRLF moved over an ordinary one, where Git now stores LF",
+            |r| {
+                save(r, ".env", "K=hidden\r\nL=2\r\nM=3\r\n");
+                commit(r);
+                stores_lf(r);
+                save(r, "config.txt", "K=app\r\n");
+            },
+            |r| fs::rename(r.join(".env"), r.join("config.txt")).unwrap(),
+            &[(".env", false), ("config.txt", false)],
+        ),
+        (
+            "an ordinary file committed with CRLF moved over a secret-named one and written again, where Git now stores LF",
+            |r| {
+                save(r, "config.txt", "K=hidden\r\nL=2\r\nM=3\r\n");
+                commit(r);
+                stores_lf(r);
+                save(r, ".env", "K=hidden too\r\n");
+            },
+            |r| {
+                fs::rename(r.join("config.txt"), r.join(".env")).unwrap();
+                save(r, "config.txt", "K=app\r\n");
+            },
+            &[(".env", false), ("config.txt", false)],
+        ),
+        (
+            "an ordinary file with CRLF changed beside a secret-named one of about its size, where Git stores LF",
+            |r| {
+                stores_lf(r);
+                save(r, ".env.local", "K=hidden\r\nL=2\r\n");
+                save(r, "app.txt", "K=before\r\n");
+            },
+            |r| {
+                save(r, ".env.local", "K=hidden\r\nL=3\r\n");
+                save(r, "app.txt", "K=1\r\nL=2\r\n");
+            },
+            &[(".env.local", false), ("app.txt", true)],
         ),
         (
             "an ordinary file of another size changed beside a changed secret-named one",
@@ -551,6 +616,65 @@ fn a_secret_named_file_is_a_row_with_no_counts_and_no_lines() {
             }
         }
     }
+}
+
+/// Each file more costs one `git` more, its own diff's, whatever is asked of its name.
+#[test]
+fn a_turns_hunks_ask_git_once_what_its_files_are() {
+    let traces = tempfile::tempdir().unwrap();
+    let started = |count: usize| {
+        let (_dir, root) = repo();
+        let path = Path::new(&root);
+        fs::create_dir_all(path.join("tests")).unwrap();
+        let write = |text: &str| {
+            for n in 0..count {
+                fs::write(
+                    path.join(format!("tests/{n}.pem")),
+                    format!("K={text} {n}\n"),
+                )
+                .unwrap();
+            }
+        };
+        write("first");
+        git(path, &["add", "."]);
+        git(path, &["commit", "-qm", "keys"]);
+        // The turn starts at a version that `HEAD` no longer has.
+        let start = tree(&root);
+        write("second");
+        git(path, &["commit", "-qam", "more keys"]);
+        write("third");
+        let end = tree(&root);
+        let file = |n| studio_core::TurnFile {
+            root: root.clone(),
+            path: format!("tests/{n}.pem"),
+            from: None,
+            added: Some(1),
+            removed: Some(1),
+            not_kept: false,
+            agent: None,
+        };
+        let files = (0..count).map(|n| studio_core::FactFile {
+            file: file(n),
+            hunk: String::new(),
+        });
+        let mut facts = studio_core::Facts {
+            files: files.collect(),
+            ..Default::default()
+        };
+        let folder = traces.path().join(count.to_string());
+        fs::create_dir(&folder).unwrap();
+        // SAFETY: nextest runs each test in its own process, and no other thread runs.
+        unsafe { std::env::set_var("GIT_TRACE2_EVENT", &folder) };
+        add_hunks(&ask_of(&root, &start, &end), &mut facts);
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("GIT_TRACE2_EVENT") };
+        for (n, fact) in facts.files.iter().enumerate() {
+            let hunk = &fact.hunk;
+            assert!(hunk.contains(&format!("+K=third {n}")), "{hunk}");
+        }
+        fs::read_dir(folder).unwrap().count()
+    };
+    assert_eq!(started(10), started(1) + 9);
 }
 
 /// Runs hook event `event` through the hook's tree recording, with its state in `data`, and

@@ -12,14 +12,14 @@ const get = (id) => toasts.get(id) ?? toasts.set(id, connect(Object.assign(new L
 const { savedDiffs } = await import("../../dist/saved-diffs.js");
 
 // One open page on the server's answers: `answers` is what `saved_diffs` replies, `refusal` the words a delete or a keep fails with, and
-// `tell` sends it the `saved-diffs` event.
+// `tell` sends it the `saved-diffs` event. While `held` is set, `saved_diffs` replies with it.
 const open = async (answers = { ask: true, found: true }) => {
   toasts.clear();
   globalThis.document = fakeDocument({ getElementById: get, body: new El("body") }, Live);
-  const server = { answers, refusal: /** @type {string | null} */ (null), calls: /** @type {[string, any][]} */ ([]), tell: (_path) => {} };
+  const server = { answers, refusal: /** @type {string | Promise<any> | null} */ (null), held: /** @type {Promise<any> | null} */ (null), calls: /** @type {[string, any][]} */ ([]), tell: (_path) => {} };
   tauri(server.calls, (command) => {
-    if (command === "saved_diffs") return { ...server.answers };
-    if (server.refusal) return Promise.reject(server.refusal);
+    if (command === "saved_diffs") return server.held ?? { ...server.answers };
+    if (server.refusal) return typeof server.refusal === "string" ? Promise.reject(server.refusal) : server.refusal;
     server.answers = { ask: false, found: command === "keep_saved_diffs" && server.answers.found };
     return null;
   });
@@ -32,10 +32,11 @@ const open = async (answers = { ask: true, found: true }) => {
   const diffs = savedDiffs(() => ({ project: "/w/shop", name: "shop" }));
   diffs.place(true);
   await later();
+  const reads = () => server.calls.filter(([command]) => command === "saved_diffs").length;
   const toast = get("saved-diffs-toast");
   const button = (words, node = toast) => node.find("button").find((each) => each.text === words);
   const says = () => (toast.matches(":popover-open") ? toast.querySelector("p")?.textContent : null);
-  return { server, diffs, toast, button, says };
+  return { server, diffs, toast, button, says, reads };
 };
 
 test("the question shows once the sessions are read and no first map's screen does, with two buttons and neither focused", async () => {
@@ -83,6 +84,62 @@ test("a question answered in another tab goes on this one at the event, whatever
   server.tell("/w/shop-worktree");
   await later();
   assert.equal(says(), null);
+});
+
+test("an answer read before an event never shows again: not while the next is read, not on the next page, not in Settings", async () => {
+  const { server, diffs, says, reads } = await open();
+  assert.equal(says(), QUESTION);
+  // A first map's screen shows while the question is answered elsewhere.
+  diffs.place(false);
+  const before = reads();
+  let reply = (_answer) => {};
+  server.held = new Promise((done) => {
+    reply = done;
+  });
+  server.tell("/w/shop");
+  assert.equal(reads(), before + 1, "the event reads again");
+  diffs.place(true);
+  assert.equal(says(), null, "the old question");
+  const section = /** @type {any} */ (diffs.section());
+  assert.equal(section.hidden, true, "the old button in Settings");
+  reply({ ask: false, found: true });
+  server.held = null;
+  await later();
+  assert.equal(says(), null);
+  assert.equal(section.hidden, false);
+  // The page is ready and Settings is open.
+  server.held = new Promise((done) => {
+    reply = done;
+  });
+  server.tell("/w/shop");
+  await later();
+  assert.equal(section.hidden, true, "the old button while the next answer is read");
+  reply({ ask: false, found: false });
+  await later();
+  assert.equal(section.hidden, true);
+});
+
+test("an event during a press leaves the notice until the press ends, and then the next answer decides", async () => {
+  const { server, button, says, toast } = await open();
+  let refuse = (_why) => {};
+  let reply = (_answer) => {};
+  server.refusal = new Promise((_done, no) => {
+    refuse = no;
+  });
+  button("Delete saved diffs")?.click();
+  server.tell("/w/shop");
+  await later();
+  assert.equal(says(), QUESTION);
+  server.held = new Promise((done) => {
+    reply = done;
+  });
+  refuse(MOVED);
+  await later();
+  assert.equal(says(), null, "the old question");
+  reply({ ask: true, found: true });
+  await later();
+  assert.equal(says(), QUESTION);
+  assert.ok(toast.text.includes(MOVED), toast.text);
 });
 
 test("a delete the server refused shows its words and leaves both buttons", async () => {

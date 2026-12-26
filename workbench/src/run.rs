@@ -44,12 +44,69 @@ impl fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
+/// Git's own values of the settings that change the shape of what it prints, which plotkeeper parses, keeps and sends.
+const PLAIN: [&str; 26] = [
+    "color.ui=false",
+    "color.diff=false",
+    "color.grep=false",
+    "color.status=false",
+    "diff.noprefix=false",
+    "diff.mnemonicPrefix=false",
+    "diff.srcPrefix=a/",
+    "diff.dstPrefix=b/",
+    "diff.context=3",
+    "diff.interHunkContext=0",
+    "diff.orderFile=/dev/null",
+    "diff.relative=false",
+    "diff.renames=true",
+    "diff.submodule=short",
+    "diff.suppressBlankEmpty=false",
+    "format.pretty=medium",
+    "grep.column=false",
+    "grep.fullName=false",
+    "grep.patternType=default",
+    "i18n.logOutputEncoding=UTF-8",
+    "log.diffMerges=separate",
+    "log.follow=false",
+    "log.showRoot=true",
+    // It prints lines a `--format` did not ask for.
+    "log.showSignature=false",
+    "status.branch=false",
+    "status.showUntrackedFiles=normal",
+];
+
 /// `git` in `dir`, to add arguments to. It takes no optional locks, so a read never holds `index.lock` against an
-/// agent's commit (#27), and it fails where it would ask for a password or a passphrase. The user's `log.showSignature`
-/// is off, since it prints lines a `--format` did not ask for.
+/// agent's commit (#27), and it fails where it would ask for a password or a passphrase. What it prints has the same shape
+/// whatever the user's config says ([`PLAIN`]). Arguments that may print a diff go through [`git_args`].
 pub fn git(dir: &Path) -> Command {
     let mut command = quiet(Command::new("git"), dir);
-    command.args(["--no-optional-locks", "-c", "log.showSignature=false"]);
+    command
+        .arg("--no-optional-locks")
+        .env_remove("GIT_DIFF_OPTS");
+    for setting in PLAIN {
+        command.args(["-c", setting]);
+    }
+    command
+}
+
+/// [`git`] with `args`. A `diff`, a `show` or a `log` among them runs no program that the user set to show a file with:
+/// `diff.external`, or a driver of `.gitattributes`, whose `textconv` prints the text of a file that Git holds encrypted.
+/// No setting turns those off, so the subcommand gets a flag for each.
+pub fn git_args(dir: &Path, args: &[&str]) -> Command {
+    let mut command = git(dir);
+    let mut at = 0;
+    while args.get(at).is_some_and(|arg| arg.starts_with('-')) {
+        at += if args[at] == "-c" { 2 } else { 1 };
+    }
+    let Some(subcommand) = args.get(at) else {
+        command.args(args);
+        return command;
+    };
+    command.args(&args[..=at]);
+    if matches!(*subcommand, "diff" | "show" | "log") {
+        command.args(["--no-ext-diff", "--no-textconv"]);
+    }
+    command.args(&args[at + 1..]);
     command
 }
 

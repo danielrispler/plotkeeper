@@ -10,11 +10,14 @@ const GATHER_LIMIT: Duration = Duration::from_secs(30);
 
 /// What `git` or `gh` (the `program`) prints for `args` in `dir`.
 fn run(program: &str, dir: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = match program {
-        "git" => runner::git(dir),
-        gh => runner::gh_at(gh, dir),
+    let mut command = if program == "git" {
+        runner::git_args(dir, args)
+    } else {
+        let mut gh = runner::gh_at(program, dir);
+        gh.args(args);
+        gh
     };
-    let out = run_until(command.args(args), GATHER_LIMIT).map_err(|e| match e {
+    let out = run_until(&mut command, GATHER_LIMIT).map_err(|e| match e {
         RunError::Start(e) => format!("{program} did not run: {e}"),
         RunError::Failed(out) => format!(
             "{program} {args:?} failed: {}",
@@ -175,7 +178,8 @@ fn gather_on(
     let mut read = (String::new(), String::new());
     // `git grep` exits 1 when nothing matches.
     let mut grep = runner::git(repo);
-    let grep = match run_until(grep.args(["grep", "-n", "@law:", head]), GATHER_LIMIT) {
+    grep.args(["grep", "-n", "--no-recurse-submodules", "@law:", head]);
+    let grep = match run_until(&mut grep, GATHER_LIMIT) {
         Ok(out) | Err(RunError::Failed(out)) => out,
         Err(RunError::Start(e)) => return Err(format!("git did not run: {e}")),
         Err(e) => return Err(format!("git grep {e}")),

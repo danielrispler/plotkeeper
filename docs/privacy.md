@@ -22,12 +22,13 @@ From version 0.13.0, plotkeeper keeps and sends less. Secret-named files are tol
 
 **The limits:**
 
-- The check finds fixed formats only: private keys, AWS key IDs, GitHub, Anthropic, OpenAI, Google, Slack, Stripe live and npm keys and tokens, JSON web tokens, and passwords in URLs. It does not find an AWS secret access key (only the key ID), a PGP private key block, a URL password under 8 characters, or a piece of a private key without its first line.
-- A command and its output are logged as before, and so is a search of a whole folder, or a prompt or a reply that quotes a secret-named file.
+- The check finds fixed formats only: private keys, AWS key IDs, GitHub, Anthropic, OpenAI, Google, Slack, Stripe live and npm keys and tokens, JSON web tokens, and passwords in URLs. It does not find an AWS secret access key (only the key ID), a PGP private key block, a URL password under 8 characters, or a piece of a private key without its first line. A secret written in an unusual way, such as wrapped over lines or with characters put in, can be missed.
+- A command and its output are logged as before, and so is a search of a whole folder, or a prompt or a reply that quotes a secret-named file. A tool call counts as naming a file only through the path fields plotkeeper knows, so a call of an MCP tool that puts the path in another field is logged with its text.
 - A copy of a secret-named file under an ordinary name is an ordinary file, so its lines can show. So can those of a secret-named file that was moved over another file and then edited in the same turn.
-- `.npmrc`, `.envrc` and secret-named test data (in a folder such as `test`, `fixtures` or `examples`) show their changes, and can be sent, once they are committed.
+- `.npmrc`, `.envrc` and secret-named test data (in a folder such as `test`, `fixtures` or `examples`) show their changes, and can be sent, once Git has a committed version of them. That includes changes you have not committed yet.
 - A file a run reads outside its copy is not checked. Text in UTF-16 counts as binary and is copied to a run unchecked.
 - Back a law works in a clone with the secret-named files left out, so tests that need them fail there. That run can read the committed history, and a key committed in an ordinary file.
+- Saved diffs you deleted can come back from a second plotkeeper with a data folder of its own, or from an older version, which save them again.
 - What an earlier version already recorded is not rewritten. Event log days are deleted after 30 days; the saved state of your sessions, which may hold what you answered a permission request about, stays until you delete it.
 
 ## What is sent to an AI provider

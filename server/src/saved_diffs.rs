@@ -3,7 +3,8 @@
 //!
 //! `saved-diffs.json` in the data folder says whether an earlier version used the folder, which the first start decides
 //! ([`CleanUp::mark`]), and keeps each repository's answer by its shared Git folder, so its worktrees have one between them.
-//! A turn that began before its repository's last deletion saves no diff, whenever it is read ([`CleanUp::save`]).
+//! A turn that began before its repository's last deletion saves no diff, whenever it is read ([`CleanUp::save`]). A deletion
+//! that plotkeeper stopped in leaves a mark, and the question is asked again.
 
 use crate::{App, json_file::write_json};
 use serde::{Deserialize, Serialize};
@@ -26,8 +27,8 @@ const MOVED: &str = "A diff was being saved just now, so nothing was deleted. Pr
 /// What the page asks about a project's saved diffs.
 #[derive(Serialize)]
 pub struct State {
-    /// Whether to put the question: an earlier version used this data folder, there is something to delete, and the
-    /// repository has no answer yet.
+    /// Whether to put the question: there is something to delete, and either the repository has no answer yet and an earlier
+    /// version used this data folder, or its last deletion was stopped.
     pub ask: bool,
     /// Whether the repository has saved diffs, which the button in Settings deletes.
     pub found: bool,
@@ -49,6 +50,10 @@ struct Answer {
     /// When its saved diffs were last deleted, in Unix milliseconds by this machine's clock, as a turn's start is; none after a no.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     deleted_at: Option<u64>,
+    /// Whether that deletion has not ended, so refs may be left and the repository counts as not answered. One that
+    /// plotkeeper stopped in leaves it behind.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unfinished: bool,
 }
 
 /// The answers, and the lock that keeps a deletion and the read loop's saves apart: a save under way ends before a deletion
@@ -137,8 +142,10 @@ impl CleanUp {
         let one = self.one.lock().unwrap();
         let kept = self.read()?;
         drop(one);
+        let answer = kept.repositories.get(&key(&git));
+        let asks = answer.map_or(kept.earlier_version, |answer| answer.unfinished);
         Ok(State {
-            ask: found && kept.earlier_version && !kept.repositories.contains_key(&key(&git)),
+            ask: found && asks,
             found,
         })
     }
@@ -149,12 +156,15 @@ impl CleanUp {
         let before = self.read()?;
         let mut kept = before.clone();
         // Before the listing, so a turn whose diff is not in it began later and is saved.
-        kept.repositories.entry(git).or_default().deleted_at = Some(millis());
+        let answer = kept.repositories.entry(git.clone()).or_default();
+        answer.deleted_at = Some(millis());
+        answer.unfinished = true;
         let found = SavedDiffs::find(Path::new(project))?;
         // Remembered first: a deletion that could not be remembered would let its diffs come back.
         self.write(&kept)?;
         let Some(Err(why)) = found.as_ref().map(SavedDiffs::delete) else {
-            return Ok(());
+            kept.repositories.entry(git).or_default().unfinished = false;
+            return self.write(&kept);
         };
         self.write(&before)?;
         let moved = SavedDiffs::find(Path::new(project))? != found;
@@ -169,7 +179,7 @@ impl CleanUp {
         let git = repository(project)?;
         let _one = self.one.lock().unwrap();
         let mut kept = self.read()?;
-        kept.repositories.entry(git).or_default();
+        kept.repositories.entry(git).or_default().unfinished = false;
         self.write(&kept)
     }
 }

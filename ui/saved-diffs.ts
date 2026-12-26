@@ -24,6 +24,8 @@ function answersOf(draw: () => void) {
   const answers = new Map<string, SavedDiffs | null>();
   const reading = new Map<string, number>();
   const busy = new Set<string>();
+  // The projects an event came for during a press.
+  const stale = new Set<string>();
   // The project's press that deleted, and the last one that failed with the server's words.
   const deleted = new Map<string, From>();
   const failed = new Map<string, { from: From; words: string }>();
@@ -63,14 +65,16 @@ function answersOf(draw: () => void) {
       })
       .finally(() => {
         busy.delete(project);
+        if (stale.delete(project)) answers.delete(project);
         draw();
         read(project);
       });
   };
 
-  // Every answer may be out of date: `shown`'s is read again, any other when it next shows.
-  const forget = (shown: string | undefined) => {
-    for (const project of [...answers.keys()]) if (project !== shown) answers.delete(project);
+  // Every answer may be out of date, so none shows again. One that a press is answering stays until the press ends, as it holds the
+  // focus.
+  const forget = () => {
+    for (const project of [...answers.keys()]) if (busy.has(project)) stale.add(project); else answers.delete(project);
     reading.clear();
   };
 
@@ -226,8 +230,9 @@ export function savedDiffs(shown: () => Shown) {
   const section = sectionView(held, () => on);
 
   const again = () => {
-    held.forget(on?.project);
-    if (on && ready) held.read(on.project);
+    held.forget();
+    draw();
+    if (on) held.read(on.project);
   };
   listen<string>("saved-diffs", again);
 

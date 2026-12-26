@@ -335,9 +335,9 @@ fn whole_patch(repo: &Path, reference: &str, head: &str) -> Option<String> {
 
 /// The patch-ids `git patch-id --stable` reads from the output of `git args`, in order.
 fn patch_ids(repo: &Path, args: &[&str]) -> Option<Vec<String>> {
-    use studio_workbench::run::{git, run_until, run_until_with_input};
+    use studio_workbench::run::{git, git_args, run_until, run_until_with_input};
     let limit = crate::map::GIT_READ_LIMIT;
-    let log = run_until(git(repo).args(args), limit).ok()?;
+    let log = run_until(&mut git_args(repo, args), limit).ok()?;
     let mut ids = git(repo);
     let out = run_until_with_input(ids.args(["patch-id", "--stable"]), &log.stdout, limit).ok()?;
     Some(

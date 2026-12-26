@@ -1438,8 +1438,8 @@ fn also_page(part: &str, name: &str, also: Vec<Also>) -> Step {
 const GIT_LIMIT: Duration = Duration::from_secs(30);
 
 fn git(repo: &Path, args: &[&str], input: &str) -> Result<String, String> {
-    use studio_workbench::run::{RunError, git, run_until_with_input};
-    let ran = run_until_with_input(git(repo).args(args), input.as_bytes(), GIT_LIMIT);
+    use studio_workbench::run::{RunError, git_args, run_until_with_input};
+    let ran = run_until_with_input(&mut git_args(repo, args), input.as_bytes(), GIT_LIMIT);
     let out = ran.map_err(|e| match e {
         RunError::Start(e) => format!("git did not run: {e}"),
         RunError::Failed(out) => format!(

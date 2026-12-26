@@ -96,7 +96,7 @@ fn one_or_two_fogging_parts_are_a_single_story_and_three_are_chapters() {
 
 #[test]
 fn the_plan_uses_effective_tiers_and_fogs_loosened_parts_even_without_touched_files() {
-    let map_diff = "-    { \"id\": \"face\", \"name\": \"Face\" }\n+    { \"id\": \"face\", \"name\": \"Face 2\" }";
+    let map_diff = "diff --git a/m b/m\n-    { \"id\": \"face\", \"name\": \"Face\" }\n+    { \"id\": \"face\", \"name\": \"Face 2\" }";
     for (diff, tier, loosened, required, also) in [
         ("", None, false, &["alpha"][..], &["face", "box"][..]),
         (map_diff, None, false, &["alpha", "face"][..], &["box"][..]),
@@ -692,7 +692,7 @@ fn a_core_chapter_carries_a_one_sentence_gist_and_a_chapter_of_no_core_part_carr
     // Gamma is Interface-only by Daniel's choice and named in the map's diff, so it fogs without being Core.
     let mut s = source(&["alpha/a.rs", "beta/b.rs", "gamma/c.rs"]);
     s.tier_overrides.insert("gamma".into(), "interface".into());
-    s.map_diff = "+ \"gamma\" moved".into();
+    s.map_diff = "diff --git a/m b/m\n+ \"gamma\" moved".into();
     let facts = build_facts(&s).unwrap();
     assert!(
         section(&facts, "SHAPE (decided by code)")

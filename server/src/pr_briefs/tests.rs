@@ -386,7 +386,10 @@ fn a_pr_whose_touched_parts_would_not_fog_at_the_tiers_gets_no_brief() {
         (quiet_source(MAP, &[("alpha", "black-box")], ""), Did::Quiet),
         // An Interface part fogs only when the map's diff names it.
         (quiet_source(&interface, &[], ""), Did::Quiet),
-        (quiet_source(&interface, &[], "\"alpha\""), Did::Wrote),
+        (
+            quiet_source(&interface, &[], "diff --git a/m b/m\n+\"alpha\""),
+            Did::Wrote,
+        ),
         (quiet_source(MAP, &[], ""), Did::Wrote),
     ];
     for (n, (source, want)) in cases.into_iter().enumerate() {

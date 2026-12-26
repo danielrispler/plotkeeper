@@ -811,7 +811,7 @@ fn file(path: &str, added: u64, removed: u64, hunk: &str) -> FactFile {
             not_kept: false,
             agent: None,
         },
-        hunk: hunk.into(),
+        hunk: format!("diff --git a/{path} b/{path}\n{hunk}"),
     }
 }
 
@@ -885,7 +885,7 @@ fn the_writers_input_holds_the_turns_files_counts_capped_hunks_and_check_facts()
         "{input}"
     );
     assert!(
-        input.contains("+line40") && !input.contains("+line41"),
+        input.contains("+line39") && !input.contains("+line40"),
         "{input}"
     );
     assert!(

@@ -397,12 +397,78 @@ fn a_folder_that_is_no_repository_has_nothing_to_ask_or_delete() {
     assert_eq!(saved(&here).len(), 1);
 }
 
-#[test]
-fn a_press_that_fails_deletes_and_remembers_nothing_and_the_next_one_works() {
+/// Puts a `git` of the test's own first on `PATH`, in `bin`, whose deletion of refs does what `deletes` makes of the real one.
+fn git_that_deletes(bin: &Path, deletes: impl FnOnce(Behaviour) -> Behaviour) {
     let path = std::env::var_os("PATH").unwrap();
     let name = format!("git{}", std::env::consts::EXE_SUFFIX);
     let real = std::env::split_paths(&path).map(|folder| folder.join(&name));
-    let real = real.into_iter().find(|git| git.is_file());
+    let today = Behaviour {
+        real: real.into_iter().find(|git| git.is_file()),
+        ..Behaviour::default()
+    };
+    let deletion: &[&str] = &["update-ref", "--no-deref", "-z", "--stdin"];
+    let deletes = deletes(today.clone());
+    fake_by_args(bin, "git", &today, &[(deletion, deletes)]);
+    let folders = [bin.to_owned()].into_iter();
+    let folders = folders.chain(std::env::split_paths(&path));
+    // SAFETY: nextest runs each test in its own process, before any other thread starts.
+    unsafe { std::env::set_var("PATH", std::env::join_paths(folders).unwrap()) };
+}
+
+/// A `git` that holds the deletion, and then leaves the refs, stands for a stop between the two.
+#[test]
+fn a_repository_whose_deletion_was_stopped_is_asked_again_until_it_is_answered() {
+    let bin = tempfile::tempdir().unwrap();
+    let (dir, log) = machine();
+    let repo = repository(dir.path(), "repo");
+    git(
+        &repo,
+        &["update-ref", &format!("{TURNS}/s/0/x-end"), "HEAD^{tree}"],
+    );
+    let held = dir.path().join("held");
+    fs::write(&held, "").unwrap();
+    git_that_deletes(bin.path(), |_| Behaviour {
+        hold_while: Some(held.clone()),
+        ..Behaviour::default()
+    });
+    let answers = log.with_file_name("saved-diffs.json");
+    let running = Running::start(&log);
+    let args = json!({ "project": repo });
+    let stopped = std::thread::scope(|threads| {
+        let press = threads.spawn(|| Running::start(&log).call("delete_saved_diffs", args.clone()));
+        let until = Instant::now() + Duration::from_secs(20);
+        let stopped = loop {
+            let text = fs::read_to_string(&answers).unwrap();
+            if text.contains("deleted_at") {
+                break text;
+            }
+            assert!(Instant::now() < until, "{text}");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        fs::remove_file(&held).unwrap();
+        assert_eq!(press.join().unwrap(), Ok(Value::Null));
+        stopped
+    });
+    assert_eq!(running.asks(&repo), (false, true), "it ended");
+    let ended = fs::read_to_string(&answers).unwrap();
+    for (answer, earlier_version) in [("keep_saved_diffs", true), ("delete_saved_diffs", false)] {
+        let mut stopped: Value = serde_json::from_str(&stopped).unwrap();
+        stopped["earlier_version"] = earlier_version.into();
+        fs::write(&answers, stopped.to_string()).unwrap();
+        let running = Running::start(&log);
+        assert_eq!(running.asks(&repo), (true, true), "before {answer}");
+        running.call(answer, args.clone()).unwrap();
+        assert_eq!(running.asks(&repo), (false, true), "after {answer}");
+        // The deletion's time stays, so that a turn from before it is still not saved.
+        let kept = fs::read_to_string(&answers).unwrap();
+        assert!(kept.contains("deleted_at"), "{kept}");
+    }
+    // An older version's file has no mark.
+    assert!(!ended.contains("unfinished"), "{ended}");
+}
+
+#[test]
+fn a_press_that_fails_deletes_and_remembers_nothing_and_the_next_one_works() {
     let bin = tempfile::tempdir().unwrap();
     let (dir, log) = machine();
     let repo = repository(dir.path(), "repo");
@@ -412,20 +478,10 @@ fn a_press_that_fails_deletes_and_remembers_nothing_and_the_next_one_works() {
         git(&repo, &["update-ref", name, "HEAD^{tree}"]);
     }
     // A `git` whose deletion finds that another program has just moved one of the listed refs.
-    let today = Behaviour {
-        real,
-        ..Behaviour::default()
-    };
-    let moved = Behaviour {
+    git_that_deletes(bin.path(), |today| Behaviour {
         write: Some((moving.clone(), format!("{commit}\n"))),
-        ..today.clone()
-    };
-    let deletion: &[&str] = &["update-ref", "--no-deref", "-z", "--stdin"];
-    fake_by_args(bin.path(), "git", &today, &[(deletion, moved)]);
-    let folders = [bin.path().to_owned()].into_iter();
-    let folders = folders.chain(std::env::split_paths(&path));
-    // SAFETY: nextest runs this test in its own process, before any other thread starts.
-    unsafe { std::env::set_var("PATH", std::env::join_paths(folders).unwrap()) };
+        ..today
+    });
 
     let running = Running::start(&log);
     let args = json!({ "project": repo });

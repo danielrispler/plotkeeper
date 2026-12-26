@@ -11,7 +11,7 @@ use studio_test_support::{Behaviour, Helper, helper_pid, running};
 #[cfg(unix)]
 use studio_workbench::run::run_logged_telling;
 use studio_workbench::run::{
-    RunError, gh_at, git, run_logged, run_until, run_until_heard, run_until_streamed,
+    RunError, gh_at, git, git_args, run_logged, run_until, run_until_heard, run_until_streamed,
     run_until_unless, run_until_with_input,
 };
 
@@ -201,21 +201,148 @@ fn a_git_never_prompts_takes_no_optional_locks_and_reads_no_input() {
     .unwrap();
 
     let call = only_call(&git_fake);
-    assert_eq!(
-        call.args,
-        [
-            "--no-optional-locks",
-            "-c",
-            "log.showSignature=false",
-            "status",
-            "--short"
-        ]
-    );
+    assert_eq!(call.args[0], "--no-optional-locks");
+    assert_eq!(call.args[call.args.len() - 2..], ["status", "--short"]);
     assert_eq!(call.env["GIT_TERMINAL_PROMPT"], "0");
     assert_eq!(call.env["GH_PROMPT_DISABLED"], "1");
     assert_eq!(call.stdin, "");
     let here = dir.path().canonicalize().unwrap();
     assert_eq!(call.cwd, here.display().to_string());
+}
+
+/// Each setting here changes what a plain `git` prints for the arguments beside it; the runner's prints the same with it as
+/// without.
+#[test]
+#[allow(clippy::too_many_lines, reason = "a table of settings, one per row")]
+fn what_git_prints_does_not_follow_the_users_config() {
+    let dir = tempfile::tempdir().unwrap();
+    // A folder of the repository, as some settings make names relative to it.
+    let folder = dir.path().join("in");
+    std::fs::create_dir(&folder).unwrap();
+    let make = |args: &[&str]| studio_test_support::git(&folder, args);
+    make(&["init", "-q", "-b", "main", ".."]);
+    let write = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
+    let lines = (0..20).map(|n| format!("{n} same\n\n"));
+    let lines = lines.collect::<String>();
+    write("../.gitattributes", "*.locked diff=locked\n");
+    write("../a.txt", "one\n");
+    write("a.locked", "sealed one\n");
+    write("b.txt", &lines);
+    write("z.txt", "one\n");
+    make(&["add", ".."]);
+    let submodule_at = |digit: &str| {
+        let entry = format!("160000,{},in/sub", digit.repeat(40));
+        make(&["update-index", "--add", "--cacheinfo", &entry]);
+    };
+    submodule_at("1");
+    make(&["commit", "-qm", "One é"]);
+    make(&["tag", "one"]);
+    write("../a.txt", "two\n");
+    write("a.locked", "sealed two\n");
+    write(
+        "b.txt",
+        &lines
+            .replace("9 same", "9 other")
+            .replace("4 same", "4 other"),
+    );
+    make(&["mv", "z.txt", "moved.txt"]);
+    make(&["add", ".."]);
+    submodule_at("2");
+    make(&["commit", "-qm", "Two é"]);
+    make(&["tag", "two"]);
+    make(&["checkout", "-qb", "side", "one"]);
+    write("side.txt", "one\n");
+    make(&["add", "side.txt"]);
+    make(&["commit", "-qm", "Side"]);
+    make(&["checkout", "-q", "main"]);
+    make(&["merge", "-q", "--no-edit", "side"]);
+    write("b.txt", "not committed\n");
+    write("new.txt", "not added\n");
+    let config = dir.path().join(".git/users-config");
+    let printed = |plain: bool, args: &[&str]| {
+        let mut command = if plain {
+            let mut command = Command::new("git");
+            command.current_dir(&folder).args(args);
+            command
+        } else {
+            git_args(&folder, args)
+        };
+        command
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", &config);
+        // An exit of 1, for a pattern that finds nothing, prints nothing.
+        run_until(&mut command, AMPLE).map_or_else(|_| Vec::new(), |out| out.stdout)
+    };
+    let (mut follow, mut idle) = (Vec::new(), Vec::new());
+    let diff: &[&str] = &["diff", "-M", "one", "two"];
+    let log: &[&str] = &["log", "-p", "two"];
+    let grep: &[&str] = &["grep", "-n", "4 oth", "two"];
+    for (setting, args) in [
+        ("[color]\nui = always", diff),
+        ("[color]\ndiff = always", log),
+        ("[color]\ngrep = always", grep),
+        ("[color]\nstatus = always", &["status", "--short"]),
+        ("[diff]\nexternal = echo", diff),
+        ("[diff \"locked\"]\ncommand = echo", diff),
+        ("[diff \"locked\"]\ntextconv = echo opened", diff),
+        (
+            "[diff \"locked\"]\ntextconv = echo opened",
+            &["-c", "gc.auto=0", "log", "-p", "two"],
+        ),
+        (
+            "[diff \"locked\"]\ntextconv = echo opened",
+            &["--literal-pathspecs", "show", "two"],
+        ),
+        ("[diff]\nnoprefix = true", diff),
+        ("[diff]\nmnemonicPrefix = true", &["diff"]),
+        ("[diff]\nsrcPrefix = from/", diff),
+        ("[diff]\ndstPrefix = to/", diff),
+        ("[diff]\ncontext = 0", diff),
+        ("[diff]\ninterHunkContext = 9", diff),
+        ("[diff]\norderFile = .git/order", diff),
+        ("[diff]\nrenames = false", &["show", "--name-status", "two"]),
+        ("[diff]\nsubmodule = log", diff),
+        ("[diff]\nsuppressBlankEmpty = true", diff),
+        ("[diff]\nrelative = true", diff),
+        ("[log]\ndiffMerges = combined", &["log", "-m", "-p", "-1"]),
+        ("[log]\nshowRoot = false", log),
+        (
+            "[log]\nfollow = true",
+            &["log", "--format=%s", "two", "--", "moved.txt"],
+        ),
+        ("[format]\npretty = oneline", log),
+        (
+            "[i18n]\nlogOutputEncoding = latin1",
+            &["log", "--format=%s"],
+        ),
+        ("[grep]\ncolumn = true", grep),
+        ("[grep]\nfullName = true", grep),
+        ("[status]\nbranch = true", &["status", "--short"]),
+        ("[status]\nshowUntrackedFiles = no", &["status", "--short"]),
+        (
+            "[grep]\npatternType = fixed",
+            &["grep", "-n", "4 o.h", "two"],
+        ),
+    ] {
+        std::fs::write(dir.path().join(".git/order"), "in/moved.txt\n").unwrap();
+        std::fs::write(&config, "").unwrap();
+        let bare = printed(true, args);
+        assert!(!bare.is_empty(), "{args:?}");
+        let mut same = printed(false, args) == bare;
+        std::fs::write(&config, setting).unwrap();
+        same &= printed(false, args) == bare;
+        if printed(true, args) == bare {
+            idle.push(setting);
+        }
+        if !same {
+            follow.push((setting, args));
+        }
+    }
+    assert!(
+        idle.is_empty(),
+        "these change nothing in a plain git: {idle:#?}"
+    );
+    assert!(follow.is_empty(), "{follow:#?}");
 }
 
 #[test]

@@ -751,7 +751,7 @@ impl MapRead {
 /// The map at `commit`. A `git show` that exits non-zero is either an answer (the commit has no map) or a failed read (an
 /// object out of reach), so the tree is asked which.
 pub(crate) fn map_at(repo: &Path, commit: &str) -> MapRead {
-    let show = |args: &[&str]| run_until(run::git(repo).args(args), GIT_READ_LIMIT);
+    let show = |args: &[&str]| run_until(&mut run::git_args(repo, args), GIT_READ_LIMIT);
     match show(&["show", &format!("{commit}:{}", system_map::MAP_FILE)]) {
         Ok(out) => MapRead::Read(String::from_utf8_lossy(&out.stdout).trim_end().to_string()),
         Err(RunError::Failed(_)) => {

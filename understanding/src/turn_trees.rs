@@ -64,11 +64,21 @@ pub fn numstat(root: &Path, start: &str, end: &str) -> Option<Vec<Numstat>> {
     Some(files)
 }
 
+/// A file that differs between two trees, as `git diff --raw` gives it.
+struct Row<'a> {
+    path: &'a str,
+    status: &'a str,
+    /// The objects of its two sides, all zeros for none.
+    older: &'a str,
+    newer: &'a str,
+    secret: bool,
+}
+
 /// The files that differ between trees `start` and `end`, no two paired as a rename, each with whether its contents are
 /// kept. Those of a secret-named file are not. Nor are those of a file that may hold the same text under another name: a
 /// deleted one where a secret-named one came or changed, a new one where one went, and one whose newer side has the size of
-/// a secret-named file's older text, or its older side that of a newer one. Older versions recorded the text of such files,
-/// so this goes by the names and not only by the stand-ins.
+/// a secret-named file's older text, or its older side that of a newer one, whichever line ends either has. Older versions
+/// recorded the text of such files, so this goes by the names and not only by the stand-ins.
 /// A limit: a file moved over or away and then edited in the same turn has another size, so its lines can show.
 fn changed_files(root: &Path, start: &str, end: &str) -> Option<HashMap<String, bool>> {
     let args = [
@@ -83,84 +93,144 @@ fn changed_files(root: &Path, start: &str, end: &str) -> Option<HashMap<String, 
     ];
     let out = String::from_utf8(git(root, &args)?).ok()?;
     let mut fields = out.split('\0').filter(|f| !f.is_empty());
-    let (mut files, mut came, mut went) = (Vec::new(), false, false);
+    let mut rows = Vec::new();
     // `:mode mode id id status NUL path NUL`
     while let (Some(change), Some(path)) = (fields.next(), fields.next()) {
         let [_, _, older, newer, status] = change.split(' ').collect::<Vec<_>>()[..] else {
             return None;
         };
-        let secret = match secret_named(path) {
-            None => false,
-            Some(Secret::Always) => true,
-            Some(Secret::UntilCommitted) => {
-                status == "A" || !committed(root, path, older) || stands_in(root, newer)
-            }
-        };
-        came |= secret && status != "D";
-        went |= secret && status == "D";
-        files.push((path, status, secret, older, newer));
+        rows.push(Row {
+            path,
+            status,
+            older,
+            newer,
+            secret: secret_named(path).is_some(),
+        });
     }
-    let (secrets, ordinary): (Vec<_>, Vec<_>) =
-        files.iter().partition(|(_, _, secret, ..)| *secret);
-    let ids = |files: &[&(_, _, _, &str, &str)]| -> String {
-        let ids = files.iter().flat_map(|(.., older, newer)| [*older, *newer]);
-        ids.filter(|id| id.bytes().any(|b| b != b'0'))
-            .fold(String::new(), |ids, id| ids + id + "\n")
+    let ids = |secret: bool| {
+        let rows = rows.iter().filter(move |row| row.secret == secret);
+        rows.flat_map(|row| [row.older, row.newer])
     };
-    let secret_sizes = sizes(root, "--batch", &ids(&secrets))?;
-    let ordinary_sizes = if secret_sizes.is_empty() {
+    // Of each file with a secret name, one that turns out to be none included.
+    let named = texts(root, ids(true))?;
+    let may_show: Vec<(&str, &str)> = (rows.iter())
+        .filter(|row| secret_named(row.path) == Some(Secret::UntilCommitted) && row.status != "A")
+        .filter(|row| !named.get(row.newer).is_some_and(|text| text.stands_in))
+        .map(|row| (row.path, row.older))
+        .collect();
+    let shows = committed(root, &may_show);
+    for row in &mut rows {
+        row.secret &= !shows.contains(row.path);
+    }
+    let came = rows.iter().any(|row| row.secret && row.status != "D");
+    let went = rows.iter().any(|row| row.secret && row.status == "D");
+    let secret_sizes = |side: for<'r> fn(&Row<'r>) -> &'r str| -> HashSet<u64> {
+        let sides = rows.iter().filter(|row| row.secret).map(side);
+        let sizes = sides.filter_map(|id| Some(named.get(id)?.size));
+        sizes.filter(|size| *size > 0).collect()
+    };
+    let older_texts = secret_sizes(|row| row.older);
+    let newer_texts = secret_sizes(|row| row.newer);
+    let ordinary = || rows.iter().filter(|row| !row.secret);
+    let sizes = if older_texts.is_empty() && newer_texts.is_empty() {
         HashMap::new()
     } else {
-        sizes(root, "--batch-check", &ids(&ordinary))?
+        sizes(root, ordinary().flat_map(|row| [row.older, row.newer]))?
     };
-    let older_texts: HashSet<_> = (secrets.iter())
-        .filter_map(|(.., older, _)| secret_sizes.get(*older))
-        .collect();
-    let newer_texts: HashSet<_> = (secrets.iter())
-        .filter_map(|(.., newer)| secret_sizes.get(*newer))
-        .collect();
-    let as_long = |id: &str, texts: &HashSet<&u64>| {
-        (ordinary_sizes.get(id)).is_some_and(|size| texts.contains(size))
+    // A text of `size` bytes has at most that many line ends, each a byte longer or shorter on the other side.
+    let near = |id: &&str, secret: &HashSet<u64>| {
+        let size = sizes.get(*id).copied().unwrap_or_default();
+        let mut others = secret.iter().filter(|other| **other != size);
+        size > 0 && others.any(|other| *other <= 2 * size && size <= 2 * other)
     };
-    let kept = files.iter().map(|&(path, status, secret, older, newer)| {
-        let moved = came && status == "D"
-            || went && status == "A"
-            || as_long(newer, &older_texts)
-            || as_long(older, &newer_texts);
-        (path.to_owned(), !secret && !moved)
+    let near = ordinary().flat_map(|row| {
+        let newer = Some(row.newer).filter(|id| near(id, &older_texts));
+        let older = Some(row.older).filter(|id| near(id, &newer_texts));
+        newer.into_iter().chain(older)
+    });
+    let read = texts(root, near)?;
+    let as_long = |id: &str, secret: &HashSet<u64>| {
+        let written = read.get(id).map_or([0; 2], |text| text.other_sizes);
+        let size = sizes.get(id).copied().unwrap_or_default();
+        written
+            .iter()
+            .chain([&size])
+            .any(|size| secret.contains(size))
+    };
+    let kept = rows.iter().map(|row| {
+        let moved = came && row.status == "D"
+            || went && row.status == "A"
+            || as_long(row.newer, &older_texts)
+            || as_long(row.older, &newer_texts);
+        (row.path.to_owned(), !row.secret && !moved)
     });
     Some(kept.collect())
 }
 
-/// The size of the text of each object in `ids`, a line each, with no entry for an empty or a missing one; a stand-in
-/// counts as the text it stands for. `how` is `--batch`, or `--batch-check` for objects known to be no stand-ins, whose
-/// text `git` then does not give.
-fn sizes(root: &Path, how: &str, ids: &str) -> Option<HashMap<String, u64>> {
-    let mut sizes = HashMap::new();
+/// `ids`, a line each, as `git cat-file` reads them, with no line for a side that has no object.
+fn listed<'a>(ids: impl Iterator<Item = &'a str>) -> String {
+    ids.filter(|id| id.bytes().any(|b| b != b'0'))
+        .fold(String::new(), |ids, id| ids + id + "\n")
+}
+
+/// The size of each object in `ids`; a missing one has none.
+fn sizes<'a>(root: &Path, ids: impl Iterator<Item = &'a str>) -> Option<HashMap<String, u64>> {
+    let ids = listed(ids);
     if ids.is_empty() {
-        return Some(sizes);
+        return Some(HashMap::new());
     }
     let mut command = run::git(root);
-    command.args(["cat-file", how]);
+    command.args(["cat-file", "--batch-check"]);
+    let out = run::run_until_with_input(&mut command, ids.as_bytes(), GIT_LIMIT).ok()?;
+    let out = String::from_utf8(out.stdout).ok()?;
+    // `id type size`; a missing object's line ends in no size.
+    let size = |line: &str| {
+        let (id, rest) = line.split_once(' ')?;
+        Some((id.to_owned(), rest.rsplit(' ').next()?.parse().ok()?))
+    };
+    Some(out.lines().filter_map(size).collect())
+}
+
+/// What is read of a blob's text.
+struct Text {
+    /// Its size, or the size of the text it stands for.
+    size: u64,
+    stands_in: bool,
+    /// Its size with each line end as LF, and as CRLF: `core.autocrlf` and `.gitattributes` have Git store other line ends
+    /// than the file has.
+    other_sizes: [u64; 2],
+}
+
+/// The text of each blob in `ids`; a missing one has none.
+fn texts<'a>(root: &Path, ids: impl Iterator<Item = &'a str>) -> Option<HashMap<String, Text>> {
+    let mut texts = HashMap::new();
+    let ids = listed(ids);
+    if ids.is_empty() {
+        return Some(texts);
+    }
+    let mut command = run::git(root);
+    command.args(["cat-file", "--batch"]);
     let out = run::run_until_with_input(&mut command, ids.as_bytes(), GIT_LIMIT).ok()?;
     let mut rest = &out.stdout[..];
-    // `id type size`, then with `--batch` the text and a line break; a missing object's line ends in no size.
+    // `id type size`, the text and a line break; a missing object's line ends in no size.
     while let Some(end) = rest.iter().position(|b| *b == b'\n') {
         let header = String::from_utf8_lossy(&rest[..end]).into_owned();
         rest = &rest[end + 1..];
         let mut fields = header.split(' ');
         let (id, size) = (fields.next()?, fields.nth(1).and_then(|s| s.parse().ok()));
-        let Some(mut size) = size else { continue };
-        if how == "--batch" {
-            let text = rest.get(..usize::try_from(size).ok()?)?;
-            rest = rest.get(text.len() + 1..)?;
-            size = stood_for(text).unwrap_or(size);
-        }
-        if size > 0 {
-            sizes.insert(id.to_owned(), size);
-        }
+        let Some(size) = size else { continue };
+        let text = rest.get(..usize::try_from(size).ok()?)?;
+        rest = rest.get(text.len() + 1..)?;
+        let lines = text.iter().filter(|b| **b == b'\n').count() as u64;
+        let returns = text.windows(2).filter(|pair| pair == b"\r\n").count() as u64;
+        let text = Text {
+            size: stood_for(text).unwrap_or(size),
+            stands_in: text.starts_with(STAND_IN.as_bytes()),
+            other_sizes: [size - returns, size - returns + lines],
+        };
+        texts.insert(id.to_owned(), text);
     }
-    Some(sizes)
+    Some(texts)
 }
 
 /// The size of the text that `text` stands for, when it is a stand-in.
@@ -170,33 +240,62 @@ fn stood_for(text: &[u8]) -> Option<u64> {
     rest.lines().next()?.parse().ok()
 }
 
-/// Whether the object `id` is a version of the file at `path` that a commit of a branch, a tag or `HEAD` has.
-fn committed(root: &Path, path: &str, id: &str) -> bool {
-    let now = git(root, &["rev-parse", &format!("HEAD:{path}")]);
-    if now.is_some_and(|now| now.trim_ascii_end() == id.as_bytes()) {
-        return true;
-    }
-    let find = format!("--find-object={id}");
-    let path = format!(":(literal){path}");
-    let args = [
-        "log",
-        "-1",
-        "--root",
-        "--format=%H",
-        &find,
-        "--branches",
-        "--tags",
-        "--remotes",
-        "HEAD",
-        "--",
-        &path,
-    ];
-    git(root, &args).is_some_and(|commit| !commit.is_empty())
-}
+/// How many paths one `git` is asked about, so that its command line fits every platform.
+const PATHS: usize = 50;
 
-/// Whether the object `id` is a stand-in.
-fn stands_in(root: &Path, id: &str) -> bool {
-    git(root, &["cat-file", "blob", id]).is_some_and(|text| text.starts_with(STAND_IN.as_bytes()))
+/// The paths among `files`, each with an object, whose object is a version of that file that `HEAD` or another commit of a
+/// branch or a tag has.
+fn committed<'a>(root: &Path, files: &[(&'a str, &str)]) -> HashSet<&'a str> {
+    let mut found: HashSet<&str> = HashSet::new();
+    for files in files.chunks(PATHS) {
+        let paths = files.iter().map(|(path, _)| *path);
+        let head = ["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--"];
+        let args: Vec<&str> = head.into_iter().chain(paths).collect();
+        let out = git(root, &args).unwrap_or_default();
+        let out = String::from_utf8_lossy(&out);
+        // `mode type id TAB path NUL`
+        let entries = out.split('\0').filter_map(|entry| entry.split_once('\t'));
+        let now: HashSet<_> = (entries)
+            .filter_map(|(entry, path)| Some((path, entry.rsplit(' ').next()?)))
+            .collect();
+        let (known, rest): (Vec<_>, Vec<_>) = files.iter().partition(|file| now.contains(*file));
+        found.extend(known.into_iter().map(|(path, _)| path));
+        if rest.is_empty() {
+            continue;
+        }
+        let finds = rest.iter().map(|(_, id)| format!("--find-object={id}"));
+        let finds: Vec<String> = finds.collect();
+        let log = [
+            "--literal-pathspecs",
+            "log",
+            "--root",
+            "--format=",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "-z",
+            "--branches",
+            "--tags",
+            "--remotes",
+        ];
+        let args: Vec<&str> = (log.into_iter())
+            .chain(finds.iter().map(String::as_str))
+            .chain(["HEAD", "--"])
+            .chain(rest.iter().map(|(path, _)| *path))
+            .collect();
+        let out = git(root, &args).unwrap_or_default();
+        let out = String::from_utf8_lossy(&out);
+        let mut fields = out.split('\0').filter(|f| !f.is_empty());
+        while let (Some(change), Some(path)) = (fields.next(), fields.next()) {
+            let ids: Vec<_> = change.split(' ').skip(2).take(2).collect();
+            let file = rest.iter().find(|(asked, _)| *asked == path);
+            found.extend(
+                file.filter(|(_, id)| ids.contains(id))
+                    .map(|(path, _)| *path),
+            );
+        }
+    }
+    found
 }
 
 /// How a hunk starts that says a file's contents are not kept, before its path. No `git diff` starts so.
@@ -251,7 +350,23 @@ pub fn parse_numstat(out: &str) -> Vec<Numstat> {
 /// file's old path. `None` when `git` fails; empty when the file is the same in both. One line for a file whose contents are
 /// not kept.
 pub fn hunk(root: &Path, start: &str, end: &str, path: &str, from: Option<&str>) -> Option<String> {
-    let kept = changed_files(root, start, end)?;
+    hunk_of(
+        root,
+        (start, end),
+        path,
+        from,
+        &changed_files(root, start, end)?,
+    )
+}
+
+/// [`hunk`] of a file among `kept`, the changed files between the trees `start` and `end`, which a turn's hunks share.
+fn hunk_of(
+    root: &Path,
+    (start, end): (&str, &str),
+    path: &str,
+    from: Option<&str>,
+    kept: &HashMap<String, bool>,
+) -> Option<String> {
     let asked: Vec<&str> = from.into_iter().chain([path]).collect();
     if asked.iter().any(|path| kept.get(*path) == Some(&false)) {
         return Some(format!("{NOT_KEPT}{path}\n"));
@@ -584,6 +699,8 @@ pub(crate) fn moved(root: &Path, window: (u64, u64)) -> Vec<String> {
 
 /// Fills the hunk of each file in `facts` from the trees `ask` names, for the turn writer.
 pub fn add_hunks(ask: &TurnDiff, facts: &mut Facts) {
+    // The changed files of each worktree, read once: `None` when `git` fails.
+    let mut changed = HashMap::new();
     for fact in &mut facts.files {
         let file = &fact.file;
         let trees = ask.trees.iter().find(|t| t.root == file.root);
@@ -591,7 +708,12 @@ pub fn add_hunks(ask: &TurnDiff, facts: &mut Facts) {
             continue;
         };
         let root = Path::new(&file.root);
-        let hunk = hunk(root, &trees.start, end, &file.path, file.from.as_deref());
+        let kept =
+            (changed.entry(&trees.root)).or_insert_with(|| changed_files(root, &trees.start, end));
+        let hunk = kept.as_ref().and_then(|kept| {
+            let trees = (trees.start.as_str(), end);
+            hunk_of(root, trees, &file.path, file.from.as_deref(), kept)
+        });
         fact.hunk = hunk.unwrap_or_default();
     }
 }

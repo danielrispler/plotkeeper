@@ -1,6 +1,6 @@
 //! What the secret check lets through, and what it does when it cannot finish.
 use std::process::Command;
-use studio_understanding::{CheckFailed, Cleared, Fault, Removed, fail_check_on};
+use studio_understanding::{CheckFailed, Cleared, Clearing, Fault, Removed, fail_check_on};
 
 const GONE: &str = "[secret removed]";
 
@@ -81,6 +81,12 @@ fn formats() -> Vec<Format> {
             format!("ASIA{}", "Q".repeat(17)),
         ),
         format("GitHub token", key("ghp_", 36), key("ghp_", 35)),
+        format("GitHub token", key("ghs_", 90), key("ghx_", 90)),
+        format(
+            "GitHub token",
+            format!("gho_{0}.{0}_{0}-{0}", body(12)),
+            format!("gho_{0}.{0}_{0}", body(11)),
+        ),
         format(
             "GitHub token",
             key("github_pat_", 60),
@@ -94,6 +100,16 @@ fn formats() -> Vec<Format> {
         format("npm token", key("npm_", 36), key("npm_", 35)),
         format("JSON web token", jwt(20), jwt(19)),
         url(&body(12)),
+        url("pa$$w*rd/1/2"),
+        Format {
+            before: "redis://:".into(),
+            ..url(&body(12))
+        },
+        Format {
+            before: format!("POSTGRES+SSL://{}:", "u".repeat(100)),
+            near_miss: format!("postgres://{}:{}@db.internal", "u".repeat(101), body(12)),
+            ..url(&body(12))
+        },
     ]
 }
 
@@ -133,6 +149,42 @@ fn each_fixed_format_is_replaced_and_counted() {
                 format!("é {gone} or {gone} é"),
                 2,
             ),
+            (
+                "after a percent escape",
+                format!("?next%3D{one}"),
+                format!("?next%3D{gone}"),
+                1,
+            ),
+            (
+                "after a percent escape escaped again",
+                format!("?next%253D{one}"),
+                format!("?next%253D{gone}"),
+                1,
+            ),
+            (
+                "after a \\u escape",
+                format!("next\\u003d{one}"),
+                format!("next\\u003d{gone}"),
+                1,
+            ),
+            (
+                "after a \\x escape",
+                format!("next\\x3d{one}"),
+                format!("next\\x3d{gone}"),
+                1,
+            ),
+            (
+                "after a colour",
+                format!("\u{1b}[1;32m{one}\u{1b}[0m\u{1b}[K{one}"),
+                format!("\u{1b}[1;32m{gone}\u{1b}[0m\u{1b}[K{gone}"),
+                2,
+            ),
+            (
+                "after an underscore",
+                format!("OLD_{one}"),
+                format!("OLD_{gone}"),
+                1,
+            ),
         ] {
             assert_eq!(
                 checked(&text),
@@ -145,6 +197,61 @@ fn each_fixed_format_is_replaced_and_counted() {
             (near_miss.clone(), vec![]),
             "{kind}, near miss"
         );
+        for next in formats().iter().filter(|next| next.before.is_empty()) {
+            if !before.is_empty() {
+                continue;
+            }
+            let left = checked(&format!("{secret}{}", next.secret)).0;
+            assert_eq!(left.replace(GONE, ""), "", "{kind}, then {}", next.kind);
+        }
+    }
+}
+
+#[test]
+fn what_only_looks_like_a_secret_stays() {
+    let words = "management-of-the-whole-platform-in-one-place";
+    let key = |prefix: &str, n: usize| format!("{prefix}{}", body(n));
+    for text in [
+        format!("task-{words} risk-{words} a/desk-{words} \\task-{words}"),
+        format!("next%3Drisk-{words} next\\u003dtask-{words} \u{1b}[1mrisk-{words}"),
+        format!("the {} and {}", key("xghp_", 40), key("3npm_", 36)),
+        format!("{}x {}", key("npm_", 36), key("AIz_", 40)),
+        format!("OLD_AKIA{}", "Q".repeat(17)),
+        format!("AKIA{}q", "Q".repeat(15)),
+        format!("eyJ{}.{}.{}", body(20), body(20), body(20)),
+        "postgres://admin:${DB_PASSWORD}@db.internal/app".into(),
+        "postgres://admin:$DB_PASSWORD@db.internal/app".into(),
+        "postgres://admin:$(password)@db.internal/app".into(),
+        "postgres://admin:<password>@db.internal/app".into(),
+        "postgres://admin:{password}@db.internal/app".into(),
+        "postgres://admin:********@db.internal/app".into(),
+        "http://localhost:5173/node_modules/@scope/name.js".into(),
+        "https://example.com:443/packages/@scope.name/dist".into(),
+        "docker://ghcr.io:owner/image/name@v1.2".into(),
+        "mailto://list:first/second@".into(),
+    ] {
+        assert_eq!(checked(&text), (text.clone(), vec![]));
+    }
+}
+
+/// A private key's first line alone, as source names it, takes nothing that follows.
+#[test]
+fn the_first_line_of_a_private_key_alone_stays() {
+    let begin = pem("BEGIN", "");
+    let rule = "/".repeat(80);
+    for text in [
+        format!(
+            "if text.starts_with(\"{begin}\") {{\n    {rule}\n    {}();\n}}\nfn next() {{}}",
+            body(30)
+        ),
+        format!("[\"{begin}\", \"{}\"]", pem("BEGIN RSA", "")),
+        format!(
+            "a = \"{begin}\\n\" + key + \"\\n{}\"; // 12",
+            pem("END", "")
+        ),
+        format!("# {begin}\n# {rule}\n# 12: the body follows"),
+    ] {
+        assert_eq!(checked(&text), (text.clone(), vec![]));
     }
 }
 
@@ -153,6 +260,12 @@ fn a_private_key_block_goes_whole_however_the_text_holds_it() {
     let full = body(64);
     let begin = pem("BEGIN RSA", "");
     let end = pem("END RSA", "");
+    // The block's lines, each as `write` gives it, with its line's number.
+    let lines = |write: &dyn Fn(usize, &str) -> String| {
+        let lines = [&*begin, &full, &full, &end];
+        (lines.iter().zip(8..).map(|(line, n)| write(n, line))).collect::<String>()
+    };
+    let json = |text: &str| serde_json::to_string(text).unwrap();
     let headers = "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0F1E2D\n\n";
     for (name, text, expected) in [
         (
@@ -169,6 +282,56 @@ fn a_private_key_block_goes_whole_however_the_text_holds_it() {
             "encrypted, with headers",
             format!("{begin}\n{headers}{full}\n{end} next"),
             format!("{GONE} next"),
+        ),
+        (
+            "strings put together",
+            lines(&|_, line| format!("  \"{line}\\n\" +\n")),
+            format!("  \"{GONE}\\n\" +\n"),
+        ),
+        (
+            "an array of strings",
+            lines(&|_, line| format!("'{line}',\n    ")),
+            format!("'{GONE}',\n    "),
+        ),
+        (
+            "JSON in a string",
+            json(&json(&lines(&|_, line| format!("{line}\r\n")))),
+            json(&json(&format!("{GONE}\r\n"))),
+        ),
+        (
+            "behind #",
+            lines(&|_, line| format!("# {line}\n")),
+            format!("# {GONE}\n"),
+        ),
+        (
+            "behind //",
+            lines(&|_, line| format!("    // {line}\n")),
+            format!("    // {GONE}\n"),
+        ),
+        (
+            "behind *",
+            lines(&|_, line| format!(" * {line}\n")),
+            format!(" * {GONE}\n"),
+        ),
+        (
+            "behind >",
+            lines(&|_, line| format!("> {line}\n")),
+            format!("> {GONE}\n"),
+        ),
+        (
+            "behind line numbers",
+            lines(&|n, line| format!("{n:>4}\t{line}\n")),
+            format!("   8\t{GONE}\n"),
+        ),
+        (
+            "behind the line numbers of a search",
+            lines(&|n, line| format!("{n}:{line}\n")),
+            format!("8:{GONE}\n"),
+        ),
+        (
+            "an array of strings, cut inside the first line",
+            format!("['{begin}',\n  '{}", body(20)),
+            format!("['{GONE}"),
         ),
         (
             "cut after a full line",
@@ -206,6 +369,45 @@ fn every_kind_is_counted_once_in_a_fixed_order() {
         r#"[{"kind":"GitHub token","count":2},{"kind":"npm token","count":1}]"#
     );
     assert_eq!(serde_json::from_str::<Vec<Removed>>(&json).unwrap(), kinds);
+}
+
+#[test]
+fn a_diff_whose_files_cannot_be_told_fails_the_check() {
+    let file = |name: &str| format!("diff --git a/{name} b/{name}\n@@ -1 +1 @@\n-one\n+two\n");
+    let not_kept = "Contents not kept: .env\n".to_owned();
+    let hidden = format!("diff --git a/.env b/.env\n{not_kept}");
+    for (name, diff, expected) in [
+        ("none", String::new(), Ok(String::new())),
+        ("one file", file("a.rs"), Ok(file("a.rs"))),
+        (
+            "two files",
+            file("a.rs") + &file(".env"),
+            Ok(file("a.rs") + &hidden),
+        ),
+        ("not kept", not_kept.clone(), Ok(not_kept.clone())),
+        (
+            "coloured",
+            format!("\u{1b}[1m{}\u{1b}[m", file(".env")),
+            Err(CheckFailed),
+        ),
+        (
+            "the lines alone",
+            "@@ -1 +1 @@\n-one\n+two\n".into(),
+            Err(CheckFailed),
+        ),
+        (
+            "lines before the first file",
+            format!("TOKEN=one\n{}", file("a.rs")),
+            Err(CheckFailed),
+        ),
+        (
+            "lines after what is not kept",
+            format!("{not_kept}TOKEN=one\n"),
+            Err(CheckFailed),
+        ),
+    ] {
+        assert_eq!(Clearing::default().diff(&diff), expected, "{name}");
+    }
 }
 
 #[test]

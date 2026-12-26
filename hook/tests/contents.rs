@@ -961,6 +961,48 @@ fn a_permission_codex_asks_for_keeps_the_input_its_call_does() {
     assert_eq!(kept[0]["command"], headers);
 }
 
+#[test]
+fn a_filter_is_read_part_by_part_and_a_patch_tool_by_any_case_of_its_name() {
+    let wide = "{a,b}".repeat(10);
+    for (filter, named) in [
+        ("*.env", true),
+        ("**/*.env", true),
+        ("*.env.local", true),
+        ("*credentials*", true),
+        ("{.env,.env.local}", true),
+        ("*.{pem,key}", true),
+        ("*.{ts,{js,k{e,}y}}", true),
+        (".env*,*.json", true),
+        ("*.json, .env", true),
+        ("app\\{src,.env}", true),
+        (&wide, true),
+        ("*", false),
+        ("**/*", false),
+        ("*.json", false),
+        ("*.{ts,tsx},src/{a,b}/*.rs", false),
+        ("*.env.example", false),
+        ("*environment*", false),
+        ("{", false),
+    ] {
+        for key in ["glob", "include", "path"] {
+            let mut line = json!({ "tool_name": "Grep", "tool_input": { "pattern": PLANTED, key: filter },
+                "tool_response": { "content": PLANTED } });
+            let left_out = studio_hook::secrets::leave_out_contents(&mut line);
+            assert_eq!(left_out, named, "{key}: {filter}");
+            assert_eq!(line.to_string().contains(PLANTED), !named, "{filter}");
+        }
+    }
+    for tool in ["apply_patch", "ApplyPatch", "PATCH"] {
+        let input = json!({ "text": patch().0 });
+        let mut line = json!({ "tool_name": tool, "tool_input": input });
+        assert!(
+            studio_hook::secrets::leave_out_contents(&mut line),
+            "{tool}"
+        );
+        assert!(!line.to_string().contains(PLANTED), "{tool}: {line}");
+    }
+}
+
 /// Calls that name no secret-named file, though their text does, and commands that do.
 fn others() -> Vec<(&'static str, &'static str, Value)> {
     let text = format!("KEY={PLANTED}\n");
@@ -985,6 +1027,11 @@ fn others() -> Vec<(&'static str, &'static str, Value)> {
             "claude",
             "Grep",
             json!({ "pattern": ".env.local", "path": "/w/app" }),
+        ),
+        (
+            "claude",
+            "Grep",
+            json!({ "pattern": ".env.local", "path": "/w/app", "glob": "*.{ts,json}" }),
         ),
         (
             "claude",

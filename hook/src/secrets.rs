@@ -199,7 +199,7 @@ pub fn leave_out_contents(line: &mut Value) -> bool {
     let tool = (fields.get("tool_name").or(fields.get("toolName")))
         .or(call.and_then(|call| call.get("name")))
         .and_then(Value::as_str);
-    let patch = tool.is_some_and(|tool| tool.contains("patch"));
+    let patch = tool.is_some_and(|tool| tool.to_ascii_lowercase().contains("patch"));
     let args = call.and_then(|call| call.get("args"));
     let mut inputs = ["tool_input", "toolArgs"]
         .iter()
@@ -248,11 +248,39 @@ pub(crate) fn patched(line: &str) -> Option<&str> {
     Some(path.trim())
 }
 
-/// Whether `path`, or a pattern that ends in `*`, is secret-named, with `/` or a Windows path's `\`.
+/// Whether `path`, with `/` or a Windows path's `\`, is secret-named, or is a filter that names such a file: one of its parts
+/// that a comma or a `{…,…}` tells apart, whatever `*` before or after the name. A filter with more parts than
+/// [`MAX_PARTS`] counts as one that does.
 fn is_secret(path: &str) -> bool {
-    let path = path.trim().replace('\\', "/");
-    secret_named(&path).is_some() || secret_named(path.trim_end_matches('*')).is_some()
+    let mut parts = vec![path.replace('\\', "/")];
+    let mut read = 0;
+    while let Some(part) = parts.pop() {
+        read += 1;
+        if read > MAX_PARTS {
+            return true;
+        }
+        // The innermost braces first, so that the commas left are none of theirs.
+        if let Some(close) = part.find('}')
+            && let Some(open) = part[..close].rfind('{')
+        {
+            let (before, after) = (&part[..open], &part[close + 1..]);
+            let choices = part[open + 1..close].split(',');
+            parts.extend(choices.map(|choice| format!("{before}{choice}{after}")));
+            continue;
+        }
+        let mut names = part.split(',').map(str::trim);
+        if names.any(|name| {
+            let file = name.rsplit('/').next().unwrap_or(name);
+            secret_named(name).is_some() || secret_named(file.trim_matches('*')).is_some()
+        }) {
+            return true;
+        }
+    }
+    false
 }
+
+/// The most parts [`is_secret`] reads of one filter.
+const MAX_PARTS: usize = 1000;
 
 /// Whether field `key` holds `text` as a file's path or name.
 fn is_path(key: &str, text: &str) -> bool {

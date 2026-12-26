@@ -648,6 +648,108 @@ fn discard_deletes_the_patch() {
     assert!(bench.laws.discard(&bench.project, "../settings").is_err());
 }
 
+/// A partial clone fetches the files it lacks from its remote, which a clone of it does only when told to.
+#[test]
+fn a_run_on_a_partial_clone_starts_and_one_whose_files_do_not_come_says_why() {
+    type Break = fn(&Path, &str);
+    let leave: Break = |_, _| {};
+    let rows: [(&str, bool, Break, Option<&str>); 4] = [
+        ("partial", true, leave, None),
+        (
+            "partial, with no remote",
+            true,
+            |origin, _| fs::rename(origin, origin.with_file_name("moved.git")).unwrap(),
+            Some("could not be fetched from its remote: '"),
+        ),
+        (
+            "partial, with an object its remote lost",
+            true,
+            |origin, id| fs::remove_file(object(origin, id)).unwrap(),
+            Some("its remote no longer has an object it lacks: "),
+        ),
+        (
+            "whole, with an object lost",
+            false,
+            |origin, id| fs::remove_file(object(&origin.with_file_name("repo/.git"), id)).unwrap(),
+            Some("unable to read "),
+        ),
+    ];
+    for (name, partial, breaks, refused) in rows {
+        let look = "git cat-file --batch-all-objects --batch-check > ../objects
+cat src/new.mjs > ../new
+";
+        let bench = bench(&format!("set -e\n{look}{TEST}{PLANT}{DONE}"));
+        let root = bench.dir.path().canonicalize().unwrap();
+        let (origin, seed) = (root.join("origin.git"), root.join("seed"));
+        let asked = root.join("prompts");
+        if partial {
+            git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+            fs::remove_dir_all(&bench.repo).unwrap();
+            let url = format!("file://{}", origin.display());
+            git(&root, &["clone", "-q", "--filter=blob:none", &url, "repo"]);
+            let pack = format!(
+                "echo \"$GIT_TERMINAL_PROMPT\" >> '{}'; git-upload-pack",
+                asked.display()
+            );
+            git(&bench.repo, &["config", "remote.origin.uploadpack", &pack]);
+        }
+        let mut lacked = Vec::new();
+        for text in ["one", "two"] {
+            fs::write(seed.join("src/new.mjs"), format!("// {name}: {text}\n")).unwrap();
+            git(&seed, &["add", "-A"]);
+            git(&seed, &["commit", "-q", "-m", text]);
+            lacked.push(git(&seed, &["rev-parse", "HEAD:src/new.mjs"]));
+        }
+        git(&seed, &["push", "-q", "origin", "main"]);
+        git(&bench.repo, &["fetch", "-q"]);
+        fs::write(root.join("draft.txt"), "never committed\n").unwrap();
+        let draft = root.join("draft.txt");
+        let saved = git(&bench.repo, &["hash-object", "-w", draft.to_str().unwrap()]);
+        let turn = ["update-ref", "refs/plotkeeper/turns/1", &saved];
+        git(&bench.repo, &turn);
+        breaks(&origin, &lacked[1]);
+        // The fetches above are the test's own.
+        fs::write(&asked, "").unwrap();
+
+        let started = bench.laws.start(&bench.project, LAW).unwrap();
+        let Some(why) = refused else {
+            let Started::Run { id } = started else {
+                panic!("{name}: {started:?}");
+            };
+            let patch = bench.settled(&id);
+            assert_eq!(patch.state, PatchState::Proven, "{name}: {patch:?}");
+            let run = bench.work(&id).parent().unwrap().to_path_buf();
+            let read = |file: &str| fs::read_to_string(run.join(file)).unwrap();
+            assert_eq!(read("new"), format!("// {name}: two\n"));
+            assert!(read("objects").contains(&lacked[1]), "{name}");
+            // Neither the file's older text, which was not asked for, nor a saved diff's.
+            for other in [&lacked[0], &saved] {
+                assert!(!read("objects").contains(other), "{name}: {other}");
+            }
+            let asked = fs::read_to_string(asked).unwrap();
+            assert!(!asked.is_empty(), "{name}");
+            assert!(asked.lines().all(|prompt| prompt == "0"), "{asked}");
+            continue;
+        };
+        let Started::Refused { line, .. } = started else {
+            panic!("{name}: {started:?}");
+        };
+        assert!(line.starts_with("the clone failed: "), "{name}: {line}");
+        assert!(line.contains(why), "{name}: {line}");
+        assert_eq!(line.contains("partial clone"), partial, "{name}: {line}");
+        assert_eq!(
+            fs::read_dir(root.join("runs")).unwrap().count(),
+            0,
+            "{name}"
+        );
+    }
+}
+
+/// The file that holds the object `id`, one in no pack, in the Git folder `git`.
+fn object(git: &Path, id: &str) -> PathBuf {
+    git.join("objects").join(&id[..2]).join(&id[2..])
+}
+
 #[test]
 fn without_srt_back_a_law_copies_the_runs_prompt_instead() {
     let bench = bench(DONE);
