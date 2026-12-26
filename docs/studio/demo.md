@@ -162,7 +162,7 @@ A movie of the frames: `sh scripts/check/muzzle.sh film ffmpeg -framerate 30 -i 
 | `view.check.mjs` | what a visitor can see, focus and press, an unread part, the parts the page lights, the strip, the ring, a phone |
 | `film.check.mjs` | frames, presses, and the whole session five times, the same each time however the machine is held up |
 
-One alone: `npm run build && sh scripts/check/muzzle.sh build-server cargo build --locked -p studio-server -p studio-test-support`, then `sh scripts/check/muzzle.sh demo-check node --test scripts/demo/film.check.mjs`. The rules without a browser are in `*.test.mjs`, which `npm run check` runs.
+One alone: `npm run build && sh scripts/check/muzzle.sh build-server cargo build --locked -p studio-server -p studio-test-support`, then `sh scripts/check/muzzle.sh demo-film node --test scripts/demo/film.check.mjs`. The rules without a browser are in `*.test.mjs`, which `npm run check` runs.
 
 ## Before a recording is published
 

@@ -22,7 +22,11 @@ if [ -z "${IN_MUZZLE:-}" ]; then
   fi
   set -- -- sh "$0" "$rule" "$@"
   if [ -n "${GATE_REPORT:-}" ]; then set -- --report "$GATE_REPORT" "$@"; fi
-  case $rule in rust-full | check-fast | snap-focused | snap-all) ;; *) set -- --slots 3 "$@" ;; esac
+  case $rule in
+    rust-full | check-fast | snap-focused | snap-all) ;;
+    demo-check) set -- --slots 99 "$@" ;; # It measures the processor, so it runs alone: muzzle cuts a claim to its budget.
+    *) set -- --slots 3 "$@" ;;
+  esac
   export IN_MUZZLE=1
   # Separate limits for the queue and the run: an outer `timeout` would count the wait.
   exec muzzle run --rule "$rule" --timeout 600 --run-timeout 900 "$@"

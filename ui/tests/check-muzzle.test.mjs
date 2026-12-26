@@ -38,7 +38,8 @@ test("without muzzle on PATH the command runs as before, its exit code passed th
 });
 
 // A rule of muzzle's config has its weight there; any other is a label, which claims 3 slots and runs as many tests at once.
-for (const [rule, want, slots] of [["rust-full", "5|4", []], ["check-fast", "5|4", []], ["snap-all", "9|", []], ["snap-focused", "9|", []], ["check-windows", "9|3", ["--slots", "3"]]]) {
+// `demo-check` measures the processor, so it claims every slot: muzzle cuts a claim to its budget.
+for (const [rule, want, slots] of [["rust-full", "5|4", []], ["check-fast", "5|4", []], ["snap-all", "9|", []], ["snap-focused", "9|", []], ["check-windows", "9|3", ["--slots", "3"]], ["demo-check", "9|3", ["--slots", "99"]]]) {
   test(`with muzzle, ${rule} queues by its rule with both timeouts, then runs with its limits set after admission`, () => {
     const dir = scratch(admits);
     const report = join(dir, "a report.json");
