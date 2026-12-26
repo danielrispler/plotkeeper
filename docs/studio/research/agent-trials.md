@@ -135,6 +135,15 @@ cd <repo> && TRIAL_RAW=raw.jsonl PLOTKEEPER_INTERNAL=1 agy -p "<prompt>" </dev/n
 - The hook's `studio_pid` is the `claude` process the test started, so a test can name the agent by its pid.
 - On Windows the native installer is `irm https://claude.ai/install.ps1 | iex`; it puts `claude.exe` in `%USERPROFILE%\.local\bin`, which later steps get through `GITHUB_PATH`. It worked on `windows-latest` and `windows-11-arm`.
 
+## Claude Code turns that fail, with a stand-in model (#1672)
+
+An interactive Claude Code 2.1.358 in tmux, in a scratch `HOME`, against a Messages API of the trial's own (`ANTHROPIC_BASE_URL`), shows what an API error and the usage limit send. It needs no login and spends nothing.
+
+- The scratch `~/.claude.json` needs `hasCompletedOnboarding`, `lastOnboardingVersion`, the folder's `hasTrustDialogAccepted` and, for a made-up `ANTHROPIC_API_KEY`, its last 20 characters under `customApiKeyResponses.approved`. The hooks go in a `--settings` file.
+- A `400` ends the turn at once with `StopFailure` (`error: "unknown"`, the terminal's words in `last_assistant_message`) and no `Stop`; `idle_prompt` follows 60 s later. A plain `429` with an API key does the same with `error: "rate_limit"`.
+- The usage limit needs a subscription: `CLAUDE_CODE_OAUTH_TOKEN` with any text, and a `429` whose headers are `anthropic-ratelimit-unified-status: rejected`, `-reset` (Unix seconds), `-representative-claim: five_hour`, the `-5h-…` trio and `-overage-status: rejected`. The `StopFailure` is the same one, no `idle_prompt` follows, and Claude Code goes on alone about 90 s after the reset, with `quota_auto_resume_fired` and a prompt of its own.
+- Whether Claude Code waits is in no hook event: Esc on the wait sends none, nor does `autoContinueAtUsageLimit: false`, which shows a dialog in place of the wait. The transcript's `system` lines (`subtype: "informational"`) say it: "Usage limit reached · set to continue automatically at 12:17pm" ("· continuing automatically at …" in 2.1.326), "Automatic continue cancelled · …", "Usage limit reset · Continuing automatically". The first is written before the `StopFailure` hook's line.
+
 ## Codex in CI, with a stand-in model (#1153)
 
 `server/tests/e2e_codex.rs` runs a real `codex exec` (0.177.4, from npm) against a Responses API the test serves itself, on both Windows runners, with `PLOTKEEPER_E2E_CODEX=1`. It needs no login. It runs in CI only: it passes `--dangerously-bypass-hook-trust`, which auto mode blocks in a session.

@@ -7,6 +7,7 @@ import { styles } from "./css.mjs";
 /** @typedef {import("../../dist/types.js").Session} Session */
 /** @typedef {import("../../dist/types.js").Question} Question */
 import { chipText, clearing, CLEAR_WINDOW_MS, landedToClear, landedWord, listSpace, secondLine, showsLanded, sidebarSessions, status, stripLabels } from "../../dist/list-model.js";
+import { shownState } from "../../dist/words.js";
 
 test("each state has its glyph and a word for its title and accessible name", () => {
   assert.deepEqual(status("needs_you"), ["bubble", "Needs you"]);
@@ -23,6 +24,11 @@ test("each state has its glyph and a word for its title and accessible name", ()
   assert.deepEqual(status("running", false, false, true), ["spinner", "Running"]);
   // A subagent's own status, such as "completed", is its word.
   assert.deepEqual(status("completed"), ["ring", "completed"]);
+  // Its agent waits for its usage limit to reset (#1672): not at work, so no spinner.
+  const waits = { state: /** @type {const} */ ("running"), transcript: { limit_wait: true } };
+  assert.deepEqual(status(shownState(waits)), ["ring", "Waiting for the limit to reset"]);
+  assert.equal(shownState({ ...waits, state: "your_turn" }), "your_turn");
+  assert.equal(shownState({ state: "running", transcript: {} }), "running");
 });
 
 test("only needs you uses colour in the list, the strip and the top bar", () => {
@@ -72,6 +78,9 @@ test("only running and needs-you rows get a second line: the step, or the questi
   // @ts-expect-error a redacted question has no text, which the wire type does not allow
   assert.equal(secondLine({ state: "needs_you", line: "Bash ls · 3m", questions: [{ ...asked, questions: [{ options: [] }] }] }), "Bash ls · 3m");
   for (const state of /** @type {const} */ (["your_turn", "idle", "ended"])) assert.equal(secondLine({ state, line: "Done.", questions: [] }), null);
+  // While its agent waits for its usage limit, the agent's own words, which say until when (#1672).
+  const turns = /** @type {any} */ ([{ error: "You've hit your 5-hour limit · resets 12:01pm" }]);
+  assert.equal(secondLine({ state: "running", line: "Edit src/lib.rs", questions: [], turns, transcript: { limit_wait: true, intention: "Fix it" } }), "You've hit your 5-hour limit · resets 12:01pm");
 });
 
 const session = (id, name, folder = name, issue = null) => /** @type {Session} */ ({ id, name: null, folder_name: folder, identity: { issue, name } });

@@ -2321,6 +2321,53 @@ export const panelTurnCardFailed = (): Fixture =>
     send: { __throw: "The agent is busy" } as never, realPointer: true, budget: 10000,
   });
 
+/**
+ * A turn that ended on an error (#1672): its row in the list, the turn card and the turn's row say "Stopped on an error" with the agent's
+ * reason, in the colour of a failed check. A session whose agent waits for its usage limit says that instead of Running, with no spinner,
+ * and shows the agent's words in the plain colour. Both reasons are as long as the real ones.
+ */
+export const panelTurnError = (): Fixture => {
+  const reason = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h41m2s.";
+  const limit = "You've hit your 5-hour limit · resets 12:01pm (Asia/Jerusalem)";
+  const ended = (error: string): Turn[] => [...panelTurns().slice(0, -1), { ...(panelTurns().at(-1) as Turn), message: null, error }];
+  const waiting = panelSession({ id: "p2", name: "Rename the readers", identity: { issue: null, branch: null, pr: null, worktree: "", name: "Rename the readers" }, state: "running", turns: ended(limit) });
+  const waits = { ...waiting, transcript: { ...waiting.transcript, limit_wait: true } };
+  const stopped = panelSession({ unseen: true, turns: ended(reason) });
+  const sessions = [stopped, waits, ...busySessions().filter((other) => other.id !== "s1")];
+  return sessionPanel(stopped, `
+      const red = getComputedStyle(document.documentElement).getPropertyValue("--failed").trim();
+      const swatch = document.body.appendChild(document.createElement("i"));
+      swatch.style.color = red;
+      const failed = getComputedStyle(swatch).color;
+      swatch.remove();
+      const says = (where, node, words, isRed) => {
+        if (node?.textContent !== words) log("snap:fail " + where + " reads " + node?.textContent);
+        else if ((getComputedStyle(node).color === failed) !== isRed) log("snap:fail " + where + " is " + getComputedStyle(node).color);
+      };
+      const error = "Stopped on an error · " + ${JSON.stringify(reason)};
+      const step = (id) => row(id).querySelector(".row-step");
+      says("the list's row", step("p1"), error, true);
+      says("the turn card", panelNode.querySelector(".turn-card-line"), error, true);
+      says("the turn's row", panelNode.querySelector(".since-turns .since-h > span"), error, true);
+      const glyph = row("p2").querySelector(".glyph");
+      if (glyph.dataset.glyph !== "ring" || glyph.getAttribute("aria-label") !== "Waiting for the limit to reset") log("snap:fail the waiting row's glyph: " + glyph.outerHTML);
+      says("the waiting row", step("p2"), ${JSON.stringify(limit)}, false);
+      if (window.innerWidth > 1006) {
+        await press(row("p2"));
+        await wait(200);
+        const waits = document.getElementById("session-panel");
+        says("the waiting session's state", waits.querySelector(".card-state"), "Waiting for the limit to reset", false);
+        says("the waiting turn's row", waits.querySelector(".since-turns .since-h"), ${JSON.stringify(limit)}, false);
+        if (waits.querySelector(".turn-card")) log("snap:fail a waiting session has a turn card");
+        await press(row("p1"));
+        await wait(200);
+      }`, {
+    sessions,
+    select: { __by: "id", values: Object.fromEntries(sessions.map((one) => [one.id, { session: one, agent: null }])) },
+    contrast: true,
+  });
+};
+
 /** Running (#1023): the live turn on top, its line the Intention, its step and its running subagents under it; the state counts them. */
 export const panelRunning = (): Fixture => {
   const turns = panelTurns();

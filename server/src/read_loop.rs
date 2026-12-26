@@ -679,6 +679,11 @@ fn notify(app: &App) {
         let studio = app.core();
         studio.session(id).is_some_and(|s| s.state == NeedsYou)
     };
+    let waits = |id: &str| {
+        let studio = app.core();
+        studio.session(id).is_some_and(|s| s.transcript.limit_wait)
+    };
+    app.notices().drop_your_turn(waits);
     let due = app.notices().due(uptime(), focused, needs_you, || {
         let studio = app.core();
         let selected = studio.selected().map(|s| s.agent.id.clone());

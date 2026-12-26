@@ -880,6 +880,9 @@ h1 { margin: 0 0 var(--sp-4); }
 .since-turn.live .since-n { color: var(--fg); }
 .since-h.made { font-style: italic; }
 .since-turn.open .since-h { -webkit-line-clamp: unset; line-clamp: none; }
+/* A turn that ended on an error (#1672): its line, wherever it is drawn. */
+.turn-failed { color: var(--failed); }
+.turn-card-line.turn-failed { font-size: var(--size); font-weight: 500; }
 .since-fail { margin: 0; color: var(--fg); font-size: var(--size-xs); font-weight: 700; white-space: nowrap; }
 .since-step { margin: 0; padding: 0 var(--sp-3) var(--sp-2) calc(var(--sp-7) + 2 * var(--sp-3)); color: var(--muted); font-size: var(--size-small);
               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

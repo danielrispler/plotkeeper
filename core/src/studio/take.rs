@@ -285,9 +285,10 @@ impl Take<'_> {
     fn track(&mut self, own_id: &str, continues: bool, command: Option<&str>) -> Before {
         let (session, event) = (&mut *self.session, self.event);
         // A replay never ticked a quiet session idle, so its stale end must not count the day it was
-        // quiet as work (#854).
-        let working =
-            session.state == State::Running && !event.has(|h| matches!(h, Happened::EndedStale));
+        // quiet as work (#854). Nor does an agent work while it waits for its usage limit to reset (#1672).
+        let working = session.state == State::Running
+            && !session.transcript.limit_wait
+            && !event.has(|h| matches!(h, Happened::EndedStale));
         session.work.passes(event.studio_received_ms, working);
         let phases = session.work.phases.len();
         // The old id of a fork goes on sending late events, but the fork is what `--resume` takes.
@@ -716,6 +717,8 @@ impl Take<'_> {
             Happened::QuestionReplied { call, replies } if event.agent_id.is_none() => {
                 self.question_replied(call, replies);
             }
+            // Claude Code sends none while it waits for the usage limit to reset.
+            Happened::IdlePrompt => self.session.transcript.limit_wait = false,
             Happened::Interrupted if event.agent_id.is_none() => {
                 self.session.blocks.retain(|b| b.cause != Cause::Question);
             }
@@ -1169,6 +1172,7 @@ impl Take<'_> {
             turn.id = Some(stopped.card.clone());
             turn.message.clone_from(&stopped.message);
             turn.reply = full.trim().into();
+            turn.error = event.failed().map(Into::into);
         }
         session.stopped = Some(stopped);
     }
@@ -1212,6 +1216,7 @@ impl Take<'_> {
             session.turn_ended = true;
         }
         session.ended = true;
+        session.transcript.limit_wait = false;
         session.ended_stale = stale;
         session.clearing = self.event.has(|h| matches!(h, Happened::EndedByClear));
     }
@@ -1222,6 +1227,7 @@ impl Take<'_> {
         session.ended = false;
         session.ended_stale = false;
         session.clearing = false;
+        session.transcript.limit_wait = false;
         session.turn_ended |= self.event.started_from() != Some(Start::Compact);
     }
 

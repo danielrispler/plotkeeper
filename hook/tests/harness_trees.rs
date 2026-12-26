@@ -130,6 +130,11 @@ fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() 
         "session.execution.succeeded",
     );
     let qwen = first_turn(QWEN, "5c0e1f7a-2b3d-4e8f-9a10-b2c3d4e5f601", "\"Stop\"");
+    // Claude Code's turn that an API error ended after its edit (#1672): Qwen Code's recorded lines, which have Claude Code's
+    // shape, under its names.
+    let failed = QWEN_TRIAL
+        .replace("\"Stop\"", "\"StopFailure\"")
+        .replace("\"tool_name\":\"edit\"", "\"tool_name\":\"Edit\"");
     let trial = ("/w/trial", &["calc.py"][..]);
     // Each harness, its lines, their folder and the file its turn edits, the call that edits it, and
     // the names of the lines its start and end trees land on.
@@ -168,6 +173,13 @@ fn a_harness_turn_that_edits_a_file_records_its_worktrees_start_and_end_trees() 
             trial,
             ("PostToolUse", "edit"),
             ("UserPromptSubmit", "Stop"),
+        ),
+        (
+            "claude",
+            failed.as_str(),
+            trial,
+            ("PostToolUse", "Edit"),
+            ("UserPromptSubmit", "StopFailure"),
         ),
         // One batch of two edits: Cline runs both `beforeTool`s before either tool, so the start
         // tree is taken at the first `toolStarted`.

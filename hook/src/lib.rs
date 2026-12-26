@@ -1356,7 +1356,11 @@ fn claude_trees(
 ) -> Result<Option<fs::File>, Box<dyn std::error::Error>> {
     use serde_json::{Map, Value, json};
     let text = |key: &str| event.get(key).and_then(Value::as_str);
-    let name = text("hook_event_name").unwrap_or_default();
+    let name = match text("hook_event_name").unwrap_or_default() {
+        // An API error or a usage limit ended the turn, which sends no `Stop` (#1672).
+        "StopFailure" if text("agent_id").is_none() => "Stop",
+        name => name,
+    };
     let idle = name == "Notification" && text("notification_type") == Some("idle_prompt")
         || name == INTERRUPTED;
     let outside = matches!(name, "SessionStart" | "SessionEnd" | "Notification");

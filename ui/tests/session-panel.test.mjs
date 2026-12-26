@@ -206,6 +206,28 @@ const panel = () => byId("context-slot").querySelector(".session-panel");
 const lead = () => panel()?.querySelector(".since-lead")?.text ?? null;
 const since = () => panel().querySelector(".since-turns").querySelectorAll(".since-line").map((line) => line.querySelector(".since-n").text);
 
+// A turn that ended on an error (#1672): the card and the turn's row say so with the agent's reason, and the reason alone while the agent
+// waits for its usage limit to reset, which is not Your turn.
+test("a turn that ended on an error says so on the card and its row; a wait for the limit says that, with no card", async () => {
+  const limit = "You've hit your 5-hour limit · resets 12:01pm";
+  const waiting = { intention: null, steps_ago: 0, unavailable: null, responses: [], effort: null, context: null, limit_wait: true };
+  for (const [name, error, fields, want] of rows([
+    ["an error", "API Error: 400", {}, { state: "Your turn", card: "Stopped on an error · API Error: 400", row: "Stopped on an error · API Error: 400", red: true }],
+    ["an error with no reason", "", {}, { state: "Your turn", card: "Stopped on an error", row: "Stopped on an error", red: true }],
+    ["a finished turn", null, {}, { state: "Your turn", card: null, row: "You: “Prompt 9”", red: false }],
+    ["waiting for the limit", limit, { state: "running", transcript: waiting }, { state: "Waiting for the limit to reset", card: null, row: limit, red: false }],
+  ])) {
+    const last = turn(9, null, { prompt: "Prompt 9", message: null, error });
+    await draw(sessionOf({ id: `err-${name}`, turns: [turn(1, null), last], ...fields }));
+    const row = panel().querySelector(".since-turns .since-h");
+    assert.equal(byId("state").textContent, want.state, name);
+    assert.ok(panel().querySelector(".card-state").text.startsWith(want.state), name);
+    assert.equal(panel().querySelector(".turn-card .turn-failed")?.text ?? null, want.card, name);
+    assert.equal(row.text, want.row, name);
+    assert.equal(row.querySelector(".turn-failed") !== null, want.red, name);
+  }
+});
+
 test("the snapshot's base is kept for the panel's life: a redraw with a new turn and a moved read point adds the turn at the top; Mark unseen moves it", async () => {
   const session = sessionOf();
   await draw(session);

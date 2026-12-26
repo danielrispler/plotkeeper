@@ -243,6 +243,9 @@ impl Studio {
                 session.identity.pr = None;
                 session.identity.named();
             }
+            if session.transcript.limit_wait != before.limit_wait {
+                session.settle_state();
+            }
             changed |= session.transcript != before;
         }
         changed
