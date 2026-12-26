@@ -32,7 +32,8 @@ impl Extractor for KotlinImports {
         Unit::read(&text).is_none_or(|unit| outside_production(file, unit.package.as_deref()))
     }
 
-    /// A skipped file in a folder of tests, or in a source set named for them (`androidTest`): a flavour's is no test.
+    /// A skipped file in a folder of tests, or in a source set whose name contains `test` (`androidTest`): other sets
+    /// (`free`, `debug`) hold no tests.
     fn skips_test(&self, repo: &Repo, file: &str) -> bool {
         let text = repo.read(file).unwrap_or_default();
         let package = Unit::read(&text).and_then(|unit| unit.package);
@@ -421,26 +422,29 @@ struct Index<'a> {
     /// compiled into.
     from_java: Names<&'a str>,
     /// The types Java files declare.
-    java: BTreeSet<String>,
+    java_types: BTreeSet<String>,
 }
 
 /// What a name stands for: the name, and the files that declare it.
 type Found<'i> = (String, Lookup<'i, &'i str>);
 
 impl<'a> Index<'a> {
-    fn new(units: &'a BTreeMap<&str, Unit>, java: &'a BTreeMap<&str, java::Unit>) -> Index<'a> {
+    fn new(
+        units: &'a BTreeMap<&str, Unit>,
+        java_units: &'a BTreeMap<&str, java::Unit>,
+    ) -> Index<'a> {
         let mut index = Index {
             names: Names::new(),
             types: Names::new(),
             packages: BTreeMap::new(),
             from_java: Names::new(),
-            java: BTreeSet::new(),
+            java_types: BTreeSet::new(),
         };
-        for (&file, unit) in java {
+        for (&file, unit) in java_units {
             for name in &unit.types {
                 if let Some(package) = &unit.package {
                     index.add(package, name, true, file);
-                    index.java.insert(format!("{package}.{name}"));
+                    index.java_types.insert(format!("{package}.{name}"));
                 }
             }
         }
@@ -518,7 +522,7 @@ impl<'a> Index<'a> {
     fn imported_by_java(&self, name: &[String]) -> Option<Found<'_>> {
         (2..=name.len())
             .map(|end| name[..end].join("."))
-            .take_while(|prefix| !self.java.contains(prefix))
+            .take_while(|prefix| !self.java_types.contains(prefix))
             .find_map(|prefix| match self.from_java.lookup(&prefix) {
                 Lookup::Unknown => None,
                 found => Some((prefix, found)),
@@ -527,7 +531,7 @@ impl<'a> Index<'a> {
 }
 
 /// The class the functions and properties of `file` are compiled into when no `@file:JvmName` names it: `UtilsKt` for
-/// `utils.kt`, each character no Java name takes an underscore.
+/// `utils.kt`, with an underscore for each character no Java name takes and before a leading digit.
 fn file_class(file: &str) -> String {
     let name = file.rsplit('/').next().unwrap_or(file);
     let mut class: String = name
@@ -564,8 +568,8 @@ fn kotlin_imports(repo: &Repo) -> Output {
         .filter_map(|(&f, text)| Some((f, Unit::read(text)?)))
         .filter(|(f, unit)| !outside_production(f, unit.package.as_deref()))
         .collect();
-    let java = java::units(repo);
-    let index = Index::new(&units, &java);
+    let java_units = java::units(repo);
+    let index = Index::new(&units, &java_units);
     let mut found = Output::default();
     for (&file, unit) in &units {
         for import in &unit.imports {
@@ -588,7 +592,7 @@ fn kotlin_imports(repo: &Repo) -> Output {
             }
         }
     }
-    for (&file, unit) in &java {
+    for (&file, unit) in &java_units {
         for import in &unit.imports {
             // `import static a.b.C.x;` names the type before its member. A plain wildcard is not read.
             let name = match (import.is_static, import.on_demand) {

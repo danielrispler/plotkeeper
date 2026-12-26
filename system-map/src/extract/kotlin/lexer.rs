@@ -254,6 +254,14 @@ impl<'t> Lexer<'t> {
         }
     }
 
+    /// Whether a backtick name that closes on its line starts here: in a string, any other backtick is text.
+    fn at_closed_backticks(&self) -> bool {
+        self.rest().strip_prefix('`').is_some_and(|name| {
+            name.find(['`', '\n'])
+                .is_some_and(|end| end > 0 && name[end..].starts_with('`'))
+        })
+    }
+
     /// Past the dollar signs of a string: a template, `{…}` or a name, or plain text.
     fn template(&mut self) -> Option<()> {
         let at = self.at;
@@ -268,7 +276,7 @@ impl<'t> Lexer<'t> {
             self.code(true)?;
             self.nesting -= 1;
             self.push(Tok::Punct(')'), self.at - 1);
-        } else if name_start(c) || c == '`' {
+        } else if name_start(c) || self.at_closed_backticks() {
             self.push(Tok::Punct('('), at);
             self.name()?;
             self.push(Tok::Punct(')'), at);
@@ -341,6 +349,11 @@ mod tests {
             "val s = \"$\"",
             "val s = \"$ {\"",
             "val s = \"$`a b`\"",
+            // A dollar sign before a backtick that closes no name on its line is text.
+            "val s = \"`$`\"",
+            "val s = \"$`a\"",
+            "val s = \"$``\"",
+            "val s = \"\"\"[$`]\n`\"\"\"",
             // Only as many dollars as the string's prefix start a template.
             "val s = $$\"\"\"${ class X\"\"\"",
             "val s = $$\"${ class X\"",
@@ -399,7 +412,6 @@ mod tests {
             "val s = \"${a",
             "val s = \"${a\"",
             "val s = \"\"\"${ { } \"\"\"",
-            "val s = \"$`a\"",
         ] {
             assert_eq!(declared(text), None, "{text:?}");
         }

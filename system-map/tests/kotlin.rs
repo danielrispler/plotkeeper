@@ -121,6 +121,10 @@ fn each_import_form_pairs_with_the_file_that_declares_its_name() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "a table test: each declaration form with the names it declares and those it only looks to"
+)]
 fn each_declaration_form_is_found_by_its_name_and_nothing_else_is() {
     // Each row: a file's text after its package line, the names it declares, and names that look declared.
     let rows: &[(&str, &[&str], &[&str])] = &[
@@ -495,6 +499,9 @@ fn a_java_file_pairs_with_the_kotlin_file_it_imports() {
             "package a\nprivate fun hidden() = 1\nclass H\n",
         ),
         ("lib/Bare.kt", "fun bare() = 1\n"),
+        // Both sides of a multiplatform function name the file class.
+        ("common/P.kt", "package a\nexpect fun p(): Int\n"),
+        ("jvm/P.kt", "package a\nactual fun p() = 1\n"),
         ("one/Twice.kt", "package a\nfun one() = 1\n"),
         ("two/Twice.kt", "package a\nfun two() = 1\n"),
         // A name a Java file declares too is `java-imports`' to settle.
@@ -519,6 +526,7 @@ fn a_java_file_pairs_with_the_kotlin_file_it_imports() {
             ("import a._2dKt;\n", &["lib/2d.kt"]),
             ("import static a.Tools.tool;\n", &["lib/Named.kt"]),
             ("import a.Params;\n", &["lib/Param.kt"]),
+            ("import a.PKt;\n", &["a.PKt? common/P.kt jvm/P.kt"]),
             (
                 "import a.TwiceKt;\n",
                 &["a.TwiceKt? one/Twice.kt two/Twice.kt"],
@@ -527,8 +535,11 @@ fn a_java_file_pairs_with_the_kotlin_file_it_imports() {
                 "import a.NamedKt;\nimport a.HiddenKt;\nimport a.P;\nimport a.CKt;\nimport BareKt;\n",
                 &[],
             ),
-            // A function is no name to Java, and a package's wildcard is not read.
-            ("import a.help;\nimport a.*;\n", &[]),
+            // A function is no name to Java, and a plain wildcard is not read, a type's neither.
+            (
+                "package app;\nimport a.help;\nimport a.*;\nimport a.C.*;\n",
+                &[],
+            ),
             ("import a.Both;\nimport static a.Both.x;\n", &[]),
         ],
     );
@@ -582,6 +593,7 @@ fn only_production_files_are_read() {
         ("m/src/testFixtures/kotlin/p/q/F.kt", false),
         ("m/src/debug/kotlin/p/q/F.kt", false),
         ("m/src/free/java/p/q/F.kt", false),
+        ("m/src/commonJvmAndroid/kotlin/p/q/F.kt", false),
         ("src/test/kotlin/F.kt", false),
         // No `src/<set>/kotlin` or `src/<set>/java` shape: the folder leaves out the common root package `p`.
         ("common/src/q/F.kt", true),

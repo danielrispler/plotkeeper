@@ -331,8 +331,7 @@ struct Index {
 type Found<'i> = (String, Lookup<'i, String>);
 
 impl Index {
-    /// The index of `units`, each file with its unit: every top-level type of a file with a package line, but none of
-    /// `package-info.java` or `module-info.java`.
+    /// The index of `units`, each file with its unit: every top-level type of a file with a package line.
     fn new(units: &BTreeMap<&str, Unit>) -> Index {
         let mut index = Index {
             names: Names::new(),
@@ -340,13 +339,9 @@ impl Index {
             files: BTreeSet::new(),
         };
         for (&file, unit) in units {
-            let name = file.rsplit('/').next().unwrap_or(file);
             let Some(package) = &unit.package else {
                 continue;
             };
-            if name == "package-info.java" || name == "module-info.java" {
-                continue;
-            }
             for ty in &unit.types {
                 index.files.insert(file.to_string());
                 index
@@ -377,6 +372,7 @@ impl Index {
 }
 
 /// Each file the map reads, with its unit: tracked, not ignored, not outside production code. Each is read once.
+/// `package-info.java` and `module-info.java` declare no type.
 pub(super) fn units<'r>(repo: &Repo<'r>) -> BTreeMap<&'r str, Unit> {
     let mut units: BTreeMap<&str, Unit> = BTreeMap::new();
     for &file in repo.files() {
@@ -386,9 +382,13 @@ pub(super) fn units<'r>(repo: &Repo<'r>) -> BTreeMap<&'r str, Unit> {
         let Some(text) = repo.read(file) else {
             continue;
         };
-        let Some(unit) = Unit::read(&text) else {
+        let Some(mut unit) = Unit::read(&text) else {
             continue;
         };
+        let name = file.rsplit('/').next().unwrap_or(file);
+        if name == "package-info.java" || name == "module-info.java" {
+            unit.types.clear();
+        }
         if !outside_production(file, unit.package.as_deref()) {
             units.insert(file, unit);
         }
