@@ -215,6 +215,53 @@ test("while a newer catch-up is written, the card offers the one Daniel has, say
   assert.deepEqual(buttons(alone), ["Catch up", "Mark as caught up"]);
 });
 
+test("with no claude, Catch up is muted with its reason and asks for nothing, while the older one and Mark as caught up stay", async () => {
+  explanations(false);
+  const muted = "Catch up needs Claude Code, which was not found. Install it, then restart plotkeeper.";
+  const older = { outline, fog: [entry(1).commit] };
+  // A project of its own: an offer is logged once per part, and the stop rules count only one that can be pressed.
+  const offers = [];
+  tauri(offers);
+  const { card } = cardOf({ ...view({ offer: { kind: "catch-up", ready: false, writing: false, failed: false, muted, older } }), project: "/w/muted" });
+  assert.deepEqual(offers.filter(([command]) => command === "stop_log"), []);
+  assert.deepEqual(buttons(card), ["Catch up", "Mark as caught up", "Read the one you have"]);
+  const [main, clear, read] = all(card).filter((each) => each.tag === "button");
+  assert.deepEqual([main, clear, read].map((each) => each.getAttribute("aria-disabled")), ["true", null, null]);
+  assert.equal(hintOf(main)?.textContent, muted);
+  assert.deepEqual(classed(card, "sheet-catch-up-note").map((line) => line.text), [muted]);
+  const calls = [];
+  tauri(calls);
+  main.listeners.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(calls.filter(([command]) => command === "part_catch_up"), []);
+  tauri([]);
+});
+
+test("a press on Catch up that fails says so in the error toast, with the server's reason", async () => {
+  explanations(false);
+  const { card } = cardOf(view({ offer: { kind: "catch-up", ready: false, writing: false, failed: false } }));
+  // The page keeps its elements, so the toast that shows is the one read.
+  const kept = new Map();
+  const make = globalThis.document.getElementById;
+  globalThis.document.getElementById = /** @type {any} */ ((id) => kept.get(id) ?? kept.set(id, Object.assign(new Live("div"), { id, hidden: true })).get(id));
+  tauri([], (command) => {
+    if (command === "part_catch_up") throw new Error("no data folder");
+    return null;
+  });
+  globalThis.window.setTimeout = setTimeout;
+  globalThis.window.__TAURI__.event = /** @type {any} */ ({ listen: () => Promise.resolve(() => {}), connection: () => {} });
+  try {
+    all(card).find((each) => each.text === "Catch up").listeners.click();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const toast = kept.get("error-toast");
+    assert.equal(toast?.hidden, false);
+    assert.ok(toast.textContent.includes("Catch up did not open: no data folder"), toast.textContent);
+  } finally {
+    globalThis.document.getElementById = make;
+    tauri([]);
+  }
+});
+
 test("a part fogged by one PR whose brief lights it opens that chapter from the card, with the count but no title and the source under Details", () => {
   explanations(false);
   const { card, sheet } = cardOf(view({ entries: [entry(12)], offer: { kind: "chapter", pr: 612, chapter: 1 } }));

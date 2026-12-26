@@ -4,7 +4,7 @@
 
 use crate::common;
 use serde_json::{Value, json};
-use studio_core::{Check, CheckStatus, Output, Studio, check_output};
+use studio_core::{Anchor, Check, CheckStatus, Output, Studio, TurnDiff, check_output};
 
 const SESSION: &str = "7d3e9a51-2b8c-4f6e-a0d7-5c1b9e3f8a24";
 const CWD: &str = "/Users/danielrispler/work/plotkeeper";
@@ -993,4 +993,242 @@ fn the_fixtures_checks_are_the_same_live_as_replayed_and_raise_no_guess_or_card(
         )
     };
     assert_eq!(outputs.iter().filter(raised).count(), 0);
+}
+
+const CODEX_ENDS: &str = include_str!("fixtures/codex/exit-codes/logged.jsonl");
+const AGY_ENDS: &str = include_str!("fixtures/agy/exit-codes.jsonl");
+
+/// The day file of one turn of Codex's or agy's that ran the check whose end `end` is, and the core that read it.
+fn one_check(end: &str) -> (tempfile::TempDir, Studio, String) {
+    let event: Value = serde_json::from_str(end).unwrap();
+    let agy = event["studio_agent"] == "agy";
+    let id = event[if agy { "conversationId" } else { "session_id" }]
+        .as_str()
+        .unwrap();
+    let opens = if agy {
+        json!({ "hookEventName": "PreInvocation", "conversationId": id, "invocationNum": 0, "initialNumSteps": 1,
+            "lastUserInput": "Run the tests.", "cwd": "/w/trial" })
+    } else {
+        json!({ "hook_event_name": "UserPromptSubmit", "session_id": id, "turn_id": event["turn_id"],
+            "prompt": "Run the tests.", "cwd": "/w/trial" })
+    };
+    let at = json!({ "studio_agent": event["studio_agent"], "studio_received_ms": 1 });
+    let lines = [common::with(opens, at), end.to_owned()];
+    let (log, studio) = common::day_files(&[("2026-12-24.jsonl", &lines)]);
+    (log, studio, id.to_owned())
+}
+
+/// The end of a real agy check with its `result` and `error` written over: a shape that no recorded run has.
+fn agy_said(result: &str, error: &str) -> String {
+    let mut end: Value = serde_json::from_str(AGY_ENDS.lines().next().unwrap()).unwrap();
+    end["result"] = result.into();
+    end["error"] = error.into();
+    end.to_string()
+}
+
+fn made_up_ends() -> Vec<End> {
+    let (failed, ran) = (CheckStatus::Failed, CheckStatus::Ran);
+    vec![
+        (
+            "agy, a minus code and no output",
+            agy_said("Command exited with code -1.\n", ""),
+            (failed, Some(-1)),
+            (
+                "Command exited with code -1.",
+                "Command exited with code -1.",
+            ),
+        ),
+        (
+            "agy, a Windows code over i32's",
+            agy_said(
+                "Command exited with code 3221225786.\r\n\r\nCommand output:\r\nx",
+                "",
+            ),
+            (failed, Some(-1_073_741_510)),
+            ("x", "x"),
+        ),
+        (
+            "agy, a code only in what the command printed",
+            agy_said(
+                "Command was terminated by signal or canceled.\n\nCommand output:\nexited with code 0",
+                "",
+            ),
+            (ran, None),
+            ("exited with code 0", "exited with code 0"),
+        ),
+        (
+            "agy, no number",
+            agy_said("Command exited with code unknown.", ""),
+            (ran, None),
+            (
+                "Command exited with code unknown.",
+                "Command exited with code unknown.",
+            ),
+        ),
+        (
+            "agy, an error beside a failing code",
+            agy_said(
+                "Command exited with code 2.\n\nCommand output:\nboom",
+                "exit status 2",
+            ),
+            (failed, Some(2)),
+            ("boom", "boom"),
+        ),
+    ]
+}
+
+/// An end, how its check ended, its exit code, and the first and the last line of its output.
+type End = (
+    &'static str,
+    String,
+    (CheckStatus, Option<i32>),
+    (&'static str, &'static str),
+);
+
+fn recorded_ends() -> Vec<End> {
+    let codex: Vec<&str> = CODEX_ENDS.lines().collect();
+    let agy: Vec<&str> = AGY_ENDS.lines().collect();
+    let (failed, passed, ran) = (CheckStatus::Failed, CheckStatus::Passed, CheckStatus::Ran);
+    let rerun = "error: test failed, to rerun pass `--lib`";
+    let runner = "error: test failed, to rerun pass `-p studio-server --test runner`";
+    let finished = "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.41s";
+    vec![
+        (
+            "Codex 0.179.0, failed",
+            codex[0].into(),
+            (failed, Some(101)),
+            (
+                "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s",
+                runner,
+            ),
+        ),
+        (
+            "Codex 0.180.0, passed",
+            codex[1].into(),
+            (passed, Some(0)),
+            (finished, finished),
+        ),
+        (
+            "Codex, no record in its rollout",
+            codex[2].into(),
+            (ran, None),
+            (
+                "zsh:1: operation not permitted: cargo",
+                "zsh:1: operation not permitted: cargo",
+            ),
+        ),
+        (
+            "agy, its code on the first line",
+            agy[0].into(),
+            (failed, Some(1)),
+            ("running 1 test", rerun),
+        ),
+        (
+            "agy, under its duration",
+            agy[1].into(),
+            (failed, Some(1)),
+            ("running 1 test", rerun),
+        ),
+        (
+            "agy, of a cut output, with a note of its own",
+            agy[2].into(),
+            (failed, Some(1)),
+            ("running 1 test", rerun),
+        ),
+        (
+            "agy, passed",
+            agy[3].into(),
+            (passed, Some(0)),
+            (
+                "test result: ok. 1 passed; 0 failed",
+                "test result: ok. 1 passed; 0 failed",
+            ),
+        ),
+        (
+            "agy before it sent a result",
+            agy[4].into(),
+            (ran, None),
+            ("", ""),
+        ),
+    ]
+}
+
+/// #1670: Codex's exit code is the one the hook adds from its rollout, agy's the one its `result` names before the
+/// command's own output. The page's row, Ask and the summary writer's facts read the same.
+#[test]
+fn a_codex_or_agy_check_ends_by_its_exit_code_and_its_row_and_ask_open_on_its_words() {
+    for (case, end, (status, exit_code), (first, last)) in
+        [recorded_ends(), made_up_ends()].concat()
+    {
+        let (log, studio, id) = one_check(&end);
+        let session = studio.session(&id).unwrap();
+
+        let checks = &session.turns[0].checks;
+        assert_eq!(checks.len(), 1, "{case}");
+        let run = &checks[0].runs[0];
+        assert_eq!(
+            (checks[0].status, run.status, run.exit_code),
+            (status, status, exit_code),
+            "{case}"
+        );
+
+        let row = session.ledger.row(None, &run.call).unwrap();
+        let output = check_output(row, log.path()).unwrap();
+        assert_eq!(output.exit_code, exit_code, "{case}");
+        let shown = (
+            output.tail.lines().next().unwrap_or_default(),
+            output.tail.lines().last().unwrap_or_default(),
+        );
+        assert_eq!(shown, (first, last), "{case}");
+
+        let anchor = Anchor::Check {
+            agent: None,
+            call: run.call.clone(),
+        };
+        let asked = studio.ask_facts(&id, &anchor, log.path()).unwrap();
+        let said = |label: &str| {
+            let section = asked.sections.iter().find(|s| s.label == label);
+            section.map(|s| s.facts[0].text.clone())
+        };
+        let code = exit_code.map_or("The log does not say".to_owned(), |c| c.to_string());
+        assert_eq!(said("Exit code"), Some(code), "{case}");
+        assert_eq!(said("End of the output"), Some(output.tail), "{case}");
+
+        // The summary writer's facts.
+        let turn = TurnDiff {
+            session_id: id.clone(),
+            turn: 0,
+            ended: true,
+            trees: Vec::new(),
+            window: (0, u64::MAX),
+        };
+        let facts = studio.facts_of(&turn, None).checks;
+        let fact = &facts[0];
+        assert_eq!(
+            (facts.len(), fact.status, fact.runs[0].exit_code),
+            (1, status, exit_code),
+            "{case}"
+        );
+    }
+
+    // One that agy cancelled is no run.
+    let (_log, studio, id) = one_check(AGY_ENDS.lines().nth(5).unwrap());
+    let session = studio.session(&id).unwrap();
+    assert_eq!(session.ledger.rows().len(), 1);
+    assert_eq!(session.turns[0].checks, []);
+}
+
+/// #1670: the start and the end of a Codex check that took a second count toward its typical duration only when it exited 0.
+#[test]
+fn a_codex_check_that_failed_or_whose_code_is_not_known_has_no_typical_duration() {
+    let kept = [None, Some(1_000), None];
+    for (at, end) in CODEX_ENDS.lines().enumerate() {
+        let mut start: Value = serde_json::from_str(end).unwrap();
+        let ended = start["studio_received_ms"].as_u64().unwrap();
+        start["hook_event_name"] = "PreToolUse".into();
+        start["studio_received_ms"] = (ended - 1_000).into();
+        let studio = Studio::replayed([start.to_string(), end.to_owned()]);
+        let command = start["tool_input"]["command"].as_str().unwrap();
+        assert_eq!(studio.typical("", command), kept[at], "{command}");
+    }
 }

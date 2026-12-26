@@ -499,6 +499,41 @@ pub(crate) fn checkout_text(path: &Path) -> Result<String, String> {
         .map_err(|e| format!("system-map.json in the checkout cannot be read: {e}"))
 }
 
+/// Adds the setup `files` that Commit map's commit will hold to `ignored` in the checkout map of the project whose main checkout is `main`,
+/// each by its own path and only when nothing in the map places it, as a draft PR does (`map_draft::accepted_map`). Not when setup writes
+/// them: the check refuses an ignored pattern that matches no tracked file. A map that does not read is left as it is.
+pub(crate) fn leave_off(main: &str, files: &[String]) -> Result<(), String> {
+    let path = Path::new(main).join(system_map::MAP_FILE);
+    let _guard = lock();
+    let Ok(before) = checkout_text(&path).and_then(|text| crate::map::readable(&text)) else {
+        return Ok(());
+    };
+    let mut map: Value = serde_json::from_str(&before).map_err(|e| e.to_string())?;
+    let loose = crate::map_scan::loose_of(&map, files);
+    if loose.is_empty() {
+        return Ok(());
+    }
+    let mut ignored = crate::map_draft::ignored_of(&map);
+    ignored.extend(loose);
+    map["ignored"] = ignored.into();
+    let after = crate::map_draft::ordered(&map)?;
+    let file = edits_file(main).ok_or("no home folder")?;
+    write_edit(&path, &file, &after)?;
+    // The edits Write to checkout wrote, and the one Undo takes back, are known by the file's text, so it follows in both.
+    let mut stored = read_stored(&file);
+    let written = stored.pending.as_mut().and_then(|p| p.written.as_mut());
+    let undone = stored.checkout.last_mut().map(|step| &mut step.after);
+    for known in written.into_iter().chain(undone) {
+        if same_map(known, &before) {
+            known.clone_from(&after);
+        }
+    }
+    if let Err(why) = write_stored(&file, &stored) {
+        log::warn!("map edits: {why}");
+    }
+    Ok(())
+}
+
 /// `map_edits_undo`: the last edit of `project`'s shown map undone: the checkout's file put back as it was before it, while it still
 /// holds what the edit wrote; or the last pending edit popped.
 pub fn map_edits_undo(project: String) -> Result<Edited, String> {

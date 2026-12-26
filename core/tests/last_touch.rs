@@ -134,6 +134,53 @@ fn missing(command: &str, said: &str) -> Vec<String> {
     reshaped(sample("codex/run.jsonl", 5), &swaps)
 }
 
+/// A Codex `command` that exited 1 and printed nothing.
+fn exited_one(command: &str) -> Vec<String> {
+    reshaped(
+        missing(command, ""),
+        &[(
+            r#""hook_event_name":"PostToolUse""#,
+            r#""exit_code":1,"hook_event_name":"PostToolUse""#,
+        )],
+    )
+}
+
+/// #1670: a failed command still read the files it surely printed.
+fn codex_failures() -> Vec<Row> {
+    vec![
+        Row {
+            does: "a failed command: its first read ran, and the search after it failed (#1670)",
+            log: exited_one("sed -n 1,80p a.rs; rg missing"),
+            who: None,
+            want: Some(("/Users/me/work/hello/a.rs", false, 1_794_700_003_000)),
+        },
+        Row {
+            does: "a failed command: its last file is only read when the one before it did not fail",
+            log: exited_one("npm test; cat a.rs | head -5; cat b.rs && rg missing && cat c.rs"),
+            who: None,
+            want: Some(("/Users/me/work/hello/b.rs", false, 1_794_700_003_000)),
+        },
+        Row {
+            does: "a failed command that is a read",
+            log: exited_one("cat a.rs | head -5"),
+            who: None,
+            want: None,
+        },
+        Row {
+            does: "a failed command whose read may never have run",
+            log: exited_one("rg missing && cat a.rs; false && (true; cat b.rs); rg missing"),
+            who: None,
+            want: None,
+        },
+        Row {
+            does: "a failed command that may have stopped before its read",
+            log: exited_one("set -e; rg missing; cat a.rs; true"),
+            who: None,
+            want: None,
+        },
+    ]
+}
+
 fn codex_calls() -> Vec<Row> {
     vec![
         Row {
@@ -159,6 +206,15 @@ fn codex_calls() -> Vec<Row> {
             log: lines("codex/not-found.jsonl", &[3]),
             who: None,
             want: Some(("/w/trial/hello.txt", false, 1_798_130_522_000)),
+        },
+        Row {
+            does: "the same cat, with the exit code the hook adds (#1670)",
+            log: reshaped(
+                lines("codex/not-found.jsonl", &[3]),
+                &[(r#""tool_use_id""#, r#""exit_code":1,"tool_use_id""#)],
+            ),
+            who: None,
+            want: None,
         },
         Row {
             does: "sed -n and head of files that are not there, after a read",
@@ -468,6 +524,7 @@ fn a_call_that_reads_or_edits_a_file_puts_its_agent_there() {
     for (agent, rows) in [
         ("claude", claude_calls()),
         ("codex", codex_calls()),
+        ("codex", codex_failures()),
         ("cursor", cursor_calls()),
         ("agy", agy_calls()),
         ("qwen", qwen_calls()),

@@ -256,8 +256,8 @@ export function showErrorToast(words: string) {
 }
 
 /**
- * The catch of a write Daniel made on the map (a dragged position, a zone opened or closed): logged at `error`, and `words`, what was not
- * saved, shown in the error toast. An automatic write (auto-placement) keeps `failure`'s warn.
+ * The catch of what Daniel did on the map (a dragged position, a zone opened or closed, a press on Catch up): logged at `error`, and `words`,
+ * what was not saved or did not open, shown in the error toast. An automatic write (auto-placement) keeps `failure`'s warn.
  */
 export const unsaved = (command: string, words: string) => (e: unknown) => {
   logLine("error", `${command}: ${messageOf(e)}`, false);

@@ -4,16 +4,18 @@
 //! It guesses from the command's text, with no look at the disk: what it cannot tell, such as a variable or a glob, names
 //! no file.
 
-use crate::checks::{Nesting, Word, command_at, split, without_redirections};
+use crate::checks::{Joiner, Nesting, Raw, Word, command_at, split, without_redirections};
 use crate::paths;
 
 /// The last file `inside` the checkout that `command`, run in folder `cwd`, reads: one named to `cat`, `head`, `tail`,
 /// `nl`, `less`, `bat`, `sed -n` or `Get-Content` in a statement that writes no file, and not one of `not_found`, which the
-/// command said were not there. `None` when it reads none.
+/// command said were not there. Of a command that `failed`, only a read that surely ran counts ([`surely_ran`]). `None`
+/// when it reads none.
 pub(crate) fn last_read(
     command: &str,
     cwd: &str,
     not_found: &[String],
+    failed: bool,
     inside: impl Fn(&str) -> bool,
 ) -> Option<String> {
     if cwd.is_empty() {
@@ -23,7 +25,9 @@ pub(crate) fn last_read(
     // The folder each open subshell runs in, under its depth: `None` after a `cd` to one the text does not tell.
     let mut folders = vec![(0, Some(cwd.to_owned()))];
     let mut last = None;
-    for raw in split(command) {
+    let statements = split(command);
+    let sure = surely_ran(&statements);
+    for (raw, sure) in statements.into_iter().zip(sure) {
         let Nesting { depth, least } = raw.nesting;
         while folders.pop_if(|f| f.0 > least).is_some() {}
         let folder = folders.last().and_then(|f| f.1.as_deref());
@@ -44,7 +48,7 @@ pub(crate) fn last_read(
             folders.push((depth, target));
             continue;
         }
-        if writes {
+        if writes || failed && !sure {
             continue;
         }
         let named = files(&program, words).into_iter().flatten();
@@ -55,6 +59,33 @@ pub(crate) fn last_read(
         last = read.or(last);
     }
     last
+}
+
+/// For each of `statements`, whether it ran, and did not fail, as far as a command that failed can tell: it hangs on no
+/// other statement, in parentheses or after `&&` or `||`; none before it may have ended the command or skipped it; and one
+/// after it, outside its own pipe, is there to have failed.
+fn surely_ran(statements: &[Raw]) -> Vec<bool> {
+    const MAY_SKIP: [&str; 9] = [
+        "set", "exit", "exec", "if", "for", "while", "until", "case", "{",
+    ];
+    // The group whose statements hang on one before them, and whether the rest of the command may not have run.
+    let (mut hangs, mut skipped) = (None, false);
+    let own_pipe = |at: usize| {
+        let after = statements[at + 1..].iter();
+        after.take_while(|s| s.before == Some(Joiner::Pipe)).count()
+    };
+    (statements.iter().enumerate())
+        .map(|(at, statement)| {
+            if matches!(statement.before, Some(Joiner::And | Joiner::Or)) {
+                hangs = Some(statement.group);
+            }
+            skipped |= (statement.words.first()).is_some_and(|w| MAY_SKIP.contains(&&*w.text));
+            !skipped
+                && hangs != Some(statement.group)
+                && statement.nesting.depth == 0
+                && at + 1 + own_pipe(at) < statements.len()
+        })
+        .collect()
 }
 
 /// The files `program` prints, of its arguments `args`; `None` for one the text does not tell.

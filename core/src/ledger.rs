@@ -43,6 +43,8 @@ pub enum Outcome {
     },
     /// Daniel rejected it.
     Rejected,
+    /// A command that ended, with no exit code known, so it may have failed (#1670).
+    CodeUnknown,
 }
 
 /// The file a call of `event` names as `path`, from the folder the call ran in: an edit's when its input names it under
@@ -332,6 +334,7 @@ impl Ledger {
     ) -> Option<usize> {
         let at = event.studio_received_ms;
         let outcome = match failed {
+            false if event.code_unknown() => Outcome::CodeUnknown,
             false => Outcome::Succeeded,
             true if event.rejected() => Outcome::Rejected,
             true => Outcome::Failed {

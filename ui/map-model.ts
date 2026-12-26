@@ -337,12 +337,17 @@ export function escapeMap(layers: Partial<Record<LayerName, Layer>>): LayerName 
   return name;
 }
 
+// What a copied prompt says of the check: the installed command first, since `npx` needs the network, which a sandbox may refuse (#1671).
+const runCheck =
+  "run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes. " +
+  "If neither can run in your sandbox, say so and ask the user to run it.";
+
 /** The first prompt of "Draft a map", for a project with no `system-map.json` on its default branch. */
 export const draftPrompt =
   "Draft system-map.json at this repository's root, in plain words: its parts, each with the files it owns, a purpose of one or two sentences " +
   "and the named things it holds (each with one sentence and its key files), the outside actors, the links between them, " +
-  "and the files that belong to no part on purpose. Run `system-map check` and fix what it reports until it passes. " +
-  "Add the extractors its `note:` lines suggest to `extractors`.";
+  "and the files that belong to no part on purpose. " +
+  `Then ${runCheck} Add the extractors its \`note:\` lines suggest to \`extractors\`.`;
 
 // The scan screen (#753, "The free scan"; ticket #760): its words, worked out from the scan the server sends (`MapScan`).
 
@@ -442,7 +447,7 @@ export function scanPrompt(skeleton: string): string {
     `proposed from the folders and build manifests. Keep its parts, ${zoned ? "zones, " : ""}paths and import links unless the check asks otherwise. For each part, ` +
     "read its files and write a name, a caption of a few words and a purpose of one or two sentences, saying only what the code shows. " +
     (zoned ? "For each zone, write a caption of a few words and a purpose of one or two sentences from its parts' names and purposes, once theirs are written. " : "") +
-    "Then run `npx plotkeeper map check` and fix what it reports until it passes.\n\n" +
+    `Then ${runCheck}\n\n` +
     JSON.stringify(file, null, 2)
   );
 }

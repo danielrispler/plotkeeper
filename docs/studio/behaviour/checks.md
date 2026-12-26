@@ -33,10 +33,10 @@ A check outside the session's own worktree names its worktree, in the Evidence l
 A turn's checks, its workers' included, come from the step ledger, in the order each first ran. A check's status is its last run's:
 
 - **Passed** or **failed** when the exit code tells.
-- **Ran** when something in the command can mask the exit code (see [The card store](storage.md#the-card-store)); an exit code that does not say whether it passed leaves its run with no verdict.
+- **Ran** when it ended with no verdict: something in the command can mask the exit code (see [The card store](storage.md#the-card-store)), or the exit code is not known (#1670). A code is not known when Codex's or agy's line has none ([where each comes from](../plugin.md#what-codexs-hooks-record)): such a check may have failed, so it never reads passed.
 - **Running** while the run has started and has no result. A running check is neither passed nor failed: it is in none of the counts, it is not on the Evidence line, and it closes nothing in the Brief's Open slot.
 
-A run that failed before the last one is a retry. A failed check keeps its exit code and the last 40 lines of its output, read from the event log when its row is opened; the runs of one command share them. A command that was denied, interrupted or blocked is no run.
+A run that failed before the last one is a retry. A failed check keeps its exit code and the last 40 lines of its output, read from the event log when its row is opened; the runs of one command share them. For Codex and agy the lines are the command's own output, without the words agy puts before it. A command that was denied, interrupted or blocked is no run.
 
 ### A failed check in words
 
@@ -61,6 +61,6 @@ The core gives the rail's feed the checks to list, newest first, and the rail dr
 
 ## Typical durations
 
-A command's typical duration is the lower median of how long its earlier runs took, kept under the keys of its check statements joined in order (one statement's key for a command with one check). A worktree is not part of the key, so a new worktree starts with the time of the others. Only the session's own agent's runs count: a foreground run that did not fail, and a background run once its notification says completed.
+A command's typical duration is the lower median of how long its earlier runs took, kept under the keys of its check statements joined in order (one statement's key for a command with one check). A worktree is not part of the key, so a new worktree starts with the time of the others. Only the session's own agent's runs count: a foreground run known not to have failed, and a background run once its notification says completed.
 
 The rail shows the typical duration beside a running check. A long check no longer gets a card at its start, and no guess is asked or settled: check cards are retired (danielrispler/plotkeeper#348).

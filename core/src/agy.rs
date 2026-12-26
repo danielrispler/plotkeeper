@@ -279,11 +279,19 @@ impl Adapter {
             conversation.open.remove(&step);
             conversation.done.insert(step.clone());
             let failed = raw["error"].as_str().is_some_and(|e| !e.is_empty());
-            event.happened.push(Happened::ToolEnd {
-                tool,
-                id: step,
-                failed,
-            });
+            let code = raw["result"].as_str().and_then(exit_code);
+            // An `error` with no failing code is of a command that was cancelled.
+            if tool.kind == ToolKind::Command && (!failed || code.is_some_and(|code| code != 0)) {
+                event
+                    .happened
+                    .extend(Happened::command_end(tool, step, code));
+            } else {
+                event.happened.push(Happened::ToolEnd {
+                    tool,
+                    id: step,
+                    failed,
+                });
+            }
         }
     }
 
@@ -357,6 +365,30 @@ impl Adapter {
         }
         conversation.scanned = lines.len();
     }
+}
+
+/// What a command's `result` says before the command's own output.
+const OUTPUT: &str = "Command output:";
+
+/// The exit code a command's `result` names, `Command exited with code 1.`, on its first line or a few lines down, under a
+/// duration or a note that the output was cut. What the command itself printed is not read.
+fn exit_code(result: &str) -> Option<i32> {
+    let said = result.split(OUTPUT).next()?;
+    let (_, code) = said.split_once("exited with code ")?;
+    let end = code.find(|c: char| c != '-' && !c.is_ascii_digit());
+    // A Windows code over `i32::MAX` keeps its bits, as Windows' own APIs give it.
+    let code: i64 = code[..end.unwrap_or(code.len())].parse().ok()?;
+    Some(code as i32)
+}
+
+/// What the command whose end is `line` printed: all of its `result` when agy marks no output in it, and its `error` when
+/// it has no `result`.
+pub(crate) fn command_output(line: &Value) -> Option<&str> {
+    let Some(result) = line["result"].as_str() else {
+        return line["error"].as_str();
+    };
+    let output = result.split_once(OUTPUT).map(|(_, output)| output);
+    Some(output.map_or(result, |output| output.trim_start_matches(['\r', '\n'])))
 }
 
 /// The string fields of the object `value`.

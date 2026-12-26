@@ -19,6 +19,7 @@ import { failure, hint, invoke, keyed, listen, messageOf, pressable, sayAction, 
 import { currentMap, nameIn, onDraw, registerLayer, setBrief, type MapView } from "./map.js";
 import { saysWriting } from "./pr-panel-model.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
+import { unsaved } from "./toast.js";
 import { holdsFocus, overlayFocus } from "./overlay-focus.js";
 import { paint as paintAgents } from "./map-agents.js";
 import { pathLink } from "./editor-link.js";
@@ -283,7 +284,7 @@ export async function openCatchUpOf(project: string, part: string, older = false
     () => invoke("part_catch_up", older ? { project, part, older } : { project, part }),
     // A catch-up has no tray row for the wait to mark.
     () => showWriting(null, writing(), CATCH_UP_WAIT),
-    failure("part_catch_up"),
+    (e) => unsaved("part_catch_up", `Catch up did not open: ${messageOf(e)}`)(e),
   );
   if (!asked) return;
   const { got, wanted } = asked;

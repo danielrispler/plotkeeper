@@ -53,9 +53,27 @@ test("Commit map says beside it why a setup file that changed stays out of the c
     const project = `/w/left${i}`;
     await new Promise((drawn) => askGit(project, () => drawn(undefined)));
     const box = /** @type {any} */ (document.createElement("div"));
-    drawCommit(box, /** @type {any} */ ({ project, status: "loaded", from: "checkout" }), () => {});
+    drawCommit(box, /** @type {any} */ ({ project, status: "loaded", from: "checkout" }), () => {}, () => {});
     const said = all(box).filter((node) => ["button", "p", "span"].includes(node.tag) && node.text).map((node) => node.text);
     assert.deepEqual(said, words, `changed ${changed}`);
+  }
+});
+
+test("the map is read again once a Commit map press is over, committed or refused", async () => {
+  for (const [i, refused] of [false, true].entries()) {
+    git = { in_head: true, changed: true, branch: "feature", pushed: false, left_out: [] };
+    const project = `/w/again${i}`;
+    tauri([], (command) => {
+      if (command === "map_git_commit" && refused) throw new Error("lint: 2 problems");
+      return git;
+    });
+    await new Promise((drawn) => askGit(project, () => drawn(undefined)));
+    const box = /** @type {any} */ (document.createElement("div"));
+    const read = await new Promise((done) => {
+      drawCommit(box, /** @type {any} */ ({ project, status: "loaded", from: "checkout" }), () => {}, done);
+      box.childNodes.find((node) => node.tag === "button").listeners.click();
+    });
+    assert.equal(read, project, `refused ${refused}`);
   }
 });
 

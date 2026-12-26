@@ -123,7 +123,7 @@ pub(crate) enum Happened {
     },
     /// A notice that the agent waits for input.
     IdlePrompt,
-    /// The files a command said were not there, as it named them: Codex's, which gives no exit code (#1588).
+    /// The files a command said were not there, as it named them: Codex's, whose exit code may not be known (#1588).
     NotFound(Vec<String>),
     /// The shell's line for a turn Daniel interrupted, by its prompt id (`crate::INTERRUPTED`).
     Interrupted,
@@ -144,8 +144,10 @@ pub(crate) enum Happened {
     TasksReported(Vec<(String, String)>),
     /// A failed command that ran and exited with a code.
     ExitedNonZero,
-    /// The exit code a failed command's error names.
+    /// The exit code of a failed command, when its agent names one.
     ExitCode(i32),
+    /// The command ended, and nothing its agent sent says with what code: Codex's and agy's (#1670).
+    CodeUnknown,
     /// A failed call that Daniel rejected.
     Rejected,
     /// A question's answers, as strings by question.
@@ -331,6 +333,21 @@ pub enum TranscriptFormat {
     Unread,
 }
 
+impl Happened {
+    /// The end of command `tool`'s call `id`, which exited with `code`: `None` when its agent does not say. For an agent
+    /// that reports a failed command's end as it does any other (#1670).
+    pub(crate) fn command_end(tool: Tool, id: String, code: Option<i32>) -> Vec<Happened> {
+        let failed = code.is_some_and(|code| code != 0);
+        let mut happened = vec![Happened::ToolEnd { tool, id, failed }];
+        match code {
+            Some(0) => {}
+            Some(code) => happened.extend([Happened::ExitedNonZero, Happened::ExitCode(code)]),
+            None => happened.push(Happened::CodeUnknown),
+        }
+        happened
+    }
+}
+
 impl Event {
     pub(crate) fn has(&self, f: impl Fn(&Happened) -> bool) -> bool {
         self.happened.iter().any(f)
@@ -419,6 +436,11 @@ impl Event {
         !self.tool_fails() || self.has(|h| matches!(h, Happened::ExitedNonZero))
     }
 
+    /// Whether the command it ends may have failed: its agent did not say.
+    pub(crate) fn code_unknown(&self) -> bool {
+        self.has(|h| matches!(h, Happened::CodeUnknown))
+    }
+
     pub(crate) fn rejected(&self) -> bool {
         self.has(|h| matches!(h, Happened::Rejected))
     }
@@ -478,13 +500,12 @@ impl Event {
         })
     }
 
-    /// The files the call's command said were not there.
-    pub(crate) fn not_found(&self) -> &[String] {
+    /// The files the call's command said were not there; `None` for an agent whose adapter does not look for them.
+    pub(crate) fn not_found(&self) -> Option<&[String]> {
         self.find(|h| match h {
             Happened::NotFound(names) => Some(names.as_slice()),
             _ => None,
         })
-        .unwrap_or_default()
     }
 
     pub(crate) fn exit_code(&self) -> Option<i32> {
