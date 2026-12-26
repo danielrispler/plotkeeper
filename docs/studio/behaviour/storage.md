@@ -99,7 +99,7 @@ Of the copy's sessions, 1,122 moved to files (41 MB; the state went from 270 MB 
 
 ## Permanent deletion
 
-`erase_session` deletes one ended session for good, hidden or not, by any of its ids (spec #1521, #1540, #1541). It refuses an id plotkeeper has no session of, a session that has not ended, one whose only copy is a file that can't be read, and any session until the start has read the log to its end. The page doesn't call it yet (#1542).
+`erase_session` deletes one ended session for good, hidden or not, by any of its ids (spec #1521, #1540, #1541). It refuses an id plotkeeper has no session of, a session that has not ended, one whose only copy is a file that can't be read, and any session until the start has read the log to its end. The page calls it from "Delete permanently" ([Sessions](sessions.md), #1542).
 
 **In what order.** Each step is synced before the next begins:
 

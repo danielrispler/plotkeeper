@@ -48,6 +48,8 @@ pub struct HistoryRow {
     pub hidden: bool,
     /// Whether an unhide puts it in History, not in the list.
     pub in_history: bool,
+    /// Only an ended session can be deleted for good, and a hidden one need not have ended.
+    pub ended: bool,
     /// It can't be opened: its file is damaged or a newer plotkeeper's, or memory has a later part of its session, which the log no
     /// longer joins to it.
     pub unreadable: bool,
@@ -133,6 +135,7 @@ impl Kept<'_> {
                 turns: session.turns.len(),
                 hidden,
                 in_history: session.has_ended() || session.off_list,
+                ended: session.has_ended(),
                 unreadable: false,
             },
             Kept::Stored(summary, unreadable) => HistoryRow {
@@ -146,6 +149,7 @@ impl Kept<'_> {
                 turns: summary.turns,
                 hidden,
                 in_history: summary.ended || summary.off_list,
+                ended: summary.ended,
                 unreadable: *unreadable,
             },
         }
@@ -166,8 +170,11 @@ impl HistoryCounts {
 }
 
 /// How many sessions each view of History holds, which the page is sent, and a mark that differs once any row does. A row can
-/// change with no count: a hidden session's name or state, a cleared one's last event, a file found damaged (#1531).
+/// change with no count: a hidden session's name or state, a cleared one's last event, a file found damaged (#1531). It also
+/// differs once an unfinished deletion does, so the page reads its notice again (#1542).
 pub fn history_mark(app: &App) -> (HistoryCounts, u64) {
+    let mut deletions = DefaultHasher::new();
+    crate::unfinished_deletions(app).hash(&mut deletions);
     let files = app.session_files();
     let studio = app.core();
     let marks = kept(&files, &studio).map(|session| {
@@ -176,7 +183,7 @@ pub fn history_mark(app: &App) -> (HistoryCounts, u64) {
         hasher.finish()
     });
     // Added up, as the rows come in no order.
-    let mark = marks.fold(0, u64::wrapping_add);
+    let mark = marks.fold(deletions.finish(), u64::wrapping_add);
     let counts = HistoryCounts::of(&files, &studio);
     drop(studio);
     drop(files);

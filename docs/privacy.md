@@ -86,7 +86,20 @@ These use your own `gh` and `git`, with your own login.
 
 ## How to delete your data
 
-Event files are deleted once they are more than 30 days old and plotkeeper has saved what it read from them, when plotkeeper starts or while it runs. It saves that only when it starts, so a plotkeeper left running for over 30 days deletes the old days at its next start. The saved state of your sessions, and the files of the old ones, stay until you delete the data folder. So do the lists of files each turn changed, and the older copies of that state (`studio-state.format-….json`), which plotkeeper keeps when an update or a damaged file means it can't use one. Summaries, notes and briefs also stay until you delete them. To delete everything:
+Event files are deleted once they are more than 30 days old and plotkeeper has saved what it read from them, when plotkeeper starts or while it runs. It saves that only when it starts, so a plotkeeper left running for over 30 days deletes the old days at its next start. The saved state of your sessions, and the files of the old ones, stay until you delete the data folder. So do the lists of files each turn changed, and the older copies of that state (`studio-state.format-….json`), which plotkeeper keeps when an update or a damaged file means it can't use one. Summaries, notes and briefs also stay until you delete them.
+
+To delete one session: on the page, open History, or its Hidden view, and press "Delete permanently" (the trash button) on the session's row. Only an ended session has it. Removed from plotkeeper now, and from its event log once those days are over 30 days old and plotkeeper has restarted. What stays:
+
+- Your commits and branches.
+- Git's own copy of saved diffs, until git cleans up.
+- The agent's transcripts.
+- Text already sent to a provider or GitHub.
+- For a session with retired cards, the files that hold them, `cards-v2.json` and `cards-v1.json`.
+- Store files or set-aside states that plotkeeper can't read. The dialog names them when there are any.
+
+If the agent quotes or summarizes the old conversation after you resume it, that is new activity and shows. When something can't be erased yet, the page says what is left, with Retry, and with Forget when only saved diffs are left, which then stay in the repository.
+
+To delete everything:
 
 1. In Settings, remove any API key you saved.
 2. Stop plotkeeper and run `plotkeeper uninstall` in a terminal. It removes the hooks and keeps your recorded history. If it finds saved diffs, answer yes when it asks whether to delete them. Your Git commits and branches stay. Saved diffs are local Git refs that a normal `git push` skips and `git push --mirror` sends.

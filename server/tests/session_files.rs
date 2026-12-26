@@ -1239,7 +1239,7 @@ fn history_finds_sessions_in_memory_and_in_files() {
     }
     let stored = json!({ "id": "a", "name": "Fix the parser", "project": "/w/app", "folder": "/w/app",
         "branch": "feature/dates", "agent": "claude", "last_event_at": MIDNIGHT + HOUR, "turns": 1,
-        "hidden": false, "in_history": true, "unreadable": false });
+        "hidden": false, "in_history": true, "ended": true, "unreadable": false });
     assert_eq!(running.history("ended", "dates")["rows"], json!([stored]));
     let row = |id: &str| running.call("history_row", json!({ "id": id })).unwrap();
     assert_eq!(row("a"), stored);
@@ -1249,6 +1249,11 @@ fn history_finds_sessions_in_memory_and_in_files() {
     );
     assert_eq!(
         (&row("g")["hidden"], &row("g")["in_history"]),
+        (&json!(true), &json!(false))
+    );
+    // The page offers "Delete permanently" on an ended session's row alone (#1542), and a hidden one need not have ended.
+    assert_eq!(
+        (&row("c")["ended"], &row("g")["ended"]),
         (&json!(true), &json!(false))
     );
     assert_eq!(

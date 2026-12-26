@@ -897,7 +897,7 @@ export const mapPanelHistory = (): Fixture =>
 });
 // A session of History that is in no list, `days` old: stored in a file of its own, or hidden (#1531).
 const keptRow = (id: string, name: string, days: number, extra: Partial<HistoryRow> = {}): HistoryRow => ({
-  id, name, project: "/w/plotkeeper", folder: "/w/plotkeeper", branch: "main", agent: "claude", last_event_at: Date.now() - days * 86400e3, turns: 1, hidden: false, in_history: true, unreadable: false, ...extra,
+  id, name, project: "/w/plotkeeper", folder: "/w/plotkeeper", branch: "main", agent: "claude", last_event_at: Date.now() - days * 86400e3, turns: 1, hidden: false, in_history: true, ended: true, unreadable: false, ...extra,
 });
 // The second is still in memory, its agent running; the others are stored.
 const hiddenRows = [
@@ -961,6 +961,79 @@ const hiddenView = (empty: boolean): Fixture =>
   contrast: true,
   budget: 8000,
 });
+/**
+ * "Delete permanently" (#1542), by real keys, from the row's own control: in History, with nothing more to say, and in Hidden (`lines`),
+ * with the two lines only some sessions have. The dialog opens on Cancel, Esc gives the keyboard back to the row's button, and a row that
+ * is confirmed away hands it on. A hidden session that has not ended has no control. It ends on the dialog, for the picture.
+ */
+const deleteDialog = (lines: boolean): Fixture => {
+  const rows = lines
+    ? [keptRow("h1", "Trial of the agy hook", 8, { hidden: true }), keptRow("h2", "Still at work", 9, { hidden: true, ended: false }), keptRow("h3", "Old retries of the writer", 10, { hidden: true })]
+    : [keptRow("x1", "Wire check of the old format", 8), keptRow("x2", "Old retries of the writer", 9)];
+  const [first, last] = [rows[0]?.id, rows.at(-1)?.id];
+  return mapPanel(`
+      document.querySelector("#history-link .history-link").click();
+      await wait(300);
+      ${lines ? `panel.querySelector('[data-key="view hidden"]').click();
+      await wait(200);
+      if (panel.querySelector('[data-key="h2 erase"]')) log("snap:fail a session that has not ended has Delete permanently");` : ""}
+      const control = (id) => panel.querySelector('[data-key="' + id + ' erase"]');
+      const dialog = document.getElementById("delete-dialog");
+      const open = async () => {
+        control("${first}").focus();
+        await __snapKey("Enter");
+        await wait(150);
+      };
+      if (!control("${first}")) return log("snap:fail no Delete permanently on the row");
+      await open();
+      if (!dialog.open || document.activeElement?.id !== "delete-dialog-cancel") return log("snap:fail the dialog did not open on Cancel: " + document.activeElement?.outerHTML.slice(0, 120));
+      await __snapKey("Escape");
+      await wait(150);
+      if (dialog.open || document.activeElement !== control("${first}")) log("snap:fail Esc did not give the keyboard back: " + document.activeElement?.outerHTML.slice(0, 120));
+      await open();
+      document.getElementById("delete-dialog-delete").focus();
+      await __snapKey("Enter");
+      await wait(150);
+      if (dialog.open || document.activeElement !== control("${last}")) log("snap:fail a deleted row did not hand the keyboard on: " + document.activeElement?.outerHTML.slice(0, 120));
+      await open();
+      const said = dialog.textContent;
+      if (!said.includes("Removed from plotkeeper now, and from its event log once those days are over 30 days old and plotkeeper has restarted.")) log("snap:fail the promise: " + said);
+      if (document.getElementById("delete-also").children.length !== ${lines ? 2 : 0}) log("snap:fail the lines that only sometimes apply: " + said);
+      if (document.getElementById("delete-dialog-delete").getAttribute("aria-disabled") || document.getElementById("delete-checking").textContent) log("snap:fail Delete stayed unavailable");
+      const [box, buttons] = [dialog.getBoundingClientRect(), dialog.querySelector(".ask-buttons").getBoundingClientRect()];
+      if (box.top < 0 || box.bottom > innerHeight || buttons.bottom > box.bottom) log("snap:fail the dialog or its buttons do not fit " + JSON.stringify([box, buttons]));
+      log("panel ok");`, {
+    sessions: historySessions,
+    history: { __kept: rows },
+    ...(lines ? { erase_facts: { retired_cards: true, unreadable: ["briefs.unreadable-1793265004210.json", "sessions/4f1c.session"] } } : {}),
+    realKeys: true,
+    contrast: true,
+    budget: 8000,
+  });
+};
+export const mapPanelDelete = (): Fixture => deleteDialog(false);
+export const mapPanelDeleteLines = (): Fixture => deleteDialog(true);
+
+/** The notice of two deletions that are not finished (#1542): one that only git refs are left of, which can be forgotten, and one that can't. */
+export const mapDeletionNotice = (): Fixture =>
+  mapPanel(`
+      const toast = document.getElementById("deletion-toast");
+      const entries = () => [...toast.querySelectorAll(".deletion")];
+      if (!toast.matches(":popover-open") || entries().length !== 2) return log("snap:fail the notice: " + toast.textContent);
+      const verbs = entries().map((entry) => [...entry.querySelectorAll("button")].map((button) => button.textContent).join());
+      if (verbs.join("|") !== "Retry,Forget|Retry") log("snap:fail the notice's buttons: " + verbs);
+      const box = toast.getBoundingClientRect();
+      if (box.left < 0 || box.right > innerWidth || box.bottom > innerHeight) log("snap:fail the notice outside the window " + JSON.stringify(box));
+      checkAll("with the deletion notice");
+      log("panel ok");`, {
+    unfinished_deletions: [
+      { id: "4f1c2d8a-77b1-4c0e-9d52-1a6f3e90c4b7", at: Date.now() - 3600e3, left: ["/Users/you/work/falinks: 4 git refs, as the folder is not there"], can_forget: true },
+      { id: "b9e04a13-5c2f-4d61-8f07-2e9a6c1d3f58", at: Date.now() - 600e3, left: ["rounds.json: Permission denied (os error 13)"], can_forget: false },
+    ],
+    contrast: true,
+    budget: 8000,
+  });
+
 /**
  * History past what the page holds (#1531): 122 ended sessions, two of them in the list and the rest stored. The first 100 rows, then Show
  * older by the keyboard; a row that comes leaves the typed query, the focus and the scroll place; the search finds a stored session, and one

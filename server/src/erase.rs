@@ -171,7 +171,7 @@ impl Unfinished {
 }
 
 /// What the page is told of a deletion that is not finished.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Hash, Serialize)]
 pub struct UnfinishedDeletion {
     pub id: String,
     pub at: u64,
@@ -207,6 +207,8 @@ pub fn erase_session(app: &App, id: &str) -> Result<(), String> {
     app.list_changed();
     let deleted = deleted.map(|(failed, (id, at))| {
         delete_refs(app, |deletion| deletion.is(&id, at));
+        // Another tab's notice goes with the refs.
+        app.list_changed();
         failed
     });
     match &deleted?[..] {
@@ -273,6 +275,7 @@ pub fn forget_deletion(app: &App, id: &str, at: u64) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", shown(&data(app), &deletion.file)))?;
     files.deletions.remove(index);
     drop(files);
+    app.list_changed();
     Ok(())
 }
 
@@ -396,6 +399,8 @@ pub(crate) fn finish_left(app: &App) {
 pub(crate) fn retry(app: &App) {
     finish_all(app, &mut app.session_files(), |_| true);
     refs_are_due(app);
+    // A day with no line still tells the page what is left.
+    app.list_changed();
 }
 
 /// Has the read loop hand the refs to a thread at the end of its pass ([`refs_later`]).

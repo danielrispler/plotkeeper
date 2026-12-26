@@ -288,7 +288,7 @@ export type Session = {
 };
 /**
  * One session of History, in memory or in a file of its own (#1530), as `history` and `history_row` give it. `in_history` says whether an
- * unhide puts it in History, not in the list; one that is `unreadable` can't be opened, and may stand beside a row of the same id, what
+ * unhide puts it in History, not in the list; `ended` whether it can be deleted for good (#1542); one that is `unreadable` can't be opened, and may stand beside a row of the same id, what
  * plotkeeper has of the session since.
  */
 export type HistoryRow = Pick<Session, "id" | "project" | "last_event_at"> & {
@@ -299,6 +299,7 @@ export type HistoryRow = Pick<Session, "id" | "project" | "last_event_at"> & {
   turns: number;
   hidden: boolean;
   in_history: boolean;
+  ended: boolean;
   unreadable: boolean;
 };
 /** How many sessions each view of History holds, which the `history` event sends when one changes, or a row does. */

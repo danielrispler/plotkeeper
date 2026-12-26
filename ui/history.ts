@@ -3,7 +3,8 @@
 // rows, 100 at a time (#1531), since most of the sessions are stored in files the page does not hold.
 
 import { cut, failure, glyphOnly, hint, invoke, keyed, patch, pressable, sayAction, statusLine, text } from "./dom.js";
-import { drawSidebar, hiding, item, row, storedRow } from "./list.js";
+import { askDelete, recheckDelete } from "./erase.js";
+import { deleting, drawSidebar, hiding, item, row, storedRow } from "./list.js";
 import { childrenOf } from "./list-model.js";
 import { logo, logoKey } from "./logos.js";
 import { setHistory, studio } from "./state.js";
@@ -39,6 +40,9 @@ type Rows = {
 };
 const fresh = (): Rows => ({ query: "", got: null, latest: 0, reading: false, stale: false, failed: null });
 const views: Record<View, Rows> = { history: fresh(), hidden: fresh() };
+
+// The sessions being deleted for good: their rows are gone while the server is asked.
+const erasing = new Set<string>();
 
 // The box History was last drawn in and the view it shows. The panel makes a new box at each opening, which starts at History.
 let open: { box: HTMLElement; view: View } | null = null;
@@ -164,31 +168,63 @@ const place = (session: HistoryRow) =>
 
 // A row that opens nothing: a hidden session's, which no other part of the page knows of, and one that can't be opened. An unreadable one
 // can stand beside a row of the same id, so its key says which it is.
-function plainItem(session: HistoryRow, action: HTMLElement | null): HTMLElement {
+function plainItem(session: HistoryRow, ...controls: (HTMLElement | null)[]): HTMLElement {
   const key = session.unreadable ? `${session.id} unreadable` : session.id;
   const name = text("span", "", "l1");
   name.append(logo(logoKey(session), undefined, `plain-${key}`, "start"), cut(text("span", session.name, "name")));
   const line = text("div", "", "row");
   line.append(name, place(session));
   const node = keyed(text("div", "", "plain-item"), key);
-  node.append(line, ...(action ? [action] : []));
+  node.append(line, ...controls.filter((control) => control !== null));
   return node;
 }
 
 // `row` of `view` as the server last sent it: a press reads it by this, as `patch` keeps a row's first buttons and their listeners.
 const rowNow = (view: View, row: HistoryRow) => views[view].got?.rows.find(({ id, unreadable }) => id === row.id && !unreadable) ?? row;
 
+// Takes the rows of session `id` away while the server deletes it; once it answered they are gone for good, or back.
+function take(id: string) {
+  erasing.add(id);
+  redraw();
+  return (gone: boolean) => {
+    for (const its of Object.values(views)) {
+      if (!gone || !its.got) continue;
+      its.got.rows = its.got.rows.filter((row) => row.unreadable || row.id !== id);
+      // A read on its way may have been answered before the deletion, so it is dropped.
+      if (its.reading) Object.assign(its, { latest: its.latest + 1, reading: false });
+    }
+    erasing.delete(id);
+    redraw();
+    const now = shown();
+    if (now) ask(now.view);
+  };
+}
+
+// Whether the session of a row of `view` has still ended: the list says so for one it holds, else the view's row.
+function ended(view: View, id: string): boolean {
+  const listed = studio.listed.find((session) => session.id === id);
+  if (listed) return listed.state === "ended";
+  return !views[view].got?.rows.some((row) => row.id === id && !row.unreadable && !row.ended);
+}
+
+// A row's "Delete permanently", which only an ended session has.
+function erase(view: View, kept: HistoryRow): HTMLElement {
+  const name = () => rowNow(view, kept).name;
+  return deleting(kept.id, name(), () => void askDelete({ id: kept.id, name, ended: () => ended(view, kept.id), take: () => take(kept.id) }));
+}
+
 // A session of the list, ended or cleared, has the list's own row, which follows its state; a stored one has what its summary says.
 function historyItem(kept: HistoryRow, listed: Session | undefined): HTMLElement {
   if (kept.unreadable) {
-    const line = plainItem(kept, null);
+    const line = plainItem(kept);
     line.classList.add("item");
     return line;
   }
   const line = listed ? row(listed, childrenOf(listed)) : storedRow(kept);
   line.append(place(kept));
   const name = () => rowNow("history", kept).name;
-  return item(kept.id, 0, null, line, hiding(kept.id, name), kept.turns ? play(kept.id, name()) : null);
+  const over = listed ? listed.state === "ended" : kept.ended;
+  return item(kept.id, 0, null, line, hiding(kept.id, name), kept.turns ? play(kept.id, name()) : null, over ? erase("history", kept) : null);
 }
 
 // Takes the hidden mark off a session: its row goes when the server says so, and the words say where it went.
@@ -212,19 +248,22 @@ function rowsOf(view: View): HTMLElement[] {
   const { got, failed } = views[view];
   if (failed === "rows") return [keyed(statusLine("error", view === "hidden" ? "The hidden sessions could not be read." : "History could not be read.", () => ask(view)), `unread ${view}`)];
   if (!got) return [];
-  if (!got.rows.length) {
+  const left = got.rows.filter((row) => row.unreadable || !erasing.has(row.id));
+  if (!left.length && !got.more) {
     const words = view === "hidden" ? "No hidden sessions" : "No ended or cleared sessions";
     return [keyed(statusLine("empty", got.query.trim() ? "No session matches" : words), "none")];
   }
   const listed = new Map(studio.listed.map((session) => [session.id, session]));
-  const rows = got.rows.map((kept) => (view === "hidden" ? plainItem(kept, kept.unreadable ? null : unhiding(kept)) : historyItem(kept, listed.get(kept.id))));
+  const hiddenItem = (kept: HistoryRow) =>
+    kept.unreadable ? plainItem(kept) : plainItem(kept, unhiding(kept), ended("hidden", kept.id) ? erase("hidden", kept) : null);
+  const rows = left.map((kept) => (view === "hidden" ? hiddenItem(kept) : historyItem(kept, listed.get(kept.id))));
   if (failed) rows.push(keyed(statusLine("error", "The older sessions could not be read.", () => older(view)), `unread older ${view}`));
   else if (got.more) rows.push(hint(keyed(pressable(text("button", "Show older", "quiet small history-more"), null, () => older(view)), `older ${view}`), "Show the next 100 sessions"));
   return rows;
 }
 
 // What of a row can hold the keyboard, and what each row has one of. The buttons that ask for rows go once they came.
-const controls = [".unhide", ".hide", ".play", ".session-row"];
+const controls = [".unhide", ".erase", ".hide", ".play", ".session-row"];
 const rowKeys = ".session-row, .unhide";
 const asking = ".history-more, .status-again";
 
@@ -237,6 +276,8 @@ export function drawHistory(box: HTMLElement, from?: View) {
   if (!open || opened) open = { box, view: "history" };
   const { view } = open;
   box.classList.add("history");
+  // Before the focus is read: a dialog that closes gives it back to its row's button.
+  recheckDelete();
   const at = document.activeElement as HTMLElement | null;
   const all = (selector: string) => [...box.querySelectorAll<HTMLElement>(selector)];
   const kind = at && controls.find((selector) => all(selector).includes(at));
