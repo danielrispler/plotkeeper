@@ -1088,7 +1088,7 @@ fn a_map_at_the_root_the_user_answered_for_is_asked_about_again_once_it_changes(
     assert_eq!(asked()["root_map"], Value::Null);
     // The other choices kept there leave the answer.
     show(&b, Which::Team);
-    studio_server::personal_map::map_moved_seen(&b.main).unwrap();
+    studio_server::personal_map::map_moved_seen(b.main.clone()).unwrap();
     assert_eq!(asked()["root_map"], Value::Null);
 }
 

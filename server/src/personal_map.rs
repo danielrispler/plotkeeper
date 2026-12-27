@@ -143,8 +143,8 @@ pub fn map_show(project: &str, which: Which) -> Result<(), String> {
 }
 
 /// `map_moved_seen`: the page said where `project`'s map moved to.
-pub fn map_moved_seen(project: &str) -> Result<(), String> {
-    let main = studio_workbench::main_checkout(Path::new(project))?;
+pub fn map_moved_seen(project: String) -> Result<(), String> {
+    let main = studio_workbench::main_checkout(Path::new(&project))?;
     let _guard = crate::map_edits::lock();
     update_shown(&main, |shown| shown.moved = false)
 }
