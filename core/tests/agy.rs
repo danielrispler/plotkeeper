@@ -1021,6 +1021,30 @@ fn an_agy_root_with_two_workers_is_one_session_with_two_subagents() {
     );
 }
 
+/// The lines of a worker that wrote a file, then `after`, whose transcript holds its last message.
+fn worker_that_edits(after: Vec<String>) -> (tempfile::TempDir, Vec<String>) {
+    let transcript = [
+        json!({ "step_index": 0, "type": "USER_INPUT" }),
+        json!({ "step_index": 1, "type": "PLANNER_RESPONSE", "content": "Fine.\nAll of it." }),
+    ];
+    let (dir, file) = transcript_of(&transcript);
+    let edit = json!({ "TargetFile": "/tmp/agy-fixture/a.txt" });
+    let write =
+        |event: &str, at: u64| call("root", "worker", event, at, 2, "write_file", edit.clone());
+    let mut lines = vec![
+        turn_start("root", "worker", 10, "Review it.\nAll of it."),
+        write("PreToolUse", 20),
+        write("PostToolUse", 21),
+    ];
+    lines.extend(after);
+    let at_file = |line: String| {
+        let mut line: Value = serde_json::from_str(&line).unwrap();
+        line["transcriptPath"] = file.clone().into();
+        line.to_string()
+    };
+    (dir, lines.into_iter().map(at_file).collect())
+}
+
 /// A worker's lines can come before its root's first, as when plotkeeper was connected while they ran: it is a session of
 /// its own until the root is there, then a subagent of it, with its steps, its end and what it asks. A row: the case, the
 /// worker's lines after its first call, the root's first line, and the worker's status, end and last message then.
@@ -1070,34 +1094,9 @@ fn an_agy_worker_seen_before_its_root_joins_it_once_the_root_is_there() {
             (Status::Ended("failed".into()), Some(30), Some("Fine.")),
         ),
     ];
-    let transcript = [
-        json!({ "step_index": 0, "type": "USER_INPUT" }),
-        json!({ "step_index": 1, "type": "PLANNER_RESPONSE", "content": "Fine.\nAll of it." }),
-    ];
-    let (_dir, file) = transcript_of(&transcript);
-    let at_file = |line: &String| {
-        let mut line: Value = serde_json::from_str(line).unwrap();
-        line["transcriptPath"] = file.clone().into();
-        line.to_string()
-    };
     for (case, after, first_of_root, (status, ended_at, result)) in rows {
-        let edit = json!({ "TargetFile": "/tmp/agy-fixture/a.txt" });
-        let mut lines = vec![
-            turn_start("root", "worker", 10, "Review it.\nAll of it."),
-            call(
-                "root",
-                "worker",
-                "PreToolUse",
-                20,
-                2,
-                "write_file",
-                edit.clone(),
-            ),
-            call("root", "worker", "PostToolUse", 21, 2, "write_file", edit),
-        ];
         let asks_you = !after.is_empty() && ended_at.is_none();
-        lines.extend(after);
-        let lines: Vec<String> = lines.iter().map(at_file).collect();
+        let (_dir, lines) = worker_that_edits(after);
         let mut studio = Studio::replayed(&lines);
         let alone = studio.session("worker").unwrap();
         assert_eq!(alone.agent.id, "worker", "{case}: with no root yet");
