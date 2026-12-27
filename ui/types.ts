@@ -928,13 +928,14 @@ export type ChangedFile = { path: string; added: number | null; removed: number 
 export type PastGh = "missing" | "installed" | "account";
 /** The merged PR a map with no story yet offers (`pr_to_try.rs`, spec #1485): its landed commit, and how many parts it changed. */
 export type PrToTry = { number: number; title: string; landed: string; parts: number };
-export type PastReason = "no-claude" | "map-only" | "no-part" | "moved" | "untracked";
+export type PastReason = "no-writer" | "map-only" | "no-part" | "moved" | "untracked";
 export type PastStart = { kind: "started" | "writing" | "stored" } | { kind: "refused"; reason: PastReason };
 export type PastOffer = {
   reason: PastReason | null;
   /** A stored commit-only story can be rewritten when past_story_gh answers account. */
   rewrite_with_gh: boolean;
-  estimate: Figure;
+  // Null for a writer that tells no cost.
+  estimate: Figure | null;
   median_ms: number | null;
 } & ({ state: "ready" | "stored" } | { state: "failed"; /** The secret check failed, so nothing was sent. */ not_sent?: boolean } | { state: "writing"; stage: CatchUpStage });
 /**
@@ -948,7 +949,7 @@ export type PastOffer = {
  */
 export type PrPanel = {
   past?: PastOffer;
-  usage?: { estimate: Figure; median_ms: number | null };
+  usage?: { estimate: Figure | null; median_ms: number | null };
   number: number; title: string; branch: string | null; head: string; merged: boolean; brief_head: string | null; chapters_read: number[];
   since_chapters: string[]; map_changes: string | null; files: ChangedFile[];
 };
@@ -1164,8 +1165,7 @@ export type ProjectMark = { project: string; why: MarkWhy[] };
 
 /**
  * The writer section (spec #320): the writers the login shell's `command -v` finds (`understanding/src/writer.rs`), whether
- * summaries are on (off until a writer passes Test for a user who arrived with none) and whether PR briefs can be written,
- * which needs `claude`; and a Test's outcome, with `settings.json`'s new text when the pass saved the choice. An API-key
+ * summaries are on (off until a writer passes Test for a user who arrived with none); and a Test's outcome, with `settings.json`'s new text when the pass saved the choice. An API-key
  * writer is found when it can be called: `anthropic` when its key is set, `openai` (any OpenAI-compatible API, #367) when its
  * key or its base URL is. `keys` lists the API-key writers whose key is set, which is all the page learns of a key; `base_url`
  * is the OpenAI-compatible writer's, none for OpenAI's own.
@@ -1173,7 +1173,13 @@ export type ProjectMark = { project: string; why: MarkWhy[] };
 export type WriterKind = "anthropic" | "openai" | "claude" | "agy" | "codex" | "copilot" | "cursor";
 type FoundWriter = { kind: WriterKind; name: string; found: boolean; reason?: string; models: string[]; efforts: string[] };
 // `key_store`: where the server keeps the API keys, as the page names it, such as "the macOS Keychain" (#510).
-export type Writers = { writers: FoundWriter[]; summaries_on: boolean; briefs: boolean; keys: WriterKind[]; base_url: string | null; key_store: string };
+export type Writers = { writers: FoundWriter[]; summaries_on: boolean; keys: WriterKind[]; base_url: string | null; key_store: string };
+/**
+ * Who writes PR explanations and Catch up (`BriefWriters` in `server/src/pr_briefs/queue.rs`, #1774): the one chosen, null when the settings
+ * name none that can; what writing them `needs`, a phrase that follows "need", null when they can be written; and every one the page offers.
+ */
+export type BriefWriterRow = { kind: WriterKind; name: string; provider: string; model: string; effort: string; found: boolean };
+export type BriefWriters = { by: BriefWriterRow | null; needs: string | null; choices: BriefWriterRow[] };
 type WriterOutcome = "passed" | "not_logged_in" | "quota" | "timeout" | "not_installed" | "empty" | "other";
 export type WriterTest = { outcome: WriterOutcome; line: string; settings: string | null };
 
@@ -1196,6 +1202,8 @@ export type Wired = { wired: boolean; blocked: string | null; agents: ConnectedA
 // and `scripts/snap/base.ts` answers every command that is not `void`, so a fixture that lacks a command or a field fails `tsc` (#144).
 type None = Record<string, never>;
 type Project = { project: string };
+/** The writer the words of a press named (`namedWriter`): the server sends nothing when another one writes by then. */
+type NamedWriter = { writer?: BriefWriterRow["kind"] | null };
 type InPart = { project: string; part: string };
 type InPr = { project: string; number: number };
 type PrTarget = InPr & { landed?: string };
@@ -1393,20 +1401,20 @@ export interface Commands {
   map_update_undo: { args: InPart; reply: void };
   // `press`: the person pressed a button that says what is sent (#1486). Without it, and with `pr_consent` not "on", the reply is the
   // latest stored brief, stale or not, else null, and nothing is written.
-  pr_brief: { args: InPr & { full?: boolean | null; press?: boolean | null }; reply: BriefOpened | null };
+  pr_brief: { args: InPr & NamedWriter & { full?: boolean | null; press?: boolean | null }; reply: BriefOpened | null };
   // The latest stored brief as stored, stale or not, never a since story; it starts no write (spec #957).
   pr_brief_stored: { args: PrTarget; reply: BriefView | null };
   past_story_gh: { args: Project; reply: PastGh };
   // Picked from local Git, with no `gh` and no model call; null with nothing to offer.
   pr_to_try: { args: Project; reply: PrToTry | null };
-  write_past_story: { args: InPr & { landed: string }; reply: PastStart };
+  write_past_story: { args: InPr & NamedWriter & { landed: string }; reply: PastStart };
   pr_panel: { args: PrTarget; reply: PrPanel };
   // `older` (#638): "Read the one you have", the stored catch-up of an earlier fog list while it still holds.
-  part_catch_up: { args: InPart & { older?: boolean | null }; reply: CatchUpOpened | null };
+  part_catch_up: { args: InPart & NamedWriter & { older?: boolean | null }; reply: CatchUpOpened | null };
   part_catch_up_done: { args: InPart & { fog: string[] }; reply: void };
   pr_diff: { args: PrDiffArgs; reply: CommitFiles };
   pre_flight_issues: { args: Project; reply: OpenIssue[] };
-  pre_flight_predict: { args: Project & { issue?: number | null; text?: string | null }; reply: PreFlight };
+  pre_flight_predict: { args: Project & NamedWriter & { issue?: number | null; text?: string | null }; reply: PreFlight };
   pre_flight_pick: { args: Project & { parts: string[] }; reply: PreFlight };
   pre_flight_clear: { args: Project; reply: null };
   micro_world_explore: { args: Project & { subject: { kind: "flow"; id: string } | { kind: "figure"; pr: number; chapter: number; step: number } }; reply: Explored };
@@ -1459,7 +1467,7 @@ export interface Commands {
   law_patch_discard: { args: Project & { id: string }; reply: void };
   law_patch_open: { args: Project & { id: string }; reply: LawPatchOpened };
   new_law: { args: Project & { law: NewLaw; guards?: number | null }; reply: BackLawStarted };
-  guard_draft: { args: PrTarget; reply: NewLaw };
+  guard_draft: { args: PrTarget & NamedWriter; reply: NewLaw };
   runs_resume: { args: None; reply: void };
   select: { args: { id: string | null }; reply: Selection | null };
   selected: { args: None; reply: Selection | null };
@@ -1467,6 +1475,8 @@ export interface Commands {
   set_api_key: { args: { writer: WriterKind; key?: string | null; baseUrl?: string | null } & Expecting; reply: string | null };
   set_explanations: { args: { on: boolean } & Expecting; reply: string };
   // Saves the project's own answer (`MapState.pr_consent`) and sends `map-landed`.
+  brief_writers: { args: None; reply: BriefWriters };
+  set_brief_writer: { args: { writer: WriterKind; model: string } & Expecting; reply: string };
   set_pr_briefs_auto: { args: Project & { on: boolean } & Expecting; reply: string };
   set_open_files_in: { args: { value: OpenFilesIn } & Expecting; reply: string };
   // Change and Confirm (spec #1056, "The plan"): the plan picked, saved confirmed; the reply is the new text, as a save's.

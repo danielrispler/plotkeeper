@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::{
-        Arc, Mutex,
+        Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -70,9 +70,9 @@ pub use turn_trees::{
 };
 pub use turn_writing::{Core, Effects, TurnWriting, Writer};
 pub use writer::{
-    AGY_LOGIN_WAIT, CallError, ClearedRequest, FailureKind, FoundWriter, Usage, WriterError,
-    WriterKind, WriterReply, WriterRequest, Written, build_command, found_writers, login_or_quota,
-    read_reply,
+    AGY_LOGIN_WAIT, BriefModel, CallError, ClearedRequest, FailureKind, FoundWriter, Usage,
+    WriterError, WriterKind, WriterReply, WriterRequest, Written, build_command, found_writers,
+    login_or_quota, read_reply,
 };
 
 /// Lines `from` to `to`, counted from 1 and both included, of a file in a card's end tree, as a card stored before
@@ -578,8 +578,6 @@ pub struct ClaudeWriter {
     openai_url: Mutex<Option<String>>,
     /// The launcher's Windows policy. Tests can construct a writer over injected programs or an HTTP stand-in.
     native_windows: bool,
-    /// The effort of a PR brief's and a part catch-up's calls, read as each call starts; empty: `claude`'s own (#450).
-    brief_effort: Option<Arc<dyn Fn() -> String + Send + Sync>>,
 }
 
 /// The Test's one tiny call.
@@ -674,16 +672,6 @@ impl ClaudeWriter {
             api_url: http_writer::ANTHROPIC_URL.into(),
             openai_url: Mutex::new(None),
             native_windows: false,
-            brief_effort: None,
-        }
-    }
-
-    /// The writer whose PR brief and part catch-up writer and retry calls run at the effort `effort` gives as each starts
-    /// (#450); empty, or without it, `claude`'s own. The claim check, pre-flight and a law draft always run at `claude`'s own.
-    pub fn with_brief_effort(self, effort: impl Fn() -> String + Send + Sync + 'static) -> Self {
-        Self {
-            brief_effort: Some(Arc::new(effort)),
-            ..self
         }
     }
 
@@ -747,10 +735,14 @@ impl ClaudeWriter {
         self
     }
 
-    /// Whether lookup found `claude`, which PR briefs need whatever writer writes summaries (spec #320).
-    /// `find_claude` keeps the bare name when it finds no path.
+    /// Whether lookup found `claude`.
     pub fn claude_found(&self) -> bool {
-        self.program_of(WriterKind::Claude).0.is_absolute()
+        self.found(WriterKind::Claude)
+    }
+
+    /// Whether lookup found writer `kind`'s program: it keeps the bare name when it finds no path. No HTTP writer has one.
+    pub fn found(&self, kind: WriterKind) -> bool {
+        !kind.http() && self.program_of(kind).0.is_absolute()
     }
 
     /// The program that writes now.
@@ -987,13 +979,13 @@ impl ClaudeWriter {
     /// `summaries.writer` says (danielrispler/plotkeeper#334, port decision Q4). One line for the log when the call failed.
     pub(crate) fn brief_stdout(
         &self,
-        model: &str,
+        (model, effort): (&str, &str),
         kind: pr_brief::CallKind,
         facts: Option<&str>,
         prompt: &str,
     ) -> Result<Written, CallError> {
         let timeout = self.timeout.unwrap_or(WriterKind::Claude.timeout());
-        let (run, removed) = self.brief_command_as("json", model, kind, facts, prompt)?;
+        let (run, removed) = self.brief_command_as("json", (model, effort), kind, facts, prompt)?;
         log_removed(&removed);
         let text = self.call(timeout, run, false)?.text;
         Ok(Written { text, removed })
@@ -1002,7 +994,7 @@ impl ClaudeWriter {
     /// `brief_stdout` of a write's first call, telling `heard` the reply's text so far as it comes: the same envelope in the end.
     pub(crate) fn brief_heard(
         &self,
-        model: &str,
+        (model, effort): (&str, &str),
         facts: &str,
         prompt: &str,
         heard: &mut dyn FnMut(&str),
@@ -1011,7 +1003,7 @@ impl ClaudeWriter {
         let mut streamed = pr_brief::Streamed::default();
         let kind = pr_brief::CallKind::Write;
         let (run, removed) =
-            self.brief_command_as("stream-json", model, kind, Some(facts), prompt)?;
+            self.brief_command_as("stream-json", (model, effort), kind, Some(facts), prompt)?;
         log_removed(&removed);
         let reply = self.call_running(
             WriterKind::Claude,
@@ -1041,26 +1033,26 @@ impl ClaudeWriter {
     /// `brief_command` of a write's first call, printing its reply as it is written.
     pub fn heard_command(
         &self,
-        model: &str,
+        (model, effort): (&str, &str),
         facts: &str,
         prompt: &str,
     ) -> Result<(Command, String), CheckFailed> {
         let kind = pr_brief::CallKind::Write;
-        self.brief_command_as("stream-json", model, kind, Some(facts), prompt)
+        self.brief_command_as("stream-json", (model, effort), kind, Some(facts), prompt)
             .map(|(run, _)| run)
     }
 
     /// The `claude -p --output-format json` run of a PR brief's call of kind `kind` at `model` on `prompt`, with `facts` appended to
-    /// the system prompt, and its standard input. A write's and a retry's call runs at the brief effort; a claim check's and
-    /// a plain call's (pre-flight, a law draft) at `claude`'s own (#450).
+    /// the system prompt, and its standard input. A write's and a retry's call runs at `effort`; a claim check's and
+    /// a plain call's (pre-flight, a law draft) at `claude`'s own, as does every call when `effort` is empty (#450).
     pub fn brief_command(
         &self,
-        model: &str,
+        (model, effort): (&str, &str),
         kind: pr_brief::CallKind,
         facts: Option<&str>,
         prompt: &str,
     ) -> Result<(Command, String), CheckFailed> {
-        self.brief_command_as("json", model, kind, facts, prompt)
+        self.brief_command_as("json", (model, effort), kind, facts, prompt)
             .map(|(run, _)| run)
     }
 
@@ -1068,7 +1060,7 @@ impl ClaudeWriter {
     fn brief_command_as(
         &self,
         format: &str,
-        model: &str,
+        (model, effort): (&str, &str),
         kind: pr_brief::CallKind,
         facts: Option<&str>,
         prompt: &str,
@@ -1077,7 +1069,7 @@ impl ClaudeWriter {
             user: prompt.into(),
             model: Some(model.into()),
             effort: match kind {
-                pr_brief::CallKind::Write => self.brief_effort.as_ref().map(|effort| effort()),
+                pr_brief::CallKind::Write => Some(effort.into()),
                 pr_brief::CallKind::Check | pr_brief::CallKind::Plain => None,
             },
             timeout: self.timeout.unwrap_or(WriterKind::Claude.timeout()),
@@ -1099,6 +1091,35 @@ impl ClaudeWriter {
             add_up(&mut removed, facts.removed());
         }
         Ok(((command, stdin), removed))
+    }
+
+    /// What writer `kind`, not Claude, replied to an explanation's call at `model` and `effort`, with `facts` as its system text.
+    /// It tells no notice, which speaks of summaries.
+    pub(crate) fn brief_from(
+        &self,
+        kind: WriterKind,
+        model: &str,
+        effort: &str,
+        facts: Option<&str>,
+        prompt: &str,
+    ) -> Result<WriterReply, CallError> {
+        // A summary would run on the writer's cheapest model instead.
+        if !kind.briefs_with(model) {
+            let program = kind.program();
+            return Err(
+                format!("`{program}` writes no explanations with the model {model:?}").into(),
+            );
+        }
+        let request = WriterRequest {
+            system: facts.map(Into::into),
+            user: prompt.into(),
+            model: Some(model.into()),
+            effort: Some(effort.into()),
+            // Claude's 5 minutes, which the trial gave every writer: an explanation is longer than a summary.
+            timeout: self.timeout.unwrap_or(WriterKind::Claude.timeout()),
+            ..WriterRequest::default()
+        };
+        Ok(self.reply(kind, request.clear()?, false)?)
     }
 
     /// The contract's one call: `request` made and its reply read, or why not.

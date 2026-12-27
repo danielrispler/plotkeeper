@@ -4,7 +4,7 @@ Last updated: 26 December 2026
 
 plotkeeper runs on your computer. It has no account, no telemetry, no analytics, no crash reports and no update check, and the project runs no server that receives your data.
 
-It does send some of your work to other companies: the AI provider that writes its texts, and GitHub. **PR briefs and map text reviews send code to the provider behind Claude Code. They are off until you press for one PR or turn them on for a project.** This page lists everything that is sent, and when.
+It does send some of your work to other companies: the AI provider that writes its texts, and GitHub. **PR briefs send code to the provider of the program you picked for them, Claude Code or Codex. Map text reviews send code to the provider behind Claude Code. Both are off until you press for one PR or turn them on for a project.** This page lists everything that is sent, and when.
 
 ## What stays on your computer
 
@@ -38,7 +38,7 @@ For all of these but an API key, plotkeeper runs the provider's own command on y
 
 ### Off until you turn it on
 
-PR briefs and map text reviews start on their own only in a project you turned on, while plotkeeper runs, when the `claude` command is installed. They use Claude Code whatever writer you pick, and they need a project with a system map. You answer for each project: the PR panel asks on an open PR, and Settings has the switch.
+PR briefs and map text reviews start on their own only in a project you turned on, while plotkeeper runs. They need a project with a system map. PR briefs, and the catch-ups, merged PRs' stories, pre-flights and law sentences you press for, use the program picked under "PR explanations and Catch up" in Settings: `claude` unless you pick `codex`. When that program is not installed, nothing is sent, and plotkeeper never switches to the other by itself. After you pick another program, the projects you turned on use it too. Map text reviews always use `claude`, and do not start without it. You answer for each project: the PR panel asks on an open PR, and Settings has the switch.
 
 - **PR briefs.** In a project you turned on, when a pull request is open and not a draft, whoever wrote it. Sent: its title and description, the issue it closes, its check results, the system map, and up to 64 KB of the diff. The PRs already open when you turn a project on are not sent until you open or press for one, or it gets a new push. Of the PRs already open when plotkeeper starts, it sends only those whose last commit is under 2 hours old, at most 3 in each project; the others wait until you open them. A new push to the PR can send it again.
 - **Map text reviews.** After a brief of your own PR, in a project you turned on, when that PR changes map text. Claude Code gets a copy of the project's files at that PR, with tools that can only read and search files. One case starts without the switch: the review of a PR that you opened with Draft laws or Keep.
@@ -47,7 +47,7 @@ If your `settings.json` already has `prBriefs.auto` set to `true`, every project
 
 - **Turn summaries and the other session texts.** On a new install these stay off until you pick a writer in Settings and its Test passes. They are already on if you used a version from before that Test, or if `settings.json` names a writer. Once on, they are written at the end of each turn, when a session starts, and for a finished subagent when you open it. Sent: your prompts, the agent's replies and questions, your answers, a subagent's task and result, file names and line counts, check commands and their results, parts of the diff, the session's folder, and names from your map.
 
-The writer you pick decides who gets them:
+The writer you pick decides who gets them, and the one you pick for PR explanations decides who gets those:
 
 | Writer | Sent to |
 | --- | --- |

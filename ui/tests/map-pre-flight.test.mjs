@@ -2,7 +2,8 @@
 // with their laws on trust, fog and staleness, the brief's expected-against-touched line, and no single-key shortcut while typing in its field.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeDocument } from "./dom.mjs";
+import { writtenBy } from "./brief-writers.mjs";
+import { fakeDocument, tauri } from "./dom.mjs";
 
 globalThis.document = fakeDocument();
 const { expectedLine, issuesOf, paintPreFlight, preFlightNodes, preFlightRows, settle } = await import("../../dist/map-pre-flight.js");
@@ -53,6 +54,32 @@ test("the predicted parts show with their laws on trust, their fog and their sta
 test("a failed prediction shows the hand picker with why; a prediction frames its parts", async () => {
   assert.deepEqual(await settle(Promise.reject("the writer named no part on the map")), { kind: "pick", why: "the writer named no part on the map" });
   assert.deepEqual(await settle(Promise.resolve(pre())), { kind: "result", pre: pre() });
+});
+
+test("a press of Predict or of Add a new law names the writer its button named, though another was picked since it was drawn", async () => {
+  const { briefWriters, namedWriter, startBriefWriter } = await import("../../dist/brief-writer.js");
+  const { guardNodes } = await import("../../dist/patch-review.js");
+  const { hintOf } = await import("../../dist/dom.js");
+  let now = writtenBy("claude");
+  tauri([], () => now);
+  Object.assign(globalThis.window, { addEventListener() {} });
+  const read = async () => {
+    startBriefWriter();
+    await new Promise((done) => setImmediate(done));
+  };
+  await read();
+  const named = [];
+  const press = (/** @type {any} */ who) => named.push(namedWriter(who));
+  const nodes = /** @type {any[]} */ (preFlightNodes({ kind: "start", issues: [{ number: 394, title: "Studio: pre-flight" }] }, doc, state, { ...acts([]), predict: (_issue, _text, who) => press(who) }));
+  const guard = /** @type {any} */ (guardNodes({ back: [], added: [] }, [], /** @type {any} */ ({ add: press })));
+  now = writtenBy("codex");
+  await read();
+  assert.equal(briefWriters()?.by?.kind, "codex");
+  for (const each of [button(nodes, "#394"), button([guard], "Add a new law")]) {
+    assert.match(hintOf(each)?.textContent ?? "", /Sends Claude Code/);
+    each.listeners.click();
+  }
+  assert.deepEqual(named, ["claude", "claude"]);
 });
 
 test("the inputs: an open issue, one or two lines of text, or parts by hand", () => {

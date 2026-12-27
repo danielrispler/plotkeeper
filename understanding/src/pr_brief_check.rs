@@ -190,8 +190,8 @@ pub(crate) fn add_claim_flags(brief: &mut Brief, claims: &[ClaimFlag], skip: &BT
 }
 
 /// The retry's request: the writer's rules, the brief as written, and each flagged item with its flags; the facts go beside it
-/// as the write's shared facts block (#450). `None` when no item is flagged.
-pub fn retry_prompt(facts: &Facts, brief: &Brief) -> Option<String> {
+/// as the write's shared facts block (#450). `coverage` is `prompt`'s. `None` when no item is flagged.
+fn retry_prompt(facts: &Facts, coverage: bool, brief: &Brief) -> Option<String> {
     let flagged: Vec<Value> = items(brief)
         .into_iter()
         .filter(|(_, item)| !flags_of(brief, *item).is_empty())
@@ -214,7 +214,7 @@ pub fn retry_prompt(facts: &Facts, brief: &Brief) -> Option<String> {
     }
     Some(format!(
         "{}\n\nTHE BRIEF AS WRITTEN\n\n{}\n\n{RETRY_INSTRUCTIONS}\nFLAGGED\n\n{}\n",
-        prompt(facts),
+        prompt(facts, coverage),
         serde_json::to_string_pretty(&whole).unwrap_or_default(),
         serde_json::to_string_pretty(&flagged).unwrap_or_default(),
     ))
@@ -364,7 +364,7 @@ pub(crate) fn retry_flagged(
     log: &mut impl FnMut(String),
     stage: &mut impl FnMut(Stage),
 ) -> Result<(), CheckFailed> {
-    let Some(request) = retry_prompt(facts, brief) else {
+    let Some(request) = retry_prompt(facts, writer.asks_coverage(), brief) else {
         return Ok(());
     };
     let flagged = items(brief)

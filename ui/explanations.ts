@@ -75,7 +75,7 @@ export const PR_PANEL = {
   decisions: "Choices made in this PR that you may accept or overturn.",
   also: BRIEF.also,
   files: "Every file this PR changed; each opens in your editor.",
-  writing: "Claude is writing this PR's brief; its chapters show here when it lands. The map stays yours meanwhile.",
+  writing: "This PR's brief is being written; its chapters show here when it lands. The map stays yours meanwhile.",
   failed: "The writer stopped before the brief was stored; the plotkeeper log says why. Try again writes it from the start.",
 } as const;
 

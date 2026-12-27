@@ -534,38 +534,91 @@ fn save_pr_briefs_auto_in(
     })
 }
 
-/// The model of the PR briefs' writer and claim check, `prBriefs.model` (default Opus), read from the file on each call so a saved
-/// change takes effect (danielrispler/plotkeeper#334).
-pub fn pr_briefs_model() -> String {
-    let text = paths().and_then(|[settings, _]| fs::read_to_string(settings).ok());
-    pr_briefs_model_in(&text.unwrap_or_default())
+/// Who writes PR explanations and part catch-ups, and pre-flight and Guard's sentence with them: `prBriefs.writer`, `.model` and
+/// `.effort` (#334, #1774).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BriefChoice {
+    /// `None`: the file names a writer that writes none, or that plotkeeper does not know. Nothing is written then, by any other.
+    pub writer: Option<WriterKind>,
+    pub model: String,
+    /// Empty: the model's own. For Claude it is the writer's and the retry's; the claim check runs at `claude`'s own.
+    pub effort: String,
 }
 
-fn pr_briefs_model_in(text: &str) -> String {
+/// The choice, read from the file on each call, so a saved change counts from the next write.
+pub fn brief_choice() -> BriefChoice {
+    let text = paths().and_then(|[settings, _]| fs::read_to_string(settings).ok());
+    brief_choice_in(&text.unwrap_or_default())
+}
+
+fn brief_choice_in(text: &str) -> BriefChoice {
     let json: serde_json::Value = serde_json::from_str(&plain_json(text)).unwrap_or_default();
-    match json["prBriefs"]["model"].as_str() {
-        Some(model) if !model.trim().is_empty() => model.trim().to_string(),
-        _ => studio_understanding::pr_brief::DEFAULT_MODEL.to_string(),
+    let briefs = &json["prBriefs"];
+    let writer = match &briefs["writer"] {
+        serde_json::Value::Null => Some(WriterKind::Claude),
+        named => serde_json::from_value(named.clone()).ok(),
+    }
+    .filter(|kind: &WriterKind| !kind.brief_models().is_empty());
+    let kind = writer.unwrap_or_default();
+    let models = kind.brief_models();
+    let model = match briefs["model"].as_str().map(str::trim) {
+        Some(model) if !model.is_empty() => model,
+        _ => models[0].model,
+    };
+    let effort = match briefs["effort"].as_str().map(str::trim) {
+        // Another writer has the one effort its trial ran at (#1675).
+        _ if kind != WriterKind::Claude => models[0].effort,
+        Some("default") => "",
+        Some(effort) if kind.efforts().contains(&effort) => effort,
+        // Claude's `low` was measured for every model of it (#450, `docs/studio/behaviour/pr-briefs.md`).
+        _ => models[0].effort,
+    };
+    BriefChoice {
+        writer,
+        model: model.to_string(),
+        effort: effort.to_string(),
     }
 }
 
-const PR_BRIEFS_EFFORT: &str = "low";
-
-/// The effort of the PR briefs' and part catch-ups' writer and retry calls, `prBriefs.effort`, read on each call: `low` by
-/// default, kept by #450's measurement (`docs/studio/behaviour/pr-briefs.md`); `default` or empty gives `claude`'s own (no
-/// `--effort`); a value `claude` does not take reads as the default. The claim check always runs at `claude`'s own.
-pub fn pr_briefs_effort() -> String {
-    let text = paths().and_then(|[settings, _]| fs::read_to_string(settings).ok());
-    pr_briefs_effort_in(&text.unwrap_or_default())
+/// Saves who writes PR explanations, one of `WriterKind::brief_models`, with its effort. `expected` is the text the page last read.
+/// Returns the new text.
+pub fn save_brief_writer(
+    expected: Option<String>,
+    writer: WriterKind,
+    model: &str,
+) -> Result<String, String> {
+    let [settings, _] = paths().ok_or("no home folder")?;
+    let _one_at_a_time = WRITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    save_brief_writer_in(&settings, expected.as_deref(), writer, model)
 }
 
-fn pr_briefs_effort_in(text: &str) -> String {
-    let json: serde_json::Value = serde_json::from_str(&plain_json(text)).unwrap_or_default();
-    match json["prBriefs"]["effort"].as_str().map(str::trim) {
-        Some("default") => String::new(),
-        Some(effort) if WriterKind::Claude.efforts().contains(&effort) => effort.to_string(),
-        _ => PR_BRIEFS_EFFORT.to_string(),
-    }
+fn save_brief_writer_in(
+    settings: &Path,
+    expected: Option<&str>,
+    writer: WriterKind,
+    model: &str,
+) -> Result<String, String> {
+    let picked = writer.brief_models().iter().find(|m| m.model == model);
+    let picked = picked.ok_or_else(|| {
+        format!(
+            "{} does not write PR explanations with the model {model:?}",
+            writer.agent()
+        )
+    })?;
+    // The three in one write, so no reader finds a writer with another's model.
+    rewrite_in(settings, expected, |now| {
+        [
+            ("writer", serde_json::json!(writer)),
+            ("model", picked.model.into()),
+            ("effort", picked.effort.into()),
+        ]
+        .into_iter()
+        .try_fold(now.to_string(), |text, (leaf, value)| {
+            edit_text(&text, &["prBriefs", leaf].map(String::from), Some(&value))
+        })
+    })
 }
 
 /// What a background run reads from `settings.json` (spec danielrispler/plotkeeper#378): the harness and model of

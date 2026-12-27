@@ -11,7 +11,7 @@ use studio_understanding::{
 
 /// What writes and keeps the briefs: the writer, the model of the "PR briefs" setting and the store.
 pub struct Writing<'a> {
-    /// None without `claude`, and in a lookup of a project that is not "on" (#1486): a short brief, made by code, is still stored, and
+    /// None without the chosen program, and in a lookup of a project that is not "on" (#1486): a short brief, made by code, is still stored, and
     /// a brief that needs the writer is not written.
     pub writer: Option<&'a dyn BriefWriter>,
     pub model: &'a str,
@@ -109,7 +109,7 @@ pub fn write_brief(
 ) -> Result<StoredBrief, CallError> {
     let writer = with
         .writer
-        .ok_or("no writer: plotkeeper found no `claude` to ask")?;
+        .ok_or("no writer: the program that writes them was not found")?;
     write_pr_brief(writer, with.model, source, with.store, log)
 }
 

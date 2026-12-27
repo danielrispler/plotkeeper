@@ -1,15 +1,16 @@
 // The PR panel's sections (spec #957, ticket #961), as pure logic: what `pr-panel.ts` draws in the left panel for one PR, from `pr_panel`'s
 // answer, the stored brief (`pr_brief_stored`, read without writing) and its Ratify rows (`pr_ratify`). The panel draws what this returns
 // and holds no logic of its own. While an open PR has no current story, Chapters asks before a model reads it, or offers the button alone,
-// by the project's answer (`ask`, spec #1485), or says why there is none (`wait`, #962): being written, needing `claude`, or nothing to
+// by the project's answer (`ask`, spec #1485), or says why there is none (`wait`, #962): being written, needing its writer, or nothing to
 // tell; a stale brief's chapters stay readable (`pr-panel.ts` plays them as stored). Map changes and a decision play the Ratify step alone (#963),
 // offered while it has something to show.
 
+import { canWrite, needsLine, sendsLine } from "./brief-writer-model.js";
 import { type AlsoRow, alsoRows, commitOnlyLine, RATIFY_ALONE } from "./map-brief-model.js";
 import { counted } from "./map-model.js";
 import { NOT_SENT, removedLine } from "./words.js";
 import { briefRatify, type LawsInUse, statusWords, stillTrueRows } from "./ratify.js";
-import type { BriefInfo, BriefView, Figure, MapReview, MapState, PastGh, PastReason, PrPanel, RatifyRow, ReadyPr } from "./types.js";
+import type { BriefInfo, BriefView, BriefWriters, Figure, MapReview, MapState, PastGh, PastReason, PrPanel, RatifyRow, ReadyPr } from "./types.js";
 
 export type Consent = MapState["pr_consent"];
 /**
@@ -19,24 +20,23 @@ export type Consent = MapState["pr_consent"];
 export type PrPlaying = { chapter: number; since: boolean } | null;
 /**
  * `review`: the PR's Map text review (`pr_map_review`), null when its head changed no map text; `info`: the ready PR's brief info in the
- * map's state, null once merged or gone; `briefs`: whether `claude` writes briefs; `consent`: the project's answer to automatic briefs;
+ * map's state, null once merged or gone; `who`: who writes briefs (#1774); `consent`: the project's answer to automatic briefs;
  * `asking`: the panel asked for a write that the map's state does not show yet; `map`: the live map's state, null with none drawn, which says
  * whether Guard with a law shows (`shownGuard`).
  */
 export type PrPanelInput = {
-  panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] | null; review: MapReview | null; playing: PrPlaying; nameOf: (id: string) => string; info: BriefInfo | null; briefs: boolean; consent: Consent; asking: boolean; gh?: PastGh | "failed" | null; map: LawsInUse | null;
+  panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] | null; review: MapReview | null; playing: PrPlaying; nameOf: (id: string) => string; info: BriefInfo | null; who: BriefWriters | null; consent: Consent; asking: boolean; gh?: PastGh | "failed" | null; map: LawsInUse | null;
 };
 /** What a press uses and takes, for the line under its button. */
-export type Cost = { figure: Figure; ms: number | null };
+export type Cost = { figure: Figure | null; ms: number | null };
 // What a press sends, and to whom. With no text of the PR from `gh`, a merged PR's story is told from its commit.
-const sends = (what: string) => `Sends Claude Code ${what}, up to 64 KB of its diff, and your map. They go to the provider your Claude Code uses, normally Anthropic.`;
-const SENDS_PR = sends("the PR's description, linked issue and check results");
-const SENDS_COMMIT = sends("the commit's message");
+const PR_TEXT = "the PR's description, linked issue and check results";
+const COMMIT_TEXT = "the commit's message";
 /**
  * Why there is no current brief to read: `writing` shows the waiting card, its words the stage; `behind` marks a stale brief that cannot be
- * rewritten without `claude`; `needs-claude` and `none` say why there is none. Null with a current brief, and while the panel asks (`PrAsk`).
+ * rewritten without its writer; `needs-writer` and `none` say why there is none. Null with a current brief, and while the panel asks (`PrAsk`).
  */
-type PrWait = { kind: "writing" | "behind" | "needs-claude" | "none"; line: string } | null;
+type PrWait = { kind: "writing" | "behind" | "needs-writer" | "none"; line: string } | null;
 
 /**
  * The block of an open PR with no current story (spec #1485, "The question"): its first button, `label`, with what a press uses and
@@ -55,8 +55,7 @@ type PrStory =
   | { kind: "writing"; line: string }
   | { kind: "failed"; line: string; why: string | null; cost: Cost | null; sent: string | null }
   | null;
-const WHY: Record<PastReason, string> = {
-  "no-claude": "Stories need Claude Code",
+const WHY: Record<Exclude<PastReason, "no-writer">, string> = {
   "no-part": "None of its files belong to a part on today's map",
   untracked: "It changed nothing you track",
   "map-only": "Only the map changed, see Map changes",
@@ -64,13 +63,13 @@ const WHY: Record<PastReason, string> = {
 };
 const GH_NOTE = { missing: "From the commit and diff only: gh isn't installed", installed: "From the commit and diff only: gh isn't signed in" };
 
-function storyOf(panel: PrPanel, brief: BriefView | null, asking: boolean, gh: PrPanelInput["gh"]): PrStory {
+function storyOf({ panel, brief, asking, gh = null, who }: PrPanelInput): PrStory {
   const past = panel.past;
   if (!panel.merged || !past) return null;
   if (past.state === "writing") return { kind: "writing", line: past.stage.kind === "checking" ? "Checking claims…" : past.stage.kind === "fixing" ? `Fixing ${past.stage.claims} ${past.stage.claims === 1 ? "problem" : "problems"}…` : "Writing the story…" };
   if (asking) return { kind: "writing", line: "Writing the story…" };
-  const why = past.reason && WHY[past.reason];
-  const price = why ? { cost: null, sent: null } : { cost: { figure: past.estimate, ms: past.median_ms }, sent: gh === "missing" || gh === "installed" ? SENDS_COMMIT : SENDS_PR };
+  const why = past.reason === "no-writer" ? (needsLine(who, "Stories") ?? "Stories need another writer") : past.reason && WHY[past.reason];
+  const price = why ? { cost: null, sent: null } : { cost: { figure: past.estimate, ms: past.median_ms }, sent: sendsLine(who, gh === "missing" || gh === "installed" ? COMMIT_TEXT : PR_TEXT) };
   if (past.state === "failed") return { kind: "failed", line: past.not_sent ? NOT_SENT : "The story could not be written.", why, ...price };
   if (past.state === "stored") return past.rewrite_with_gh && gh === "account" ? { kind: "button", label: "Write it again with the PR's description", why, note: null, again: true, ...price } : null;
   // A short brief, which code wrote while the PR was open, stays to be read beside the button.
@@ -124,27 +123,27 @@ export function briefInfoOf(ready: ReadyPr[], number: number): BriefInfo | null 
 }
 
 /**
- * Whether `brief` only stands in for the PR's story: the short brief code makes of a PR that loosens a law, which `claude` can still tell
+ * Whether `brief` only stands in for the PR's story: the short brief code makes of a PR that loosens a law, which its writer can still tell
  * (`is_story`, `server/src/pr_briefs/write.rs`).
  */
 export const standsIn = (brief: BriefView | null, briefs: boolean): boolean => briefs && !!brief?.brief.short && !!brief.brief.loosenings?.length;
 
-// An open PR `claude` could tell and that has no current story: none stored, a failed write, a stale brief or a stand-in.
+// An open PR its writer could tell and that has no current story: none stored, a failed write, a stale brief or a stand-in.
 const untold = (info: BriefInfo | null, briefs: boolean, brief: BriefView | null): boolean =>
   briefs && !!info && !info.quiet && ((info.chapters.length === 0 && !brief) || info.stale || !!info.failed || standsIn(brief, briefs));
 
-/** Opening the panel writes the brief of a project that is "on": an open PR's with no current story, with `claude` to write it. */
+/** Opening the panel writes the brief of a project that is "on": an open PR's with no current story, with its writer there. */
 export const writesOnOpen = (info: BriefInfo | null, briefs: boolean, consent: Consent, brief: BriefView | null): boolean =>
   consent === "on" && untold(info, briefs, brief) && !info?.writing;
 
 /** Whether a PR's brief is said to be being written: without "on", only when a person asked for it (spec #1485). */
 export const saysWriting = (info: BriefInfo | null | undefined, consent: Consent): boolean => !!info?.writing && (consent === "on" || !!info.asked);
 
-const isWriting = ({ info, briefs, consent, asking }: PrPanelInput): boolean => briefs && (asking || saysWriting(info, consent));
+const isWriting = ({ info, who, consent, asking }: PrPanelInput): boolean => canWrite(who) && (asking || saysWriting(info, consent));
 
 function askOf(input: PrPanelInput): PrAsk {
-  const { panel, brief, info, briefs, consent } = input;
-  if (isWriting(input) || !untold(info, briefs, brief)) return null;
+  const { panel, brief, info, who, consent } = input;
+  if (isWriting(input) || !untold(info, canWrite(who), brief)) return null;
   const stale = !!brief && !!info?.stale;
   const failed = !!info?.failed;
   const why = info?.not_sent
@@ -152,26 +151,27 @@ function askOf(input: PrPanelInput): PrAsk {
     : stale ? "The brief could not be written for the newest push; the one below is of an older push." : "The brief could not be written.";
   const lead = failed ? why : stale ? "This brief is of an older push." : null;
   const cost = panel.usage ? { figure: panel.usage.estimate, ms: panel.usage.median_ms } : null;
-  return { question: consent === "ask", lead, failed, label: failed ? "Try again" : stale ? "Explain it again" : "Explain this PR", cost, sent: SENDS_PR };
+  return { question: consent === "ask", lead, failed, label: failed ? "Try again" : stale ? "Explain it again" : "Explain this PR", cost, sent: sendsLine(who, PR_TEXT) };
 }
 
 function waitOf(input: PrPanelInput): PrWait {
-  const { info, briefs, brief } = input;
+  const { info, who, brief } = input;
   const stale = !!brief && !!info?.stale;
   if (isWriting(input)) return { kind: "writing", line: stale ? "Writing the brief again for the newest push…" : "Writing the brief…" };
-  if (untold(info, briefs, brief)) return null;
+  if (untold(info, canWrite(who), brief)) return null;
+  const needs = needsLine(who, "PR explanations");
   if (stale && info?.quiet) return { kind: "none", line: "Nothing you track changed in this PR as of the newest push. The brief below is of an older push." };
-  if (stale) return { kind: "behind", line: "This brief is of an older push; PR briefs need Claude to write it again." };
+  if (stale) return { kind: "behind", line: ["This brief is of an older push.", needs].filter(Boolean).join(" ") };
   if (brief) return null;
   if (info?.quiet) return { kind: "none", line: "Nothing you track changed in this PR, so it has no brief." };
-  if (info && !briefs) return { kind: "needs-claude", line: "PR briefs need Claude: they are written by `claude`, which was not found." };
+  if (info && needs) return { kind: "needs-writer", line: needs };
   return { kind: "none", line: "No brief is stored for this PR" };
 }
 
 export function prPanelView(input: PrPanelInput): PrPanelView {
-  const { panel, brief, rows, review, playing, nameOf, asking, gh = null, map } = input;
+  const { panel, brief, rows, review, playing, nameOf, map } = input;
   const commitOnly = brief?.brief.partial_facts?.commit_only;
-  const story = storyOf(panel, brief, asking, gh);
+  const story = storyOf(input);
   const header = { number: panel.number, title: panel.title, line: panel.merged ? `merged · ${short(panel.head)}` : `${panel.branch ?? ""} · head ${short(panel.head)}`, merged: panel.merged, note: commitOnly ? commitOnlyLine(commitOnly, panel.number) : null };
   const whatsNew = panel.since_chapters.map((title, index) => ({ index, title, playing: !!playing?.since && playing.chapter === index }));
   // Reads count at the stored brief's head only: `pr_panel` keeps them for the latest stored brief, the one read here.

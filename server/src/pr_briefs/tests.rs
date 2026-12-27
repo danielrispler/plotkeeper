@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, path::Path, sync::Mutex};
 use studio_understanding::pr_brief::{BriefReply, CallUsage, PrMeta};
 use studio_understanding::pr_brief::{BriefStore, BriefWriter, PrSource, StoredBrief, past_meta};
 use studio_understanding::pr_brief::{ImportSite, LinkEvidence};
-use studio_understanding::{CallError, CheckFailed, Fault, fail_check_on};
+use studio_understanding::{CallError, CheckFailed, Fault, WriterKind, fail_check_on};
 
 const MAP: &str = r#"{ "version": 1,
   "parts": [{ "id": "alpha", "name": "Alpha", "caption": "c", "description": "d", "tier": "core", "paths": ["alpha/"] }],
@@ -672,7 +672,7 @@ fn opening_a_pr_to_write_returns_at_once_and_the_pr_stays_claimed_until_the_writ
     let (returned_tx, returned_rx) = channel();
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            let opened = briefs.open_in_background("/p", 7, false, move |claim| {
+            let opened = briefs.open_in_background("/p", 7, None, move |claim| {
                 // A closed channel or a timeout both mean carry on.
                 release_rx.recv_timeout(Duration::from_secs(10)).ok();
                 drop(claim);
@@ -692,7 +692,7 @@ fn opening_a_pr_to_write_returns_at_once_and_the_pr_stays_claimed_until_the_writ
         );
         // A second open meanwhile is told it is being written, and starts nothing.
         assert!(matches!(
-            briefs.open_in_background("/p", 7, false, |_| panic!("a second write")),
+            briefs.open_in_background("/p", 7, None, |_| panic!("a second write")),
             Opened::Writing { writing: true }
         ));
         release_tx.send(()).unwrap();
@@ -718,7 +718,7 @@ fn an_open_marks_its_write_asked_until_it_ends_and_asks_for_a_write_ahead_it_mee
     };
     let (release_tx, release_rx) = channel::<()>();
     let (done_tx, done_rx) = channel();
-    briefs.open_in_background("/p", 7, false, move |claim| {
+    briefs.open_in_background("/p", 7, None, move |claim| {
         release_rx.recv_timeout(Duration::from_secs(10)).ok();
         drop(claim);
         done_tx.send(()).unwrap();
@@ -730,16 +730,16 @@ fn an_open_marks_its_write_asked_until_it_ends_and_asks_for_a_write_ahead_it_mee
     // A write ahead, then Daniel opens the PR: the write is his now.
     let ahead = briefs.claim("/p", 8, true).unwrap();
     assert_eq!(tray(8), Some((true, false)));
-    briefs.open_in_background("/p", 8, false, |_| panic!("a second write"));
+    briefs.open_in_background("/p", 8, None, |_| panic!("a second write"));
     assert_eq!(tray(8), Some((true, true)));
     drop(ahead);
     assert_eq!(tray(8), None);
     // A lookup that may not write says nothing, until Daniel asks for the write.
-    for press in [false, true] {
+    for press in [None, Some(WriterKind::Codex)] {
         let looking = briefs.claim("/p", 9, false).unwrap();
         assert_eq!(tray(9), None);
         briefs.open_in_background("/p", 9, press, |_| panic!("a second write"));
-        assert_eq!(tray(9), Some((true, true)), "a press: {press}");
+        assert_eq!(tray(9), Some((true, true)), "a press: {press:?}");
         drop(looking);
         assert_eq!(tray(9), None);
     }
@@ -775,13 +775,16 @@ fn a_lookup_that_writes_nothing_while_an_open_waits_on_it_starts_the_opens_write
         let briefs = PrBriefs::new(None);
         let claim = briefs.claim("/p", 7, true).unwrap();
         for press in opens {
-            briefs.open_in_background("/p", 7, *press, |_| panic!("a second write"));
+            briefs.open_in_background("/p", 7, press.then_some(WriterKind::Codex), |_| {
+                panic!("a second write")
+            });
         }
         let (opened, landed) = (Cell::new(None), Cell::new(false));
         end_lookup(
             claim,
             did,
-            |press| opened.set(Some(press)),
+            // The press made again still names the writer it named.
+            |press| opened.set(Some(press == Some(WriterKind::Codex))),
             || landed.set(true),
         );
         assert_eq!(
@@ -794,6 +797,15 @@ fn a_lookup_that_writes_nothing_while_an_open_waits_on_it_starts_the_opens_write
             "{did:?}: the claim ended"
         );
     }
+    // Of two presses that named different writers, the last one's words count.
+    let briefs = PrBriefs::new(None);
+    let claim = briefs.claim("/p", 7, true).unwrap();
+    for named in [WriterKind::Claude, WriterKind::Codex] {
+        briefs.open_in_background("/p", 7, Some(named), |_| panic!("a second write"));
+    }
+    let again = Cell::new(None);
+    end_lookup(claim, Did::Kept, |press| again.set(press), || {});
+    assert_eq!(again.get(), Some(WriterKind::Codex));
 }
 
 #[test]
@@ -976,7 +988,7 @@ fn tray_of(
     let _claim = match running {
         Running::Nothing => None,
         Running::Ahead => briefs.claim("/p", 7, true),
-        Running::Asked => briefs.claim_asked("/p", 7, false),
+        Running::Asked => briefs.claim_asked("/p", 7, None),
     };
     let mut tray = [ready_pr(7, head)];
     briefs.annotate_with("/p", &store, Some(&user), &mut tray);
@@ -3443,6 +3455,136 @@ pub(crate) fn story_app() -> crate::App {
     app
 }
 
+/// Who writes is the settings' choice at the start of each write: a missing program is named, and the installed one never steps in.
+#[test]
+fn the_chosen_writer_writes_and_a_missing_one_is_named_and_never_replaced() {
+    use studio_test_support::{Behaviour, calls, fake};
+    use studio_understanding::{ClaudeWriter, pr_brief::CallKind};
+    crate::isolated_home::set();
+    let [settings, _] = crate::settings::paths().unwrap();
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    // On native Windows only the native build counts.
+    let install = |name: &str| match name {
+        "Claude Code" if cfg!(windows) => "Install Claude Code's native build (claude.exe).",
+        _ => "Install it, then restart plotkeeper.",
+    };
+    let missing = |name: &str| Some(format!("{name}, which was not found. {}", install(name)));
+    let codex = r#""writer": "codex""#;
+    // (claude found, codex found, the settings, the model that writes, what writing needs)
+    let (low, medium) = ("--effort low", "model_reasoning_effort=\"medium\"");
+    for (claude, has_codex, briefs, model, needs) in [
+        (true, false, "", Some("opus"), None),
+        (true, true, "", Some("opus"), None),
+        (true, true, r#""model": "sonnet""#, Some("sonnet"), None),
+        (false, true, "", None, missing("Claude Code")),
+        (false, true, codex, Some("gpt-6.2-sol"), None),
+        (true, false, codex, None, missing("Codex")),
+        (
+            true,
+            true,
+            r#""writer": "codex", "model": "opus""#,
+            None,
+            Some("another `prBriefs.model` in settings.json, as Codex does not write them with \"opus\".".into()),
+        ),
+        (
+            true,
+            true,
+            r#""writer": "agy""#,
+            None,
+            Some("another `prBriefs.writer` in settings.json, as this one does not write them.".into()),
+        ),
+    ] {
+        std::fs::write(&settings, format!(r#"{{ "prBriefs": {{ {briefs} }} }}"#)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let folder = || dir.path().to_path_buf();
+        let program = |found: bool, name: &str| {
+            let says = Behaviour {
+                stdout: concat!(
+                    r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#,
+                    "\n",
+                    r#"{"type":"turn.completed","usage":{}}"#
+                )
+                .into(),
+                record: true,
+                ..Default::default()
+            };
+            if found {
+                fake(dir.path(), name, &says)
+            } else {
+                name.into()
+            }
+        };
+        let (claude_program, codex_program) = (program(claude, "claude"), program(has_codex, "codex"));
+        let programs = ClaudeWriter::new(claude_program.clone(), folder())
+            .with_codex(codex_program.clone(), folder());
+        let queue = PrBriefs::of(std::sync::Arc::new(programs));
+        let row = format!("{claude} {has_codex} {briefs}");
+        let chosen = queue.chosen();
+        assert_eq!(chosen.as_ref().ok().map(|c| c.model.as_str()), model, "{row}");
+        if let Ok(chosen) = &chosen {
+            // The program the settings name is the one that runs, at that choice's effort, and a press that named the other gets nothing.
+            let codexs = briefs.contains("codex");
+            let (named, other, ran, idle, effort) = if codexs {
+                (WriterKind::Codex, WriterKind::Claude, &codex_program, &claude_program, medium)
+            } else {
+                (WriterKind::Claude, WriterKind::Codex, &claude_program, &codex_program, low)
+            };
+            chosen
+                .writer
+                .write_with_facts(&chosen.model, CallKind::Write, "facts", "prompt")
+                .unwrap();
+            let args = calls(ran)[0].args.join(" ");
+            assert!(args.contains(effort) && args.contains(&chosen.model), "{row}: {args}");
+            assert!(!idle.is_absolute() || calls(idle).is_empty(), "{row}");
+            assert_eq!(queue.chosen_as(named).unwrap().kind, named, "{row}");
+            let refused = queue.chosen_as(other).err().unwrap();
+            let said = format!("another press: {} writes explanations now, not {}.", named.agent(), other.agent());
+            assert_eq!(refused, said, "{row}");
+        }
+        assert_eq!(chosen.err(), needs, "{row}");
+        assert_eq!(queue.writes(), needs.is_none(), "{row}");
+        let page = queue.writers();
+        assert_eq!(page.needs, needs, "{row}");
+        let listed: Vec<_> = (page.choices.iter())
+            .map(|c| (c.kind, c.provider, c.model.as_str(), c.found))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (WriterKind::Claude, "Anthropic", "opus", claude),
+                (WriterKind::Claude, "Anthropic", "sonnet", claude),
+                (WriterKind::Codex, "OpenAI", "gpt-6.2-sol", has_codex),
+            ],
+            "{row}"
+        );
+    }
+}
+
+/// The setting's button saves the program and model it shows, and an explanation by one that tells no cost has no price.
+#[test]
+fn the_page_saves_who_writes_and_codex_has_no_price() {
+    crate::isolated_home::set();
+    let app = std::sync::Arc::new(story_app());
+    let mut text = serde_json::Value::Null;
+    for (writer, model, priced) in [
+        ("codex", "gpt-6.2-sol", false),
+        ("claude", "sonnet", true),
+        ("claude", "opus", true),
+    ] {
+        let [settings, _] = crate::settings::paths().unwrap();
+        if text.is_null() {
+            std::fs::remove_file(settings).ok();
+        }
+        let args = serde_json::json!({ "writer": writer, "model": model, "expected": text });
+        text = crate::api::call(&app, &NoPage, "set_brief_writer", args).unwrap();
+        let choice = crate::settings::brief_choice();
+        assert_eq!(serde_json::json!(choice.writer), writer);
+        assert_eq!(choice.model, model);
+        let (estimate, _) = app.runner.past_story_estimate(&choice);
+        assert_eq!(estimate.is_some(), priced, "{writer}");
+    }
+}
+
 /// The page sends what it played: the story may have been rewritten, or its PR merged, since it opened.
 #[test]
 #[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
@@ -3607,7 +3749,7 @@ fn past_story_offer_counts_placed_and_unowned_files_on_todays_map() {
         (0, 1, 0, "core", json!("no-part")),
         (0, 0, 2, "core", json!("map-only")),
         (0, 0, 0, "core", json!("map-only")),
-        (0, 0, 0, "missing", json!("no-claude")),
+        (0, 0, 0, "missing", json!("no-writer")),
     ] {
         let (dir, project) = repo();
         let at = dir.path();
@@ -4683,6 +4825,36 @@ fn a_merged_pr_with_a_short_brief_alone_is_offered_and_can_be_told() {
         assert_eq!(ask("pr_brief_stored")["brief"]["head"], landed, "{case}");
         assert!(ask("pr_to_try").is_null(), "{case}");
     }
+}
+
+/// Every press names the writer its words named, and sends nothing when another one writes by then; a page from before there was a choice
+/// names none and meant Claude Code.
+#[test]
+fn a_press_that_named_another_writer_sends_nothing() {
+    use serde_json::json;
+    let mut prs = OpenPrs::new(None);
+    prs.app.briefs.gh.set("no-gh".into()).unwrap();
+    prs.push_files(1, &[("alpha/1.rs", &"work\n".repeat(40))]);
+    prs.list();
+    let call = |prs: &OpenPrs, command: &str, writer: Option<&str>, more: serde_json::Value| {
+        let mut args = json!({ "project": prs.repo.path, "number": 1, "writer": writer });
+        let more = more.as_object().unwrap().clone();
+        args.as_object_mut().unwrap().extend(more);
+        crate::api::call(&prs.app, &NoPage, command, args)
+    };
+    let refused = |prs: &OpenPrs, command: &str, more: serde_json::Value| {
+        let told = format!("{:?}", call(prs, command, Some("codex"), more).unwrap_err());
+        let why = "another press: Claude Code writes explanations now, not Codex.";
+        assert!(told.contains(why), "{command}: {told}");
+        assert_eq!(prs.calls(), 0, "{command}");
+    };
+    refused(&prs, "pr_brief", json!({ "full": true, "press": true }));
+    refused(&prs, "pre_flight_predict", json!({ "text": "words" }));
+    refused(&prs, "guard_draft", json!({}));
+    let landed = prs.merge(1);
+    refused(&prs, "write_past_story", json!({ "landed": landed }));
+    let written = call(&prs, "write_past_story", None, json!({ "landed": landed }));
+    assert_eq!(written.unwrap()["kind"], "started");
 }
 
 /// A press on "Explain it again" whose new head changes nothing tracked writes nothing: the tray's info says so, and keeps the older

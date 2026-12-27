@@ -1,8 +1,9 @@
 //! Reading a reply: the writer, its envelope and its usage.
 
 use super::{Brief, cut_to};
-use crate::{CallError, ClaudeWriter, Removed, Written};
+use crate::{CallError, ClaudeWriter, Removed, WriterKind, WriterReply, Written};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 /// What a call cost.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CallUsage {
@@ -45,8 +46,13 @@ pub enum CallKind {
     Plain,
 }
 
-/// What writes a brief: `ClaudeWriter` in the app, a canned reply in a test.
+/// What writes a brief: `BriefsBy` in the app, a canned reply in a test.
 pub trait BriefWriter {
+    /// Whether a brief's rules ask it for coverage first (`prompt`).
+    fn asks_coverage(&self) -> bool {
+        false
+    }
+
     /// The reply to `prompt` at `model`, or one line for the log when the call failed.
     fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError>;
 
@@ -213,9 +219,10 @@ fn read_written(written: Written) -> Result<BriefReply, CallError> {
     })
 }
 
+/// Every call at `claude`'s own effort; `BriefsBy` gives a write its own.
 impl BriefWriter for ClaudeWriter {
     fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError> {
-        read_written(self.brief_stdout(model, CallKind::Plain, None, prompt)?)
+        read_written(self.brief_stdout((model, ""), CallKind::Plain, None, prompt)?)
     }
 
     fn write_with_facts(
@@ -225,7 +232,7 @@ impl BriefWriter for ClaudeWriter {
         facts: &str,
         prompt: &str,
     ) -> Result<BriefReply, CallError> {
-        read_written(self.brief_stdout(model, kind, Some(facts), prompt)?)
+        read_written(self.brief_stdout((model, ""), kind, Some(facts), prompt)?)
     }
 
     fn write_heard(
@@ -235,7 +242,88 @@ impl BriefWriter for ClaudeWriter {
         prompt: &str,
         heard: &mut dyn FnMut(&str),
     ) -> Result<BriefReply, CallError> {
-        read_written(self.brief_heard(model, facts, prompt, heard)?)
+        read_written(self.brief_heard((model, ""), facts, prompt, heard)?)
+    }
+}
+
+/// The briefs' writer for one whole write (#1773): its write, its claim check and its retry run on `kind`, whatever the settings
+/// say meanwhile.
+pub struct BriefsBy {
+    pub writer: Arc<ClaudeWriter>,
+    pub kind: WriterKind,
+    /// Every call's effort, the claim check's too, as in #1675's trial; for Claude the write's and the retry's only (`brief_command`).
+    pub effort: String,
+}
+
+impl BriefsBy {
+    /// What `kind` replied, asked as for a summary, so with its tools off the same way, with `facts` as its system text.
+    fn ask(&self, model: &str, facts: Option<&str>, prompt: &str) -> Result<BriefReply, CallError> {
+        let reply = self
+            .writer
+            .brief_from(self.kind, model, &self.effort, facts, prompt)?;
+        Ok(from_writer(model, reply))
+    }
+}
+
+/// A reply of a writer that is not Claude, at `model`. It gives no cost and no cache counts, so those stay 0.
+fn from_writer(model: &str, reply: WriterReply) -> BriefReply {
+    let tokens = reply.usage.as_ref();
+    BriefReply {
+        usage: CallUsage {
+            model: model.into(),
+            input_tokens: tokens.map_or(0, |t| t.input_tokens),
+            output_tokens: tokens.map_or(0, |t| t.output_tokens),
+            ..CallUsage::default()
+        },
+        text: reply.text,
+        removed: reply.removed,
+    }
+}
+
+impl BriefWriter for BriefsBy {
+    fn asks_coverage(&self) -> bool {
+        self.kind.asks_coverage()
+    }
+
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError> {
+        match self.kind {
+            WriterKind::Claude => self.writer.write(model, prompt),
+            _ => self.ask(model, None, prompt),
+        }
+    }
+
+    fn write_with_facts(
+        &self,
+        model: &str,
+        kind: CallKind,
+        facts: &str,
+        prompt: &str,
+    ) -> Result<BriefReply, CallError> {
+        match self.kind {
+            WriterKind::Claude => read_written(self.writer.brief_stdout(
+                (model, &self.effort),
+                kind,
+                Some(facts),
+                prompt,
+            )?),
+            _ => self.ask(model, Some(facts), prompt),
+        }
+    }
+
+    fn write_heard(
+        &self,
+        model: &str,
+        facts: &str,
+        prompt: &str,
+        heard: &mut dyn FnMut(&str),
+    ) -> Result<BriefReply, CallError> {
+        if self.kind == WriterKind::Claude {
+            let by = (model, self.effort.as_str());
+            return read_written(self.writer.brief_heard(by, facts, prompt, heard)?);
+        }
+        let reply = self.ask(model, Some(facts), prompt)?;
+        heard(&reply.text);
+        Ok(reply)
     }
 }
 

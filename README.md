@@ -10,7 +10,7 @@ npx plotkeeper
 
 Runs locally. Free to explore. You choose when to use an AI model. [See what is sent, and when](docs/privacy.md).
 
-Works with Claude Code, Codex, Antigravity CLI, Cursor, OpenCode, Qwen Code, GitHub Copilot and Cline, on macOS, Linux and Windows (preview). PR explanations need Claude Code.
+Works with Claude Code, Codex, Antigravity CLI, Cursor, OpenCode, Qwen Code, GitHub Copilot and Cline, on macOS, Linux and Windows (preview). PR explanations need Claude Code or Codex.
 
 [Play with it in your browser](https://plotkeeper.dev/play/) · [Watch the film](https://plotkeeper.dev/film/) · [Read the docs](#documentation)
 
@@ -30,7 +30,7 @@ plotkeeper doesn't start or control your agents. Keep using your terminal or edi
 
 ## See what could break
 
-**With Claude Code.** Press "Explain my map" once, then "Explain this PR". You get what the code did before, what it does now and what could break, each with what it rests on.
+**With Claude Code or Codex.** Explain your map once, then press "Explain this PR". You get what the code did before, what it does now and what could break, each with what it rests on.
 
 ![A Could break card on the map: someone away for more than 5 minutes may miss a deletion, with steps to check it](docs/studio/assets/readme/could-break.png)
 
@@ -46,9 +46,9 @@ plotkeeper doesn't start or control your agents. Keep using your terminal or edi
 | --- | --- | --- |
 | Your agents on a map of your code, the files they change, this week's commits | Nothing more | Free |
 | **Explain my map:** every part in plain words, and what you missed | Claude Code, or a prompt for your own agent | $0.37 to $4.62 |
-| **Explain this PR:** before, now and what could break | Claude Code, GitHub's `gh` and an explained map | $0.12 to $0.67 |
+| **Explain this PR:** before, now and what could break | Claude Code or Codex, GitHub's `gh` and an explained map | $0.12 to $0.67 |
 
-Those are API prices from our trials. On a Claude subscription it uses your plan instead. Explaining your map gives Claude Code a copy of the project's files. Explaining a PR sends its description and up to 64 KB of its diff.
+Those are Claude API prices from our trials; a subscription uses your plan instead. Explaining your map gives Claude Code a copy of the project's files. Explaining a PR sends its description and up to 64 KB of its diff.
 
 ## Why I built it
 

@@ -1149,24 +1149,24 @@ pub fn write_part_catch_up(
     let mut draft = first_draft(model, source, &facts, story(&[]));
     told(&draft);
     let asked = Instant::now();
-    let mut reply =
-        writer.write_heard(model, &facts_block(&facts), &prompt(&facts), &mut |text| {
-            let steps = ours(closed_steps(text));
-            let shown = &mut draft.catch_up.brief;
-            if opening.len() + steps.len() > shown.chapters[0].steps.len() {
-                // The code checks put right what they can (an order check's answer), so a step read now is the one stored.
-                let mut read = Brief {
-                    chapters: vec![Chapter {
-                        steps,
-                        ..Chapter::default()
-                    }],
-                    ..Brief::default()
-                };
-                check_catch_up(&mut read, &facts.context);
-                shown.chapters = vec![unflagged(story(&read.chapters[0].steps))];
-                told(&draft);
-            }
-        })?;
+    let rules = prompt(&facts, writer.asks_coverage());
+    let mut reply = writer.write_heard(model, &facts_block(&facts), &rules, &mut |text| {
+        let steps = ours(closed_steps(text));
+        let shown = &mut draft.catch_up.brief;
+        if opening.len() + steps.len() > shown.chapters[0].steps.len() {
+            // The code checks put right what they can (an order check's answer), so a step read now is the one stored.
+            let mut read = Brief {
+                chapters: vec![Chapter {
+                    steps,
+                    ..Chapter::default()
+                }],
+                ..Brief::default()
+            };
+            check_catch_up(&mut read, &facts.context);
+            shown.chapters = vec![unflagged(story(&read.chapters[0].steps))];
+            told(&draft);
+        }
+    })?;
     reply.usage.duration_ms = asked.elapsed().as_millis() as u64;
     reply.usage.role = "writer".into();
     let (mut brief, lines) = read_story(&reply.text)?;

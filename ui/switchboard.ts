@@ -2,8 +2,9 @@
 // snippet for Claude Code. plotkeeper never opens Claude Code's settings (law `install-never-opens-claude-settings`), so the
 // snippet is shown with a Copy button and Daniel pastes it himself.
 
+import { automaticLine, loginLine } from "./brief-writer-model.js";
 import { failure, hint, invoke, messageOf, pressable, text } from "./dom.js";
-import type { MapState, OpenFilesIn, SettingsFiles } from "./types.js";
+import type { BriefWriters, MapState, OpenFilesIn, SettingsFiles } from "./types.js";
 
 /** The editors the select offers, in the order the server tries them under `auto`. */
 const EDITORS: readonly { value: OpenFilesIn; label: string }[] = [
@@ -33,8 +34,11 @@ export type SwitchboardHooks = {
   saved: (settings: string) => void;
 };
 
+/** Who writes PR explanations (`brief-writer.ts`, which this module cannot import: the settings read it first), and each change of it. */
+export type Explainers = { who: () => BriefWriters | null; onWho: (run: () => void) => void };
+
 /** The section: the "Open files in" select, and the status-line snippet with Copy. */
-export function switchboardSection(hooks: SwitchboardHooks): HTMLElement {
+export function switchboardSection(hooks: SwitchboardHooks & Explainers): HTMLElement {
   const section = text("div", "", "writers switchboard");
   section.id = "switchboard";
   section.append(
@@ -91,16 +95,23 @@ function openFilesInField(hooks: SwitchboardHooks): HTMLElement {
 }
 
 // What automatic covers (spec #1485, "Settings"), and the privacy policy.
-function autoBriefsHelp(): HTMLElement {
+function autoBriefsHelp({ who, onWho }: Explainers): HTMLElement {
   const help = text(
     "p",
-    "When on, each new PR of this project, whoever wrote it, is explained without asking, and again after each push. Claude Code gets the PR's description, linked issue and check results, up to 64 KB of its diff, and your map, and sends them to its provider, normally Anthropic. ",
+    "",
     "writer-hint",
   );
+  const covers = text("span", "");
+  // The words follow who writes the explanations.
+  const say = () => {
+    covers.textContent = automaticLine(who()) + loginLine(who());
+  };
+  onWho(say);
+  say();
   help.id = "pr-briefs-auto-help";
   help.append(
-    text("span", "It uses your Claude Code login: your plan's limits, or your API credit. ", "switchboard-claude-only"),
-    "When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. ",
+    covers,
+    text("span", "When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. ", "switchboard-claude-only"),
     newTabLink("Privacy policy", "https://plotkeeper.dev/privacy.html", "What plotkeeper sends, and how to turn each off; opens in a new tab"),
   );
   return help;
@@ -137,7 +148,7 @@ function switchInput(id: string): HTMLInputElement {
 
 // The switch for automatic PR explanations in the shown map's project (#1488): on only for "on", saves that project's own answer
 // through `set_pr_briefs_auto`, and follows the map's draws.
-function autoBriefsField(hooks: SwitchboardHooks): HTMLElement {
+function autoBriefsField(hooks: SwitchboardHooks & Explainers): HTMLElement {
   const box = switchInput("pr-briefs-auto");
   const where = text("strong", "");
   const words = text("span", "", "writer-label");
@@ -182,7 +193,7 @@ function autoBriefsField(hooks: SwitchboardHooks): HTMLElement {
   hooks.onMap(show);
   const label = text("label", "", "writer-field");
   label.append(words, box);
-  const help = autoBriefsHelp();
+  const help = autoBriefsHelp(hooks);
   box.setAttribute("aria-describedby", `${said.id} ${help.id}`);
   const field = text("div", "", "writer-auto");
   field.append(label, said, help);
