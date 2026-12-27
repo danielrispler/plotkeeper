@@ -58,37 +58,23 @@ jobs:
 pub struct SetupFile {
     /// Its path from the checkout's root.
     pub file: String,
-    /// It is in the checkout already.
-    pub exists: bool,
     /// What the box adds is there already, the agent line or the workflow file, so it writes nothing.
     pub present: bool,
     /// What the box writes: the line it appends, or the workflow's text.
     pub preview: String,
 }
 
-/// The map's own file, which sharing a Personal map writes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct MapFile {
-    /// Its path from the checkout's root.
-    pub file: String,
-    /// A file is there already, so sharing writes no map.
-    pub exists: bool,
-}
-
 /// What sharing the map and setting up its agents would write in a checkout (`map_setup`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Setup {
-    pub map: MapFile,
+    /// The map's own file, from the checkout's root, which sharing a Personal map writes.
+    pub map: String,
     /// Why a map not shared yet cannot be shared by a draft PR; none when it can, or when the map is shared.
     pub pr_muted: Option<String>,
     /// The agent file and its line.
     pub agent: SetupFile,
     /// The CI workflow; none when `origin` is not on GitHub.
     pub ci: Option<SetupFile>,
-    /// Whether `origin` is on GitHub.
-    pub github: bool,
-    /// Git's index holds the map, so the workflow can check it once committed.
-    pub tracked: bool,
 }
 
 /// The setup files the person ticked, which a share and Set up your agents take.
@@ -105,31 +91,19 @@ pub fn setup(root: &Path, install: &Path) -> Result<Setup, String> {
     let text = read(root, file)?;
     let agent = SetupFile {
         file: file.into(),
-        exists: text.is_some(),
         present: text.as_deref().is_some_and(has_line),
         preview: format!("{AGENT_LINE}\n"),
     };
-    let github = on_github(root);
-    let ci = github.then(|| {
-        let exists = fs::symlink_metadata(root.join(CI_FILE)).is_ok();
-        SetupFile {
-            file: CI_FILE.into(),
-            exists,
-            present: exists,
-            preview: CI_WORKFLOW.into(),
-        }
+    let ci = on_github(root).then(|| SetupFile {
+        file: CI_FILE.into(),
+        present: fs::symlink_metadata(root.join(CI_FILE)).is_ok(),
+        preview: CI_WORKFLOW.into(),
     });
-    let file = crate::personal_map::team_file(root);
     Ok(Setup {
-        map: MapFile {
-            file: system_map::MAP_FILE.into(),
-            exists: fs::symlink_metadata(file).is_ok(),
-        },
+        map: system_map::MAP_FILE.into(),
         pr_muted: None,
         agent,
         ci,
-        github,
-        tracked: crate::personal_map::tracked(root),
     })
 }
 

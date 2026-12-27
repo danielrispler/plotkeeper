@@ -750,7 +750,8 @@ impl MapDrafts {
         let root = Path::new(&main);
         let mut found = crate::map_setup::setup(root, &self.config.install)?;
         let shown = crate::map::read_map(root);
-        if shown.personal || shown.from == Some(crate::map::ReadFrom::Checkout) && !found.tracked {
+        let on_disk = shown.from == Some(crate::map::ReadFrom::Checkout);
+        if shown.personal || on_disk && !crate::personal_map::tracked(root) {
             found.pr_muted = self.pr_muted(&main, Instead::Share);
         }
         Ok(found)

@@ -904,6 +904,45 @@ fn unmarked_laws_follow_their_map_out_of_the_root() {
 }
 
 #[test]
+fn the_frozen_law_draft_reads_with_the_map_of_each_law_and_fill() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.personal();
+    b.commit_map();
+    b.drafts.start(&b.main, "app").unwrap();
+    b.wait(|v| v["fills"][0]["state"] == "ready");
+    let frozen =
+        include_str!("../../understanding/tests/fixtures/stored/law-draft-v1/law-draft.json");
+    let mut kept: Value = serde_json::from_str(frozen).unwrap();
+    kept["project"] = b.main.clone().into();
+    fs::write(b.stored(), kept.to_string()).unwrap();
+    for (which, laws, fill) in [
+        // A failed delivery's laws are undecided again.
+        (
+            Which::Team,
+            vec!["app-writes-once", "app-reads-twice"],
+            json!("ready"),
+        ),
+        // One with no mark is of the Personal map.
+        (
+            Which::Mine,
+            vec!["db-skips", "db-unmarked"],
+            json!("failed"),
+        ),
+    ] {
+        map_show(&b.main, which).unwrap();
+        let view = b.view();
+        assert_eq!(ids(&view), laws, "{which:?}");
+        assert_eq!(view["fills"][0]["state"], fill, "{which:?}: {view}");
+    }
+    // Written again, it keeps every other field as it was.
+    b.drafts.drop_law(&b.main, "db-skips").unwrap();
+    kept["laws"].as_array_mut().unwrap().remove(2);
+    let now: Value = serde_json::from_slice(&fs::read(b.stored()).unwrap()).unwrap();
+    assert_eq!(now, kept);
+}
+
+#[test]
 fn a_law_of_a_map_that_is_gone_joins_no_other() {
     for on in [Which::Mine, Which::Team] {
         let mut b = Bench::new();

@@ -1508,6 +1508,14 @@ pub(crate) fn default_commit(repo: &Path) -> Option<String> {
     Refs::read(repo).default?.commit
 }
 
+/// Takes the marks of a failed law off `ci`: CI runs the team's laws, so what failed there marks no part of a Personal map.
+fn unmark(ci: Option<&mut crate::ci_laws::Ci>) {
+    if let Some(ci) = ci {
+        ci.parts.clear();
+        ci.laws.clear();
+    }
+}
+
 /// The Map view's payload for `project`. `fetch` asks for `origin` first: when the view opens and when the window gains
 /// focus while it is open, never on a timer; the cooldown and the in-flight lock decide whether it runs. The same triggers
 /// read CI on the default branch in the background (`ci_laws::refresh_later`), which tells the window when it has an answer.
@@ -1605,10 +1613,8 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
         state.stale_why = crate::staleness::lines(&state.user, source, &born, now);
     }
     state.ci = cache.get(&project);
-    // CI runs the team's laws, so what failed there marks no part of a Personal map.
-    if let Some(ci) = state.ci.as_mut().filter(|_| state.personal) {
-        ci.parts.clear();
-        ci.laws.clear();
+    if state.personal {
+        unmark(state.ci.as_mut());
     }
     state.ready = app.prs.ready(&project);
     state.pr_consent = crate::settings::pr_consent(&project);

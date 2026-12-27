@@ -3243,7 +3243,7 @@ export const mapRestore = (aside = false): Fixture =>
 export const mapShare = (form: "personal" | "root" | "shared" = "personal"): Fixture => {
   const state = { personal: savedCheckout, root: mapState({ from: "checkout" }), shared: mapState() }[form];
   const hasMap = "This repository has a map already";
-  const setup = { ...base.map_setup, map: { file: "system-map.json", exists: form !== "personal" }, pr_muted: form === "root" ? hasMap : null, tracked: form === "shared" };
+  const setup = { ...base.map_setup, pr_muted: form === "root" ? hasMap : null };
   const command = form === "shared" ? "map_setup_agents" : "map_share";
   return { ...mapBaseOf(`
     {

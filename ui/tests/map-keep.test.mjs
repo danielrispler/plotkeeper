@@ -7,9 +7,9 @@ import { connect, fakeDocument, Live, tauri } from "./dom.mjs";
 
 const line = "When you change files, update `system-map.json`.\n";
 const workflow = "name: Map check\non: [pull_request]\n";
-const file = (name, preview, present = false) => ({ file: name, exists: present, present, preview });
+const file = (name, preview, present = false) => ({ file: name, present, preview });
 const setup = (extra = {}) => ({
-  map: { file: "system-map.json", exists: false }, pr_muted: null, tracked: false, github: true,
+  map: "system-map.json", pr_muted: null,
   agent: file("CLAUDE.md", line), ci: file(".github/workflows/map-check.yml", workflow), ...extra,
 });
 const hasMap = "This repository has a map already";
@@ -110,9 +110,9 @@ test("each form of the dialog shows its files, ticks none, and sends the ticks b
   const rows = [
     ["Personal", setup(), true, ["system-map.json", ...both], [true, true], "share-write", [false, false], "map_share"],
     ["Personal", setup(), true, ["system-map.json", ...both], [true, true], "share-pr", [true, false], "map_share_pr"],
-    ["Personal, off GitHub", setup({ github: false, ci: null }), true, ["system-map.json", "CLAUDE.md"], [true, true], "share-write", [true], "map_share"],
+    ["Personal, off GitHub", setup({ ci: null }), true, ["system-map.json", "CLAUDE.md"], [true, true], "share-write", [true], "map_share"],
     ["found at the root", setup({ pr_muted: hasMap }), false, ["system-map.json", ...both], [true, true], "share-write", [false, true], "map_share"],
-    ["Shared", setup({ tracked: true }), false, both, [true, false], "share-write", [true, true], "map_setup_agents"],
+    ["Shared", setup(), false, both, [true, false], "share-write", [true, true], "map_setup_agents"],
   ];
   for (const [form, found, personal, files, [write, pr], button, ticks, command] of rows) {
     calls.length = 0;
@@ -141,7 +141,7 @@ test("the headings and captions say what each press does, and a muted draft PR s
   assert.match(readFileSync(new URL("../index.html", import.meta.url), "utf8"), />Write to my checkout<\/button><span id="share-write-note" class="share-note">Nothing is committed</);
   assert.equal(at("share-pr-note").textContent, "Pushes a branch");
   dialog().close();
-  await opened(setup({ tracked: true }), false);
+  await opened(setup(), false);
   assert.equal(at("share-heading").textContent, "Agent instructions and CI");
   dialog().close();
   await opened(setup({ pr_muted: hasMap }), false);
@@ -157,7 +157,7 @@ test("a file that has what a tick would add gets no box", async () => {
   assert.equal(boxes().length, 1);
   assert.match(at("share-files").textContent, /CLAUDE\.md.*Already there/);
   dialog().close();
-  await opened(setup({ tracked: true, agent: file("CLAUDE.md", line, true), ci: file("x.yml", workflow, true) }), false);
+  await opened(setup({ agent: file("CLAUDE.md", line, true), ci: file("x.yml", workflow, true) }), false);
   assert.equal(at("share-write").hidden, true, "a Shared map with nothing to add has nothing to write");
 });
 

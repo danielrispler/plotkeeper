@@ -1,8 +1,11 @@
 //! Share with the team, Make it Personal again and the answer about a map found at the root (spec #1713, decisions 6 and 7), on a real
 //! temporary repository whose `origin` is spelled as a GitHub address, with a fake `gh`.
 mod broken_checkout;
+#[allow(dead_code, reason = "these tests open no plotkeeper")]
+mod common;
 mod isolated_home;
 use broken_checkout::Broken;
+use common::{map_named, write};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -32,19 +35,11 @@ const BOTH: Ticked = Ticked {
 /// A map whose one part, which owns `app/`, is named `name`. It has a law, a flow and a link that no import shows, which no First map has, and spacing no writer of
 /// plotkeeper's gives it.
 fn named(name: &str) -> String {
-    let map = json!({"version":2,"ignored":[],
-        "actors":[{"id":"user","name":"User"}],
+    let more = json!({"actors":[{"id":"user","name":"User"}],
         "links":[{"id":"user-app","from":"user","to":"app","kind":"spawn","reason":"Starts it."}],
         "flows":[{"id":"start","name":"Start","hops":[{"link":"user-app","text":"Starts."}]}],
-        "laws":[{"id":"app-runs","on":"app","text":"Runs once.","backing":"trust"}],
-        "parts":[{"id":"app","name":name,"caption":"App","purpose":"Runs.","paths":["app/"],"tier":"core","holds":[]}]});
-    format!("{map}\n\n")
-}
-
-/// `text` in the file at `path`, its folder made.
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
+        "laws":[{"id":"app-runs","on":"app","text":"Runs once.","backing":"trust"}]});
+    format!("{}\n\n", map_named(name, &more))
 }
 
 struct Bench {
@@ -211,7 +206,6 @@ fn a_share_writes_the_map_and_only_what_was_ticked_once() {
             let before = b.status();
             let preview = b.drafts.setup(&b.main).unwrap();
             assert_eq!(b.status(), before, "{row}: the preview wrote");
-            assert_eq!(preview.map.exists, !personal, "{row}");
             assert_eq!(preview.agent.file, "AGENTS.md", "{row}");
             assert_eq!(preview.ci.is_some(), github, "{row}");
 

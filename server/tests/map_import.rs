@@ -1,58 +1,27 @@
 //! The map the user's own agent writes becomes their Personal map (spec #1713, decision 5), through the page's commands and a session's
 //! turn end, on a real temporary repository.
 mod broken_checkout;
+mod common;
 mod isolated_home;
 use broken_checkout::Broken;
+use common::{NoPage, Told, map_named, open_app, write};
 use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 use studio_server::{
-    App, Sink,
+    App,
     api::{self, Failure},
     map_draft::{Config, MapDrafts},
 };
 use studio_test_support::git;
-use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
-
-struct NoEffects;
-
-impl Effects for NoEffects {
-    fn list(&self) {}
-    fn name(&self, _: &str, _: &str) {}
-    fn log(&self, _: String) {}
-}
-
-struct NoPage;
-
-impl api::Page for NoPage {
-    fn focus(&self, _: bool) {}
-}
-
-/// How often the page was told to read the map again.
-#[derive(Default)]
-struct Told(Mutex<usize>);
-
-impl Sink for Told {
-    fn emit(&self, name: &str, _: Value) {
-        if name == "map-landed" {
-            *self.0.lock().unwrap() += 1;
-        }
-    }
-    fn focused(&self) -> bool {
-        false
-    }
-    fn replayed(&self) {}
-}
 
 /// A map whose one part, which owns `app/`, is named `name`. It passes the check.
 fn named(name: &str) -> String {
-    json!({"version":2,"actors":[],"links":[],"flows":[],"laws":[],"ignored":[".gitignore"],
-        "parts":[{"id":"app","name":name,"caption":"App","purpose":"Runs.","paths":["app/"],"tier":"core","holds":[]}]})
-    .to_string()
+    map_named(name, &json!({"ignored": [".gitignore"]})).to_string()
 }
 
 struct Bench {
@@ -88,23 +57,13 @@ fn bench() -> Bench {
 
 /// plotkeeper as a start over the data folder `data` makes it; `broken`: its writes of a map break there.
 fn open(data: &Path, broken: Option<Broken>) -> (Arc<App>, Arc<Told>) {
-    let log = data.join("events.jsonl");
-    let cards = Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap()));
-    let notes = Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap()));
-    let writer = Arc::new(FakeWriter);
-    let mut app = App::open_with(&log, cards, notes, writer, Arc::new(NoEffects)).unwrap();
+    let mut app = open_app(data);
     let told = Arc::new(Told::default());
     app.events.set(told.clone());
     if let Some(broken) = broken {
         app.drafts = MapDrafts::with_checkout(Config::in_data(data), &app.runner, Box::new(broken));
     }
     (Arc::new(app), told)
-}
-
-/// `text` in the file at `path`, its folder made.
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 /// `path` was last written a minute ago, so nobody is writing it.

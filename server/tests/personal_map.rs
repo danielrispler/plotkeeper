@@ -1,15 +1,17 @@
 //! A Personal map in the repository's Git folder (ADR 0006): its save, which map shows, and what Git sees of it.
 //! A restart with the last review already in the draft needs no agent.
 mod broken_checkout;
+mod common;
 mod isolated_home;
 use broken_checkout::Broken;
+use common::{NoPage, Told, map_named, open_app, write};
 use serde_json::{Value, json};
 use std::{
     fmt::Write as _,
     fs, io,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -20,52 +22,6 @@ use studio_server::{
     runner::{self, Runner},
 };
 use studio_test_support::git;
-use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
-
-struct NoEffects;
-
-impl Effects for NoEffects {
-    fn list(&self) {}
-    fn name(&self, _: &str, _: &str) {}
-    fn log(&self, _: String) {}
-}
-
-/// How often the page was told to read the map again.
-#[derive(Default)]
-struct Told(Mutex<usize>);
-
-impl studio_server::Sink for Told {
-    fn emit(&self, name: &str, _: Value) {
-        if name == "map-landed" {
-            *self.0.lock().unwrap() += 1;
-        }
-    }
-    fn focused(&self) -> bool {
-        false
-    }
-    fn replayed(&self) {}
-}
-
-struct NoPage;
-
-impl api::Page for NoPage {
-    fn focus(&self, _: bool) {}
-}
-
-/// plotkeeper's state over the event log in `dir`, as a start makes it.
-fn open_app(dir: &Path) -> Arc<App> {
-    let log = dir.join("events.jsonl");
-    let cards = Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap()));
-    let notes = Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap()));
-    let app = App::open_with(
-        &log,
-        cards,
-        notes,
-        Arc::new(FakeWriter),
-        Arc::new(NoEffects),
-    );
-    Arc::new(app.unwrap())
-}
 
 /// Where a Personal map is in the repository at `root`.
 fn place(root: &Path) -> PathBuf {
@@ -74,15 +30,7 @@ fn place(root: &Path) -> PathBuf {
 
 /// A map whose one part, which owns `app/`, is named `name`.
 fn named(name: &str) -> String {
-    json!({"version":2,"actors":[],"links":[],"ignored":[],"laws":[],
-        "parts":[{"id":"app","name":name,"caption":"App","purpose":"Runs.","paths":["app/"],"tier":"core","holds":[]}]})
-    .to_string()
-}
-
-/// `text` in the file at `path`, its folder made.
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
+    map_named(name, &json!({})).to_string()
 }
 
 #[test]
@@ -122,7 +70,7 @@ fn a_personal_map_shows_until_the_teams_is_chosen_in_every_worktree() {
             write(&place(&o.main), &named("mine"));
         }
         let data = tempfile::tempdir().unwrap();
-        let app = open_app(data.path());
+        let app = Arc::new(open_app(data.path()));
         // No choice yet, then the team's, then back.
         for chosen in [None, Some("team"), Some("mine")] {
             if let Some(which) = chosen {
@@ -904,7 +852,7 @@ fn an_earlier_versions_map_moves_whole_whatever_stopped_the_move_before() {
             fs::remove_dir(&backup).unwrap();
         }
         let data = tempfile::tempdir().unwrap();
-        let app = open_app(data.path());
+        let app = Arc::new(open_app(data.path()));
         for seen in [false, false, true] {
             if seen {
                 api::call(&app, &NoPage, "map_moved_seen", json!({"project": b.main})).unwrap();
@@ -1005,7 +953,7 @@ fn a_map_at_the_root_that_is_not_plotkeepers_to_move_stays_and_is_asked_about() 
         let files = || [&path, &place(root), &exclude_file(root)].map(|file| fs::read(file).ok());
         let before = files();
         let data = tempfile::tempdir().unwrap();
-        let app = open_app(data.path());
+        let app = Arc::new(open_app(data.path()));
         for _ in 0..2 {
             let state = map_state(&app, root);
             assert_eq!(state["root_map"], asked, "{row}");
@@ -1039,6 +987,17 @@ fn a_map_at_the_root_the_user_answered_for_is_asked_about_again_once_it_changes(
     show(&b, Which::Team);
     studio_server::personal_map::map_moved_seen(b.main.clone()).unwrap();
     assert_eq!(asked()["root_map"], Value::Null);
+    // The frozen file reads with its answer and that the map moved, and keeps every other field when it is written again.
+    let frozen = include_str!("../../understanding/tests/fixtures/stored/map-shown-v1/shown.json");
+    write(&answers, frozen);
+    assert_eq!(asked()["root_map"], Value::Null);
+    write(&place(root), map);
+    let mut kept: Value = serde_json::from_str(frozen).unwrap();
+    assert_eq!(asked()["moved"], kept["moved"]);
+    studio_server::personal_map::map_moved_seen(b.main.clone()).unwrap();
+    kept["moved"] = json!(false);
+    let now: Value = serde_json::from_slice(&fs::read(&answers).unwrap()).unwrap();
+    assert_eq!(now, kept);
 }
 
 #[test]
@@ -1053,7 +1012,7 @@ fn reads_that_meet_at_the_move_all_show_the_map() {
     git(&root, &["worktree", "add", "-q", "--detach", &folder]);
     let hidden = fs::read(exclude_file(&root)).unwrap();
     let data = tempfile::tempdir().unwrap();
-    let app = open_app(data.path());
+    let app = Arc::new(open_app(data.path()));
     let (old, new) = (root.join("system-map.json"), place(&root));
     // An open from the linked worktree alone moves the main checkout's.
     assert_eq!(map_state(&app, &linked)["moved"], true);
@@ -1108,7 +1067,7 @@ fn start_over_beside_an_older_hidden_map_keeps_both_and_asks() {
         write(&old, &named("Old"));
         write(&exclude_file(root), ENTRY);
         let data = tempfile::tempdir().unwrap();
-        let app = open_app(data.path());
+        let app = Arc::new(open_app(data.path()));
         let answer = |answer: &str| {
             let args = json!({"project": b.main, "answer": answer});
             api::call(&app, &NoPage, "map_root_answer", args).unwrap();
@@ -1179,7 +1138,7 @@ fn a_team_map_plotkeeper_writes_to_the_root_is_neither_hidden_nor_moved() {
         let status = || git(root, &["status", "--porcelain"]);
         assert_eq!(status(), "?? system-map.json", "{by}");
         let data = tempfile::tempdir().unwrap();
-        let app = open_app(data.path());
+        let app = Arc::new(open_app(data.path()));
         for _ in 0..2 {
             let state = map_state(&app, root);
             assert_eq!(state["personal"], false, "{by}");
@@ -1251,7 +1210,7 @@ fn a_command_of_a_page_that_shows_the_other_map_is_refused_and_every_page_hears_
     git(root, &["add", "system-map.json"]);
     git(root, &["commit", "-qm", "team map"]);
     let data = tempfile::tempdir().unwrap();
-    let app = open_app(data.path());
+    let app = Arc::new(open_app(data.path()));
     let told = Arc::new(Told::default());
     app.events.set(told.clone());
     let call = |name: &str, args: &Value, which: &str| {
@@ -1314,7 +1273,7 @@ fn a_first_map_after_start_over_carries_no_flag_of_the_map_before_it() {
     )
     .unwrap();
     let data = tempfile::tempdir().unwrap();
-    let app = open_app(data.path());
+    let app = Arc::new(open_app(data.path()));
     let flags = || map_state(&app, root)["drift_flags"].clone();
     assert_eq!(flags().as_array().map(Vec::len), Some(1));
     let shown = studio_server::map::read_shown(root).source.unwrap();

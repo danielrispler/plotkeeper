@@ -145,7 +145,7 @@ function fill(mine: Opening, found: MapSetup) {
   const rows: HTMLElement[] = [];
   if (mine.form !== "shared") {
     const map = text("li", "", "share-file");
-    map.append(path(found.map.file), text("p", mine.form === "root" ? "Your map, in your checkout already" : "Your map, as it is now", "share-words"));
+    map.append(path(found.map), text("p", mine.form === "root" ? "Your map, in your checkout already" : "Your map, as it is now", "share-words"));
     rows.push(map);
   }
   const [agent, agentBox] = ticked(found.agent, "share-agent");

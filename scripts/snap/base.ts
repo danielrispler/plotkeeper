@@ -131,18 +131,15 @@ const scanFile = JSON.stringify({
 });
 
 const setup = {
-  map: { file: "system-map.json", exists: true },
+  map: "system-map.json",
   pr_muted: null,
-  tracked: true,
-  agent: { file: "CLAUDE.md", exists: true, present: false, preview: "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n" },
+  agent: { file: "CLAUDE.md", present: false, preview: "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n" },
   ci: {
     file: ".github/workflows/map-check.yml",
-    exists: false,
     present: false,
     preview:
       "name: Map check\non: [pull_request]\njobs:\n  map:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 22\n      - run: npx -y plotkeeper map check\n",
   },
-  github: true,
 };
 
 export const base = {
