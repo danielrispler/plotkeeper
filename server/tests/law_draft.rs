@@ -667,6 +667,9 @@ fn a_law_stays_with_the_map_it_was_drafted_on() {
         b.personal();
         if committed {
             b.commit_map();
+        } else {
+            // Beside a Personal map only a tracked one is the team's.
+            git(Path::new(&b.main), &["add", "system-map.json"]);
         }
         let root = Path::new(&b.main).join("system-map.json");
         let (mine, team) = (b.place(), root.clone());
@@ -784,6 +787,7 @@ fn a_law_of_a_map_that_is_gone_joins_no_other() {
         let mut b = Bench::new();
         b.pr_flow();
         b.personal();
+        git(Path::new(&b.main), &["add", "system-map.json"]);
         if on == Which::Mine {
             b.commit_map();
         }
