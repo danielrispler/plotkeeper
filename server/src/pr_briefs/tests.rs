@@ -3426,7 +3426,9 @@ fn alphas_code(project: &str, head: &str, landed: bool) -> Vec<String> {
 
 #[test]
 fn a_personal_map_beside_a_teams_changes_no_answer_about_a_pr() {
+    use crate::personal_map::{Which, map_show};
     use crate::ratify::{self, ChangesCache, Project};
+    crate::isolated_home::set();
     // The team's map committed: a landed PR's brief, code, Map diff and Ratify.
     let (dir, project) = studio_test_support::repo();
     let repo = dir.path();
@@ -3479,6 +3481,31 @@ fn a_personal_map_beside_a_teams_changes_no_answer_about_a_pr() {
     let briefs = PrBriefs::new(Some(std::sync::Arc::new(StoryWriter::default())));
     let story = briefs.write_past(&project, &commit, None, &store, None);
     finish_chapter(&file, &project, &story.unwrap(), 0, Some(commit.clone())).unwrap();
+    assert!(rows(&store).is_none());
+
+    // Ratify asks while either map shows the landing's mist, so it never says "read" of a landing the map on screen still marks: here
+    // a file no part of the team's map owns, which the brief is not about.
+    crate::map::update_user(&file, &project, |u| {
+        let paths = [("docs/a.md".into(), 1)].into();
+        let entry = crate::fog::FileEntry { pr: None, paths };
+        u.fog.files.insert(commit.clone(), entry);
+    })
+    .unwrap();
+    for (which, asks) in [(Which::Mine, true), (Which::Team, false)] {
+        map_show(&project, which).unwrap();
+        let shown = crate::map::read_map(repo).source.unwrap();
+        let user = crate::map::read_user(&file, &project);
+        let misted = !crate::fog::unread_parts(&user, &shown, &commit).is_empty();
+        assert_eq!((misted, rows(&store).is_some()), (asks, asks), "{which:?}");
+    }
+    map_show(&project, Which::Mine).unwrap();
+    crate::fog::clear_commits(
+        &file,
+        &project,
+        &[commit.clone()].into(),
+        &["mine".into()].into(),
+    )
+    .unwrap();
     assert!(rows(&store).is_none());
 
     // The team's map in the checkout alone: an open PR's brief and its code.
