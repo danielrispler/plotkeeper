@@ -3,7 +3,7 @@
 //! crate, as the Tauri shell's handlers did (danielrispler/plotkeeper#325). A command the page no longer has, such as a terminal's,
 //! is not here and answers as unknown.
 
-use crate::{App, answer as server_answer, stop_rules};
+use crate::{App, answer as server_answer, personal_map::Which, stop_rules};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -52,6 +52,14 @@ fn whole<T: DeserializeOwned>(args: &Args) -> Result<T, Failure> {
     serde_json::from_value(Value::Object(args.clone())).map_err(|e| Failure::Bad(e.to_string()))
 }
 
+/// The `project` of a command about the map on screen, refused when it shows another one by now than `which`, the one the page shows.
+fn shown(project: String, which: Option<Which>) -> Result<String, Failure> {
+    if let Some(which) = which {
+        crate::personal_map::still_shows(&project, which).map_err(Failure::Failed)?;
+    }
+    Ok(project)
+}
+
 fn out<T: Serialize>(reply: T) -> Result<Value, Failure> {
     Ok(serde_json::to_value(reply).expect("a reply serializes"))
 }
@@ -82,13 +90,6 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
     let a = &args;
     let arc = app;
     let app = &**app;
-    // A command about the map on screen names the one its page shows.
-    if name != "map_show"
-        && let Some(which) = arg(a, "which")?
-    {
-        let project = arg::<String>(a, "project")?;
-        crate::personal_map::still_shows(&project, which).map_err(Failure::Failed)?;
-    }
     match name {
         "sessions" => Ok(crate::sessions(app)),
         "history" => out(crate::session_history(
@@ -246,19 +247,28 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "edit")?,
         )),
         "map_keep_text" => res(crate::map_drift::keep_text(
-            &arg::<String>(a, "project")?,
+            &shown(arg(a, "project")?, arg(a, "which")?)?,
             &arg::<String>(a, "part")?,
         )),
         "map_edit" => res(crate::map_edits::map_edit(
-            arg(a, "project")?,
+            shown(arg(a, "project")?, arg(a, "which")?)?,
             arg(a, "edit")?,
         )),
-        "map_edits_undo" => res(crate::map_edits::map_edits_undo(arg(a, "project")?)),
-        "map_edits_discard" => res(crate::map_edits::map_edits_discard(arg(a, "project")?)),
-        "map_edits_write" => res(crate::map_edits::map_edits_write(arg(a, "project")?)),
+        "map_edits_undo" => res(crate::map_edits::map_edits_undo(shown(
+            arg(a, "project")?,
+            arg(a, "which")?,
+        )?)),
+        "map_edits_discard" => res(crate::map_edits::map_edits_discard(shown(
+            arg(a, "project")?,
+            arg(a, "which")?,
+        )?)),
+        "map_edits_write" => res(crate::map_edits::map_edits_write(shown(
+            arg(a, "project")?,
+            arg(a, "which")?,
+        )?)),
         "map_edits_pr" => res(crate::map_edits::map_edits_pr(
             &app.drafts,
-            arg(a, "project")?,
+            shown(arg(a, "project")?, arg(a, "which")?)?,
         )),
         "law_draft" => {
             let mut view = app
@@ -270,14 +280,17 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             }
             out(view)
         }
-        "law_draft_start" => res(app
-            .law_drafts
-            .start(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
+        "law_draft_start" => res(app.law_drafts.start(
+            &shown(arg(a, "project")?, arg(a, "which")?)?,
+            &arg::<String>(a, "part")?,
+        )),
         "law_draft_keep" => res(app.law_drafts.keep(
             &arg::<String>(a, "project")?,
             Some(&arg::<String>(a, "law")?),
         )),
-        "law_draft_keep_all" => res(app.law_drafts.keep(&arg::<String>(a, "project")?, None)),
+        "law_draft_keep_all" => res(app
+            .law_drafts
+            .keep(&shown(arg(a, "project")?, arg(a, "which")?)?, None)),
         "law_draft_edit" => res(app.law_drafts.edit(
             &arg::<String>(a, "project")?,
             &arg::<String>(a, "law")?,
@@ -317,7 +330,9 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "map_update_scope" => res(app
             .drafts
             .update_scope(&arg::<String>(a, "project")?, crate::map_scan::claude_found)),
-        "map_update_start" => res(app.drafts.update_start(&arg::<String>(a, "project")?)),
+        "map_update_start" => res(app
+            .drafts
+            .update_start(&shown(arg(a, "project")?, arg(a, "which")?)?)),
         "map_update_keep" => res(app
             .drafts
             .update_keep(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
@@ -433,7 +448,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         )),
         "part_catch_up" => res(crate::part_catch_ups::part_catch_up(
             arc,
-            arg(a, "project")?,
+            shown(arg(a, "project")?, arg(a, "which")?)?,
             arg(a, "part")?,
             arg::<Option<bool>>(a, "older")?.unwrap_or(false),
         )),
@@ -446,7 +461,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "pre_flight_issues" => res(crate::pre_flight::pre_flight_issues(arg(a, "project")?)),
         "pre_flight_predict" => res(crate::pre_flight::pre_flight_predict(
             arc,
-            arg(a, "project")?,
+            shown(arg(a, "project")?, arg(a, "which")?)?,
             arg(a, "issue")?,
             arg(a, "text")?,
         )),
@@ -539,7 +554,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         )),
         "micro_world_explore" => res(crate::micro_worlds::micro_world_explore(
             app,
-            arg(a, "project")?,
+            shown(arg(a, "project")?, arg(a, "which")?)?,
             arg(a, "subject")?,
         )),
         "micro_world_page" => res(crate::micro_worlds::micro_world_page(
@@ -550,7 +565,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "run_cancel" => res(app.runner.cancel(&arg::<String>(a, "id")?)),
         "runs_resume" => done!(app.runner.resume()),
         "back_a_law" => res(app.laws.start_for(
-            &arg::<String>(a, "project")?,
+            &shown(arg(a, "project")?, arg(a, "which")?)?,
             &arg::<String>(a, "law")?,
             arg(a, "guards")?,
         )),
