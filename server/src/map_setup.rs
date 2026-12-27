@@ -113,7 +113,7 @@ pub(crate) fn setup_agents(root: &Path, install: &Path, ticked: Ticked) -> Resul
     if shown.status != crate::map::Status::Loaded {
         return Err("Open a map before setting up your agents".into());
     }
-    if shown.personal || crate::personal_map::visibility(root).0 {
+    if shown.personal {
         return Err(
             "Your map is Personal, so your project's files stay as they are: share the map first"
                 .into(),

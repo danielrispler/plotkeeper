@@ -105,9 +105,12 @@ pub(crate) fn mark(root: &Path, read: &crate::map::MapState) -> Option<Which> {
 
 /// The map a [`mark`] names now.
 pub(crate) fn marked(root: &Path, mark: Option<Which>) -> Which {
-    mark.unwrap_or_else(|| match held(root) {
-        Some(_) => Which::Mine,
-        None => Which::Team,
+    mark.unwrap_or_else(|| {
+        if exists(root) {
+            Which::Mine
+        } else {
+            Which::Team
+        }
     })
 }
 
@@ -147,6 +150,10 @@ struct Shown {
     /// The [`text_id`] of the agent's text that was refused, because the Personal map changed after the copy was made.
     #[serde(skip_serializing_if = "Option::is_none")]
     refused: Option<String>,
+    /// The [`text_id`] of the hidden map at the root that Start over left there when it removed the Personal one: that text alone is
+    /// neither shown nor moved until the user answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    left: Option<String>,
 }
 
 /// A sharing by a draft PR, under way: what it pushed, and the [`text_id`] of the Personal map it was pushed from.
@@ -177,11 +184,27 @@ pub(crate) fn chosen(main: &str) -> Which {
 }
 
 /// Whether the repository that holds `folder` has a Personal map and shows it, also beside a team's: as [`crate::map::read_map`] says,
-/// which shows it too when the team's was chosen and is gone.
+/// which shows it too when the team's was chosen and is gone, and which shows one that could not move from the root.
 pub fn on_screen(folder: &Path) -> bool {
     let is_chosen =
         || studio_workbench::main_checkout(folder).is_ok_and(|main| chosen(&main) == Which::Mine);
-    held(folder).is_some() && (is_chosen() || crate::map::read_map(folder).personal)
+    (held(folder).is_some() && is_chosen())
+        || (exists(folder) && crate::map::read_map(folder).personal)
+}
+
+/// Whether the repository that holds `folder` has a Personal map: in its place, or [`hidden`] at the root still.
+pub(crate) fn exists(folder: &Path) -> bool {
+    held(folder).is_some()
+        || studio_workbench::main_checkout(folder).is_ok_and(|main| hidden(Path::new(&main)))
+}
+
+/// Whether a map is at the root of the main checkout `root` that an earlier version hid there, and that has not moved to its [`place`].
+pub(crate) fn hidden(root: &Path) -> bool {
+    let lines = exclude_path(root).and_then(|path| fs::read(path).map_err(|e| e.to_string()));
+    // Nearly every repository ends here, and git is not asked.
+    lines.is_ok_and(|lines| !entries(&lines).is_empty())
+        && team_file(root).is_file()
+        && visibility(root).0
 }
 
 /// What a command says when it was pressed for the map that no longer shows.
@@ -254,6 +277,28 @@ pub(crate) fn is_refused(main: &str, mine: &[u8], text: &[u8]) -> bool {
     })
 }
 
+/// Whether the agent works on from a copy of a Personal map of `main`, or from its own text that became that map: not on a new one.
+pub(crate) fn is_updating(main: &str) -> bool {
+    shown_file(main).is_some_and(|file| {
+        let shown = read_shown(&file);
+        shown.copied.is_some() || shown.known.is_some()
+    })
+}
+
+/// Whether the agent's `text`, which finds no Personal map in the place, is an update of the one that was there: never taken in.
+pub(crate) fn is_moot(main: &str, text: &[u8]) -> bool {
+    let refused = || Some(read_shown(&shown_file(main)?).refused? == text_id(text));
+    is_updating(main) || refused() == Some(true)
+}
+
+/// The agent starts a new map, while its `text` from before is still in the way: that one stays refused.
+pub(crate) fn keep_refused(main: &str, text: &[u8]) -> Result<(), String> {
+    update_shown(main, |shown| {
+        (shown.copied, shown.known) = (None, None);
+        shown.refused = Some(text_id(text));
+    })
+}
+
 /// Whether the agent's `text` may replace the Personal map `mine` of `main`: not when the agent works on from a copy or from its own
 /// last text, and the map changed since. The refusal is remembered, with the map as it is now: another text of the agent's may replace that one.
 pub(crate) fn may_replace(main: &str, mine: &[u8], text: &[u8]) -> Result<bool, String> {
@@ -296,7 +341,7 @@ pub(crate) fn show_mine(main: &str, text: &[u8]) -> Result<(), String> {
     update_shown(main, |shown| {
         shown.which = Which::Mine;
         shown.answered.remove(&text_id(text));
-        shown.shared = None;
+        (shown.shared, shown.left) = (None, None);
     })
 }
 
@@ -357,11 +402,21 @@ pub(crate) fn root_map(main: &str) -> Option<RootMap> {
 /// Whether the map `text` at the root of the main checkout `root` is one the two lines still hide there, beside which the user started
 /// over from another: no map shows then, and this one waits for the user's answer.
 pub(crate) fn left_hidden(root: &Path, text: &str) -> bool {
-    let main = root.display().to_string();
-    let removed = crate::pr_briefs::project_path("first-map", &main)
-        .and_then(|file| read_backup(&backup_file(&file)).ok()?)
-        .is_some_and(|copy| copy.set_aside && copy.map != text);
-    removed && visibility(root).0
+    let left = shown_file(&root.display().to_string()).and_then(|file| read_shown(&file).left);
+    left == Some(text_id(text.as_bytes())) && visibility(root).0
+}
+
+/// Start over is about to remove the map `removed` of the main checkout `root`: a hidden one it leaves at the root is known from now on.
+pub(crate) fn keep_left(root: &Path, removed: &Path) -> Result<(), String> {
+    let (main, old) = (root.display().to_string(), team_file(root));
+    let left = (removed != old && hidden(root))
+        .then(|| fs::read(&old).ok())
+        .flatten()
+        .map(|text| text_id(&text));
+    if shown_file(&main).is_some_and(|file| read_shown(&file).left == left) {
+        return Ok(());
+    }
+    update_shown(&main, |shown| shown.left = left)
 }
 
 /// Whether the map of the repository that holds `folder` moved here from the root and the page has not said so yet.
@@ -652,9 +707,14 @@ impl Drop for Revealed {
     }
 }
 
+/// Takes the two lines away, so they do not hide the map at `root`.
+pub(crate) fn unhide(root: &Path) -> Result<Revealed, String> {
+    without_lines(root).map(Revealed)
+}
+
 /// Lets Git see the map at `root`, refused while a rule of the user's own still ignores it.
 pub(crate) fn reveal(root: &Path) -> Result<Revealed, String> {
-    let revealed = Revealed(without_lines(root)?);
+    let revealed = unhide(root)?;
     match visibility(root).1 {
         Some(rule) => Err(format!(
             "Git ignores system-map.json by {rule}: remove that rule to share the map"
@@ -704,6 +764,11 @@ pub(crate) fn set_aside(file: &Path, map: &str) -> Result<(), String> {
     save_backup(file, map, true)
 }
 
+/// Where the last map that Start over removed is kept, once the backup in `file` is of another one.
+fn set_aside_file(file: &Path) -> PathBuf {
+    file.with_extension("").with_extension("set-aside.json")
+}
+
 fn save_backup(file: &Path, map: &str, set_aside: bool) -> Result<(), String> {
     let at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -714,11 +779,18 @@ fn save_backup(file: &Path, map: &str, set_aside: bool) -> Result<(), String> {
         at,
         set_aside,
     };
+    // The only copy of a map the user removed.
+    let removed = read_backup(file).ok().flatten();
+    let removed = removed.filter(|copy| copy.set_aside && copy.map != map);
+    let write = |file: &Path, record: &Backup| {
+        let bytes = serde_json::to_vec(record).map_err(io::Error::other)?;
+        studio_workbench::write_atomic(file, &bytes)
+    };
     let saved = file
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| serde_json::to_vec(&record).map_err(io::Error::other))
-        .and_then(|bytes| studio_workbench::write_atomic(file, &bytes));
+        .and_then(|()| removed.map_or(Ok(()), |copy| write(&set_aside_file(file), &copy)))
+        .and_then(|()| write(file, &record));
     saved.map_err(|e| {
         log::warn!("saving the map backup {}: {e}", file.display());
         "plotkeeper could not save its backup copy of the map. Check that its data folder is writable and the disk has free space, then try again.".into()

@@ -529,6 +529,91 @@ fn a_map_changed_after_its_copy_was_made_is_not_replaced_until_the_agent_brings_
     assert_eq!(b.backup(), named("Mine"));
 }
 
+#[test]
+fn an_updated_map_is_never_taken_in_once_the_map_it_updates_has_left() {
+    // (how the Personal map leaves, whether the agent's text was refused before that)
+    for (by, refused) in [
+        ("Start over", true),
+        ("Start over", false),
+        ("a share", true),
+        ("a share", false),
+    ] {
+        let row = format!("{by}, refused before {refused}");
+        let b = bench();
+        write(&b.place(), &named("Mine"));
+        b.start(true).unwrap();
+        if refused {
+            let edit = json!({ "edit": { "kind": "rename", "part": "app", "name": "By hand" } });
+            b.call("map_edit", edit).unwrap();
+            b.agent_writes(&named("Agent"));
+            assert_eq!(b.state()["import"]["state"], "problems", "{row}");
+        }
+        let mine = fs::read_to_string(b.place()).unwrap();
+        if by == "a share" {
+            let ticks = json!({ "agent": false, "ci": false });
+            b.call("map_share", ticks).unwrap();
+        } else {
+            b.call("map_start_over", json!({ "source": mine })).unwrap();
+        }
+        let left = if refused {
+            // The very text that was refused is still there.
+            vec![named("Agent"), named("Agent again")]
+        } else {
+            vec![named("Agent")]
+        };
+        for text in left {
+            b.agent_writes(&text);
+            for _ in 0..2 {
+                let before = b.told();
+                b.turn_ends_in(b.root());
+                b.hears(before, 1);
+                let import = &b.state()["import"];
+                assert_eq!(import["state"], "problems", "{row}");
+                let problems = import["problems"].as_array().unwrap();
+                let said = problems[0].as_str().unwrap();
+                assert_eq!(problems.len(), 1, "{row}: {said}");
+                assert!(said.contains("not your Personal map any more"), "{said}");
+                assert!(said.contains("delete"), "{row}: {said}");
+                assert!(said.contains(&b.file().display().to_string()), "{said}");
+                assert!(!b.place().exists(), "{row}");
+                assert_eq!(b.backup(), mine, "{row}");
+                assert_eq!(fs::read_to_string(b.file()).unwrap(), text, "{row}");
+            }
+        }
+        // A new map is asked for beside it: that text stays out, and the new map comes in.
+        b.start(false).unwrap();
+        assert_eq!(b.state()["import"]["state"], "problems", "{row}");
+        assert!(!b.place().exists(), "{row}");
+        b.agent_writes(&named("New"));
+        assert_eq!(b.state()["import"], Value::Null, "{row}");
+        assert_eq!(
+            fs::read_to_string(b.place()).unwrap(),
+            named("New"),
+            "{row}"
+        );
+    }
+    // Deleting the file ends the wait.
+    let b = bench();
+    write(&b.place(), &named("Mine"));
+    b.start(true).unwrap();
+    b.call("map_start_over", json!({ "source": named("Mine") }))
+        .unwrap();
+    fs::remove_file(b.file()).unwrap();
+    assert_eq!(b.state()["import"], Value::Null);
+    assert!(!b.folder().exists());
+    // A copy no agent has written in does not make the new map an update.
+    let b = bench();
+    write(&b.place(), &named("Mine"));
+    b.start(true).unwrap();
+    b.call("map_start_over", json!({ "source": named("Mine") }))
+        .unwrap();
+    assert_eq!(b.state()["import"]["state"], "problems");
+    b.start(false).unwrap();
+    assert_eq!(b.state()["import"]["state"], "waiting");
+    b.agent_writes(&named("New"));
+    assert_eq!(b.state()["source"], named("New"));
+}
+
 /// Each file outside Git's own under `root`, through no link, with its text; and the Personal map.
 fn files(root: &Path) -> Vec<(PathBuf, Option<String>)> {
     let mut found = Vec::new();

@@ -10,13 +10,13 @@ import { logStop } from "./stop-rules.js";
 import { briefRatify, stillTrueRows } from "./ratify.js";
 import { briefPlayer, chapterGate, type Gate, playlist, prTarget, RATIFY_ALONE, storySteps } from "./map-brief-model.js";
 import { catchUpIds, type Stream, streamSettled } from "./map-catch-up.js";
-import type { BriefStep, BriefView, MapReview, RatifyRow, StoredCatchUp } from "./types.js";
+import type { BriefStep, BriefView, MapReview, RatifyRow, StoredCatchUp, WhichMap } from "./types.js";
 
 export const player = briefPlayer({ scrubbed: () => currentScrub() !== null, backToNow: () => void scrubTo(null).catch(failure("map_at")) });
 // The brief being played, as `pr_brief` returned it.
 let playing: BriefView | null = null;
 // The part catch-up being played: its part and the fog list it covers; null while a PR brief plays.
-type CatchUp = { part: string; fog: string[]; summary?: StoredCatchUp["summary"] };
+type CatchUp = { which: WhichMap; part: string; fog: string[]; summary?: StoredCatchUp["summary"] };
 let catchUp: CatchUp | null = null;
 // What the brief offers for accept or overturn (`ratify.rs`), read when it opens; a decision updates its row at once.
 let ratifying: RatifyRow[] | null = [];
@@ -148,7 +148,7 @@ export function gateOf(): Gate | null {
       }
       if (caught) {
         logStop("catch-up-done", project);
-        void invoke("part_catch_up_done", { project, part: caught.part, fog: caught.fog }).catch(failure("part_catch_up_done"));
+        void invoke("part_catch_up_done", { project, which: caught.which, part: caught.part, fog: caught.fog }).catch(failure("part_catch_up_done"));
         return;
       }
       logStop("chapter-done", project, pr);

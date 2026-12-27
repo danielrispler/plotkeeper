@@ -27,6 +27,7 @@ use crate::map::{
     CheckFailed, Refs, Status, UserState, asked_git, checked_git, compared_with, git, is_shallow,
     read_map, read_team_at, read_user, readable, update_user,
 };
+use crate::personal_map::Which;
 use crate::ratify::checked_map_at;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -518,9 +519,12 @@ pub fn explain(
     Some(found)
 }
 
-/// The map `project` shows and fog measures (ADR 0005), parsed; none when it has none that reads.
-fn measured_map(project: &str) -> Option<system_map::Map> {
-    let source = read_map(Path::new(project)).source?;
+/// The map `which` of `project`, or with none the one it shows, as fog measures it (ADR 0005), parsed; none when it has none that reads.
+fn measured_map(project: &str, which: Option<Which>) -> Option<system_map::Map> {
+    let source = match which {
+        Some(which) => crate::part_catch_ups::map_of(project, which == Which::Mine),
+        None => read_map(Path::new(project)).source,
+    }?;
     system_map::parse_lenient(&source).ok()
 }
 
@@ -604,7 +608,7 @@ fn has_personal(repo: &Path) -> Result<bool, CheckFailed> {
         let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
         checked_git(repo, "the Git folder", &args)?;
     }
-    Ok(crate::personal_map::held(repo).is_some())
+    Ok(crate::personal_map::exists(repo))
 }
 
 /// What a walk read: what each commit files, and the PRs that merged, each with the map it left.
@@ -1000,14 +1004,15 @@ fn drop_paths(
     });
 }
 
-/// Clears the entries of `commits` from `parts`, and no others, so a change that landed since they were listed keeps its mist: their per-part entries, and the paths they own now in those commits' file entries.
+/// Clears the entries of `commits` from `parts`, and no others, so a change that landed since they were listed keeps its mist: their per-part entries, and the paths they own now in those commits' file entries. The parts are of the map `which`, or of the one on screen.
 pub fn clear_commits(
     file: &Path,
     project: &str,
+    which: Option<Which>,
     commits: &HashSet<String>,
     parts: &BTreeSet<String>,
 ) -> Result<UserState, String> {
-    let map = measured_map(project);
+    let map = measured_map(project, which);
     update_user(file, project, |u| {
         clear_in(&mut u.fog, map.as_ref(), commits, parts);
     })

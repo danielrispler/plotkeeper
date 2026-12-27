@@ -212,7 +212,7 @@ fn start(home: &std::path::Path, windows: bool) -> ExitCode {
     }
 }
 
-/// `map check`'s arguments with the repository's Personal map as `--map` when that is the one the user sees (#1744), so the check reads it
+/// `map check`'s arguments with the repository's Personal map as `--map` when that is the one the user sees (#1744), or the only one in the checkout, so the check reads it
 /// from any worktree, and says so. `--commit`, `--base` and `--map` keep their own map: commits and a file given.
 fn checked_map(mut args: Vec<String>) -> Vec<String> {
     if args
@@ -227,7 +227,8 @@ fn checked_map(mut args: Vec<String>) -> Vec<String> {
         .and_then(|i| args.get(i + 1))
         .map_or(".", String::as_str);
     let root = Path::new(root);
-    if personal_map::on_screen(root)
+    // A checkout without the team's map has no other one to check.
+    if (personal_map::on_screen(root) || !root.join(system_map::MAP_FILE).exists())
         && let Some(file) = personal_map_of(root)
     {
         eprintln!(

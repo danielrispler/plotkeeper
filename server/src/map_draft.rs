@@ -700,6 +700,7 @@ impl MapDrafts {
             let backup = crate::personal_map::backup_file(&self.file(&main));
             crate::personal_map::set_aside(&backup, &map)?;
         }
+        crate::personal_map::keep_left(root, &path)?;
         fs::remove_file(path).map_err(|e| format!("Could not remove system-map.json: {e}"))?;
         self.saved
             .lock()
@@ -2307,13 +2308,21 @@ impl MapDrafts {
             let _checkout = crate::map_edits::lock();
             // plotkeeper wrote it, so it is no map to ask about.
             crate::personal_map::answer(&main, found.map.as_bytes())?;
-            write_checkout(
+            let mut revealed = None;
+            let accepted = write_checkout(
                 &crate::personal_map::team_file(Path::new(&main)),
                 &found.map,
                 replace,
                 &Disk,
-                || crate::personal_map::remove_lines(Path::new(&main)),
-            )?
+                || {
+                    revealed = Some(crate::personal_map::unhide(Path::new(&main))?);
+                    Ok(())
+                },
+            )?;
+            if let Some(revealed) = revealed {
+                revealed.stays();
+            }
+            accepted
         };
         if matches!(accepted, Accepted::Replace { .. }) {
             return Ok(accepted);

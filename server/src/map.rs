@@ -745,7 +745,7 @@ fn read_checked(
     {
         let root = Path::new(&main);
         if !state.personal {
-            (state.personal, state.ignored_by) = crate::personal_map::visibility(root);
+            state.ignored_by = crate::personal_map::visibility(root).1;
         }
         // The file as it is, not `source`: the check also says what an older version's map needs.
         let text = std::fs::read_to_string(file).map_err(|e| e.to_string());
@@ -970,6 +970,9 @@ fn read_from(
             mine
         }
         (mine, Some(team)) => {
+            // One that an earlier version hid at the root, and that could not move from there.
+            state.personal =
+                mine.is_none() && team.2.is_some() && crate::personal_map::hidden(root);
             state.other_map = mine.map(|_| Which::Mine);
             state.pending = waiting;
             team
@@ -1680,7 +1683,7 @@ fn measure_fog(state: &mut MapState, file: &Path, project: &str, source: &str) {
 /// staleness activity: dismissing is not learning (#1372).
 pub fn map_know(project: String, part: String, commits: Vec<String>) -> Result<UserState, String> {
     let commits = commits.into_iter().collect();
-    crate::fog::clear_commits(&state_file()?, &project, &commits, &[part].into())
+    crate::fog::clear_commits(&state_file()?, &project, None, &commits, &[part].into())
 }
 
 /// The refresher of `part` was seen to its last row (#1381): an activity on the part, which clears its staleness band.

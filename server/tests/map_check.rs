@@ -176,19 +176,25 @@ fn map_check_reads_the_map_the_user_chose() {
     use studio_server::personal_map::{Which, map_show};
     isolated_home::set();
     let gone = MAP.replace("alpha/\"]", "gone/\"]");
-    // (the map chosen, whether the team still has one, whether the Personal map is the one read)
+    // (the map chosen, where the team's is, whether the Personal map is the one read)
     for (which, team, personal) in [
-        (None, true, true),
-        (Some(Which::Mine), true, true),
-        (Some(Which::Team), true, false),
-        (Some(Which::Team), false, true),
+        (None, "here", true),
+        (Some(Which::Mine), "here", true),
+        (Some(Which::Team), "here", false),
+        (Some(Which::Team), "nowhere", true),
+        (Some(Which::Team), "on the default branch alone", true),
     ] {
         let row = format!("{which:?}, a team's map: {team}");
+        let team = team != "nowhere";
+        let left = row.ends_with("alone");
         let (dir, root) = personal_project();
         if team {
             fs::write(dir.path().join("system-map.json"), MAP).unwrap();
             git(dir.path(), &["add", "system-map.json"]);
             git(dir.path(), &["commit", "-qm", "map"]);
+        }
+        if left {
+            git(dir.path(), &["checkout", "-q", "--detach", "HEAD~1"]);
         }
         if let Some(which) = which {
             map_show(&root, which).unwrap();

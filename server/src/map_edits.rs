@@ -732,9 +732,10 @@ pub fn map_edits_write(project: String) -> Result<crate::map_draft::Accepted, St
     }
     // plotkeeper wrote it, so it is no map to ask about.
     crate::personal_map::answer(&main, pending.map.as_bytes())?;
-    crate::personal_map::remove_lines(Path::new(&main))?;
+    let revealed = crate::personal_map::unhide(Path::new(&main))?;
     studio_workbench::write_atomic(&path, pending.map.as_bytes())
         .map_err(|e| format!("system-map.json could not be written: {e}"))?;
+    revealed.stays();
     pending.written = Some(pending.map.clone());
     stored.pending = Some(pending);
     if let Err(why) = write_stored(&file, &stored) {

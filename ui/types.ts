@@ -801,7 +801,7 @@ export type StoredCatchUp = {
  */
 export type CatchUpDraft = { started: number; stage: CatchUpStage; fixing: number[]; catch_up: StoredCatchUp };
 /** How the write that started at `started` ended: the catch-up it stored, or none (`catch-up-ended`). */
-export type CatchUpEnded = { project: string; part: string; fog: string[]; started: number; stored: StoredCatchUp | null };
+export type CatchUpEnded = { project: string; which: WhichMap; part: string; fog: string[]; started: number; stored: StoredCatchUp | null };
 /** What `part_catch_up` answers: the catch-up, or that its write runs, with what can be read of it so far. */
 export type CatchUpOpened = StoredCatchUp | { writing: true; fog: string[]; draft?: CatchUpDraft };
 /**
@@ -1349,7 +1349,7 @@ export interface Commands {
   map_save_inside: { args: Project & { inside: Record<string, Record<string, [number, number]>> }; reply: UserMap };
   map_keep_text: { args: InPart & OnMap; reply: void };
   // `commits`: the ones the part's card listed; only they are cleared.
-  map_know: { args: InPart & { commits: string[] }; reply: UserMap };
+  map_know: { args: InPart & OnMap & { commits: string[] }; reply: UserMap };
   map_refresher: { args: InPart; reply: UserMap };
   map_history: { args: InPart & { cursor?: number | null }; reply: HistoryPage };
   map_at: { args: Project & { commit: string }; reply: HistoricalMap };
@@ -1435,7 +1435,7 @@ export interface Commands {
   pr_panel: { args: PrTarget; reply: PrPanel };
   // `older` (#638): "Read the one you have", the stored catch-up of an earlier fog list while it still holds.
   part_catch_up: { args: InPart & OnMap & { older?: boolean | null }; reply: CatchUpOpened | null };
-  part_catch_up_done: { args: InPart & { fog: string[] }; reply: void };
+  part_catch_up_done: { args: InPart & OnMap & { fog: string[] }; reply: void };
   pr_diff: { args: PrDiffArgs; reply: CommitFiles };
   pre_flight_issues: { args: Project; reply: OpenIssue[] };
   pre_flight_predict: { args: Project & OnMap & { issue?: number | null; text?: string | null }; reply: PreFlight };

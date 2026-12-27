@@ -237,6 +237,14 @@ fn outdated(mine: &Path) -> String {
     )
 }
 
+/// What they are told of an update of a Personal map that is not in its place any more: it was shared, or Start over removed it.
+fn moot(at: &At<'_>) -> String {
+    format!(
+        "The map this file updates is not your Personal map any more, so plotkeeper does not take it in: delete {} to end the wait",
+        at.map.display()
+    )
+}
+
 /// Whether `text` is the copy put out for an update, which no agent has changed.
 fn is_copy(main: &str, text: &str) -> bool {
     personal_map::copied(main) == Some(personal_map::text_id(text.as_bytes()))
@@ -255,15 +263,34 @@ impl MapDrafts {
             if update {
                 self.copy_out(&main, &at)?;
             } else {
-                at.hide()?;
-                if !at.map.exists() && !at.claimed.exists() {
-                    let _checkout = map_edits::lock();
-                    personal_map::keep_copied(&main, None)?;
-                }
+                self.start_new(&main, &at)?;
             }
         }
         self.tell(&main);
         Ok(())
+    }
+
+    /// Makes the agent's folder for a new map. An update still in it stays one, and an untouched copy goes.
+    fn start_new(&self, main: &str, at: &At<'_>) -> Result<(), String> {
+        let _checkout = map_edits::lock();
+        at.hide()?;
+        if at.claimed.exists() {
+            at.put_back()?;
+        }
+        if at.map.exists() {
+            let moot = personal_map::held(at.root).is_none() && personal_map::is_updating(main);
+            let Some(text) = at.text().filter(|_| moot) else {
+                return Ok(());
+            };
+            if !is_copy(main, &text) {
+                return personal_map::keep_refused(main, text.as_bytes());
+            }
+            if !at.claim(&text)? {
+                return Ok(());
+            }
+            fs::remove_file(&at.claimed).map_err(|e| e.to_string())?;
+        }
+        personal_map::keep_copied(main, None)
     }
 
     /// Puts a copy of `main`'s Personal map in the agent's folder, unless a map is there that an agent wrote.
@@ -332,6 +359,12 @@ impl MapDrafts {
         } else if !there {
             return Ok(Looked::Nothing);
         }
+        let is_gone = personal_map::held(at.root).is_none();
+        if !at.map.exists() && is_gone && personal_map::is_updating(main) {
+            // The user deleted the file, as `moot` says.
+            at.clear();
+            return Ok(Looked::Nothing);
+        }
         let Some(text) = at.text() else {
             let started = at.map.exists() || at.ignore.exists();
             return Ok(if started {
@@ -342,6 +375,9 @@ impl MapDrafts {
         };
         // An agent that made the folder again hid nothing in it.
         at.hide()?;
+        if is_gone && personal_map::is_moot(main, text.as_bytes()) {
+            return Ok(Looked::Problems(vec![moot(at)]));
+        }
         if is_copy(main, &text) {
             return Ok(Looked::Waiting);
         }
@@ -399,10 +435,16 @@ impl MapDrafts {
                 .and_then(|_| {
                     self.take_in(main, &copy, |mine, text| {
                         // Under the checkout's lock, so no edit comes between this and the map's way in.
-                        if personal_map::may_replace(main, mine.as_bytes(), text.as_bytes())? {
-                            return Ok(());
+                        let text = text.as_bytes();
+                        match mine {
+                            None if personal_map::is_moot(main, text) => Err(moot(at)),
+                            Some(mine)
+                                if !personal_map::may_replace(main, mine.as_bytes(), text)? =>
+                            {
+                                Err(outdated(&personal_map::place(at.root)?))
+                            }
+                            _ => Ok(()),
                         }
-                        Err(outdated(&personal_map::place(at.root)?))
                     })
                 });
             if taken.is_err() {

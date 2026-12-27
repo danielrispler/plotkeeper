@@ -2611,7 +2611,7 @@ export const mapPersonal = (zoned = false): Fixture => {
     next.click();
     for (let i = 0; i < 30 && !sentOf("part_catch_up_done").length; i++) await wait(100);
     const done = sentOf("part_catch_up_done");
-    if (done.length !== 1 || done[0].part !== "app" || done[0].fog.join() !== "abcdef123,987654321") return log("snap:fail reading the last step did not finish this catch-up");
+    if (done.length !== 1 || done[0].which !== "mine" || done[0].part !== "app" || done[0].fog.join() !== "abcdef123,987654321") return log("snap:fail reading the last step did not finish this catch-up");
     answer("map_state", { ...live, commit: misted.commit, user: misted.user });
     await land(null);
     document.getElementById("brief-next").click();

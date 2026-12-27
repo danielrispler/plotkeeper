@@ -3502,6 +3502,7 @@ fn a_personal_map_beside_a_teams_changes_no_answer_about_a_pr() {
     crate::fog::clear_commits(
         &file,
         &project,
+        None,
         &[commit.clone()].into(),
         &["mine".into()].into(),
     )

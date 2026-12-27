@@ -193,5 +193,5 @@ on (`map` in `update`, spec #1713): a check, a rewrite and a new part's text, bo
 an older build's, with no `map`.
 
 `map-shown-v1/` holds `shown.json`, what is kept about a project's two maps (`first-map/<project>.shown.json`, spec #1713), every field set:
-the one that shows, that it moved, the answers, a sharing under way, and what the agent's copy is compared with.
+the one that shows, that it moved, the answers, a sharing under way, what the agent's copy is compared with, and the hidden map Start over left at the root.
 `server/tests/personal_map.rs` loads it.

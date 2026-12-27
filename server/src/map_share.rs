@@ -157,12 +157,21 @@ impl MapDrafts {
             let _checkout = map_edits::lock();
             let found = self.unshared(&main)?;
             let planned = map_setup::planned(root, &self.config.install, ticked)?;
+            // One that could not move into its place is Personal at the root.
+            let hidden = personal_map::hidden(root).then(|| map::read_map(root));
             // The lines an earlier version hid its map with would hide the shared one.
             let revealed = personal_map::reveal(root)?;
             personal_map::keep_shared(&main, Some(found.text.as_bytes()))?;
             let team = personal_map::team_file(root);
             if found.file == team {
-                map_setup::write(root, &planned).inspect_err(|_| {
+                let write = || map_setup::write(root, &planned).map(drop);
+                let written = if let Some(read) = hidden {
+                    map_drift::date_parts(&read);
+                    carrying(&main, &laws, (Which::Mine, Which::Team), write)
+                } else {
+                    write()
+                };
+                written.inspect_err(|_| {
                     // Still one to ask about.
                     personal_map::keep_shared(&main, None).ok();
                 })?;
@@ -412,13 +421,13 @@ impl MapDrafts {
     }
 
     /// The map in the file `from` becomes the Personal map of the main checkout `main`, and `from` goes. A Personal map it replaces becomes
-    /// the backup, once `may` allows it: told that one's text and the new one's. Refused for a map Git tracks, a link and a file that does
+    /// the backup. `may` allows it first, told the text of the one in the place, if any, and the new one's. Refused for a map Git tracks, a link and a file that does
     /// not read as a map. The caller tells the page.
     pub(crate) fn take_in(
         &self,
         main: &str,
         from: &Path,
-        may: impl FnOnce(&str, &str) -> Result<(), String>,
+        may: impl FnOnce(Option<&str>, &str) -> Result<(), String>,
     ) -> Result<(), String> {
         let root = Path::new(main);
         {
@@ -434,8 +443,8 @@ impl MapDrafts {
             let mine = personal_map::held(root).map(fs::read_to_string).transpose();
             let mine = mine.map_err(|e| format!("{} cannot be read: {e}", to.display()))?;
             let replaced = mine.as_ref().filter(|mine| **mine != found.text);
-            if let Some(old) = replaced {
-                may(old, &found.text)?;
+            if replaced.is_some() || mine.is_none() {
+                may(replaced.map(String::as_str), &found.text)?;
             }
             // The Personal map it replaces, else its own text: a map with that very text has its backup.
             let backed_up = replaced.unwrap_or(&found.text);

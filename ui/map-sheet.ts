@@ -76,7 +76,7 @@ const lifted = (node: HTMLElement) =>
 
 // Mark as caught up sends the commits the card listed (`listed`), so what landed since keeps the mist, which then does not lift.
 async function know(view: MapView, part: string, listed: UnreadCommit[]) {
-  const { fog } = await invoke("map_know", { project: view.project, part, commits: listed.map((entry) => entry.commit) });
+  const { fog } = await invoke("map_know", { project: view.project, which: whichMap(view.state), part, commits: listed.map((entry) => entry.commit) });
   logStop("know", view.project);
   const filesBefore = view.state.user.fog?.files ?? {};
   if (own(fog?.parts, part)?.length || Object.keys(fog?.files ?? {}).some((commit) => !own(filesBefore, commit))) return reloadMap();

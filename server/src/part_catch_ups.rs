@@ -3,6 +3,7 @@
 
 use crate::App;
 use crate::fog::{Unread, UnreadCommit};
+use crate::personal_map::Which;
 use serde::Serialize;
 use serde_json::json;
 use std::{
@@ -123,10 +124,11 @@ pub fn offer(
 
 /// Reading `part`'s catch-up to its end: the fog entries it covered (`covered`, its fog list) leave the part, and it is a learning
 /// activity on the part, which starts or resets its staleness (#1373; opening it is not). No PR brief is marked read, so each
-/// stays to be entered on its own.
+/// stays to be entered on its own. The part is one of the map `which`, whichever shows by now; none for the one on screen.
 pub fn complete(
     file: &Path,
     project: &str,
+    which: Option<Which>,
     part: &str,
     covered: &[String],
 ) -> Result<crate::map::UserState, String> {
@@ -134,7 +136,7 @@ pub fn complete(
     let activity = crate::staleness::Activity::CatchUp;
     crate::staleness::record(file, project, part, activity, crate::ratify::now())?;
     let commits = covered.iter().cloned().collect();
-    crate::fog::clear_commits(file, project, &commits, &[part.to_string()].into())
+    crate::fog::clear_commits(file, project, which, &commits, &[part.to_string()].into())
 }
 
 /// The catch-up stored for `part` when it covers exactly `fog`, its current fog list; a different list makes it stale.
@@ -259,10 +261,10 @@ impl BothCatchUps {
     /// [`CatchUps::emitting`] for each.
     pub fn emitting(events: Arc<crate::Events>) -> Self {
         Self {
-            team: CatchUps::emitting(events.clone()),
+            team: CatchUps::emitting(events.clone(), Which::Team),
             mine: CatchUps {
                 personal: true,
-                ..CatchUps::emitting(events)
+                ..CatchUps::emitting(events, Which::Mine)
             },
         }
     }
@@ -274,11 +276,11 @@ impl BothCatchUps {
 }
 
 impl CatchUps {
-    /// The catch-ups, sending the page each draft as it grows and how its write ended.
-    pub fn emitting(events: Arc<crate::Events>) -> Self {
+    /// The catch-ups of the parts of the map `which`, sending the page each draft as it grows and how its write ended.
+    fn emitting(events: Arc<crate::Events>, which: Which) -> Self {
         Self::telling(move |project, draft, what| match what {
             Told::Grew { moved } => {
-                let grown = json!({ "project": project, "draft": draft });
+                let grown = json!({ "project": project, "which": which, "draft": draft });
                 events.emit("catch-up-draft", grown);
                 if moved {
                     events.emit("map-landed", project.into());
@@ -287,7 +289,7 @@ impl CatchUps {
             // The end names its write, so no other write of the part is taken for the one read.
             Told::Ended(stored) => {
                 let (part, fog) = (&draft.catch_up.part, &draft.catch_up.fog);
-                let ended = json!({ "project": project, "part": part, "fog": fog, "started": draft.started, "stored": stored });
+                let ended = json!({ "project": project, "which": which, "part": part, "fog": fog, "started": draft.started, "stored": stored });
                 events.emit("catch-up-ended", ended);
             }
         })
@@ -359,8 +361,7 @@ pub fn store_of(project: &str, personal: bool) -> Option<CatchUpStore> {
 }
 
 /// The text of `project`'s Personal map or of its team's, whichever shows; none when that one is gone.
-fn map_of(project: &str, personal: bool) -> Option<String> {
-    use crate::personal_map::Which;
+pub(crate) fn map_of(project: &str, personal: bool) -> Option<String> {
     let which = if personal { Which::Mine } else { Which::Team };
     let read = crate::map::read_which(Path::new(project), which);
     read.source.filter(|_| read.personal == personal)
@@ -747,15 +748,16 @@ pub fn part_catch_up(
     Ok(Some(opened))
 }
 
-/// `part`'s catch-up over `fog` was read to its end (its last step seen, its check answered when it holds one): those entries leave
+/// The catch-up of `part`, one of the map `which`, over `fog` was read to its end (its last step seen, its check answered when it holds one): those entries leave
 /// the part, and no PR brief is marked read.
 pub fn part_catch_up_done(
     app: &App,
     project: String,
+    which: Option<Which>,
     part: String,
     fog: Vec<String>,
 ) -> Result<(), String> {
-    complete(&crate::map::state_file()?, &project, &part, &fog)?;
+    complete(&crate::map::state_file()?, &project, which, &part, &fog)?;
     app.events.emit("map-landed", serde_json::json!(project));
     Ok(())
 }
