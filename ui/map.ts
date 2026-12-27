@@ -43,7 +43,7 @@ import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
 import { BuildEdits, drawUnsaved } from "./map-unsaved.js";
 import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
-import { mapLawDraft } from "./law-draft.js";
+import { lawMap, mapLawDraft } from "./law-draft.js";
 import { drawUpdate, updateLanded } from "./map-update.js";
 import { currentSurface, firstShowsNow, showSurface, surfaceMoved, surfaceZoomed } from "./map-surface.js";
 import { drawScan, mapCanvas, openScanDrawer, scanSpots, type PlacedRow, placedRows, replayScan, restorePlacements } from "./map-scan.js";
@@ -2437,8 +2437,9 @@ function drawShown() {
   const misted = doc?.ok && !past && !timeline && doc.parts.some((part) => own(loaded?.fog, part.id));
   const laws = element("map-law-draft");
   if ((loaded?.from === "checkout" || loaded?.from === "default-branch") && doc?.ok && !past && !shown && !timeline) {
-    if (lawDraftPanel?.project !== loaded.project) lawDraftPanel = mapLawDraft(laws, loaded.project, doc);
-    lawDraftPanel.show(doc, loaded);
+    const map = lawMap(loaded);
+    if (lawDraftPanel?.project !== loaded.project || lawDraftPanel.map !== map) lawDraftPanel = mapLawDraft(laws, loaded.project, map, doc);
+    lawDraftPanel.show(doc);
   } else if (lawDraftPanel) {
     lawDraftPanel = null;
     laws.hidden = true;

@@ -23,7 +23,7 @@ export const forFilms = ["part_catch_up", "catch-up-draft", "catch-up-ended"];
 const empty = {
   about: { version: "", start: 0 },
   cards: { brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] },
-  law_draft: { fills: [], laws: [], dropped: 0, gone: 0, all_failed: false, muted: null, muted_parts: {}, opens_pr: false, estimate: { text: "", measured: null } },
+  law_draft: { fills: [], laws: [], dropped: 0, gone: 0, all_failed: false, muted: null, muted_parts: {}, estimate: { text: "", measured: null } },
   map_git: { in_head: true, changed: false, branch: null, pushed: true, left_out: [] },
   map_marks: [],
   map_proof: [],

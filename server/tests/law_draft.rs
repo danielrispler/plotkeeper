@@ -461,6 +461,21 @@ fn assert_back_a_law_reads_kept_sentence(b: &Bench) {
     assert!(prompt.contains("Writes once."));
 }
 
+/// The first law kept is in the map's text `after`, and the second still waits.
+fn assert_joined_the_map(b: &Bench, after: &str, personal: bool) {
+    let map: Value = serde_json::from_str(after).unwrap();
+    let kept = json!({"id":"app-writes-once","on":"app","text":"Writes once.","backing":"trust"});
+    assert_eq!(map["laws"], json!([kept]), "kept trust law");
+    assert_eq!(ids(&b.view()), ["app-reads-twice"]);
+    if personal {
+        let git_sees = git(Path::new(&b.main), &["status", "--porcelain"]);
+        assert_eq!(git_sees, "A  app.rs\nA  db.rs", "nothing at the root");
+        assert_eq!(b.bodies(), [""; 0]);
+    } else {
+        assert_back_a_law_reads_kept_sentence(b);
+    }
+}
+
 /// The PR body of both laws kept, the second one edited.
 const KEPT_BODY: &str = "These laws are on trust.
 
@@ -482,14 +497,12 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
         if case == "moved to default branch" || case == "Personal" {
             b.pr_flow();
         }
-        let root = Path::new(&b.main).join("system-map.json");
-        let path = if case == "Personal" {
+        let mut path = Path::new(&b.main).join("system-map.json");
+        if case == "Personal" {
             b.personal();
-            fs::remove_file(&root).unwrap();
-            b.place()
-        } else {
-            root.clone()
-        };
+            fs::remove_file(&path).unwrap();
+            path = b.place();
+        }
         b.drafts.start(&b.main, "app").unwrap();
         b.wait(|v| v["fills"][0]["state"] == "ready");
         let before = fs::read_to_string(&path).unwrap();
@@ -535,22 +548,7 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
             assert!(b.kept_review().contains("law:app-writes-once/text"));
         } else if one {
             assert!(result.unwrap().is_none(), "{case}");
-            let map: Value = serde_json::from_str(&after).unwrap();
-            assert_eq!(
-                map["laws"][0],
-                json!({"id":"app-writes-once","on":"app","text":"Writes once.","backing":"trust"}),
-                "kept trust law"
-            );
-            assert_eq!(map["laws"].as_array().unwrap().len(), 1);
-            assert_eq!(b.view()["laws"].as_array().unwrap().len(), 1);
-            assert_eq!(b.view()["laws"][0]["id"], "app-reads-twice");
-            if case == "Personal" {
-                let git_sees = git(Path::new(&b.main), &["status", "--porcelain"]);
-                assert_eq!(git_sees, "A  app.rs\nA  db.rs", "nothing at the root");
-                assert!(b.bodies().is_empty() && !root.exists());
-            } else {
-                assert_back_a_law_reads_kept_sentence(&b);
-            }
+            assert_joined_the_map(&b, &after, case == "Personal");
         } else if case == "target gone" {
             result.unwrap();
             assert_eq!(b.view()["gone"], 2);
