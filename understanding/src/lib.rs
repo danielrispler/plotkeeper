@@ -747,10 +747,14 @@ impl ClaudeWriter {
         self
     }
 
-    /// Whether lookup found `claude`, which PR briefs need whatever writer writes summaries (spec #320).
-    /// `find_claude` keeps the bare name when it finds no path.
+    /// Whether lookup found `claude`.
     pub fn claude_found(&self) -> bool {
-        self.program_of(WriterKind::Claude).0.is_absolute()
+        self.found(WriterKind::Claude)
+    }
+
+    /// Whether lookup found writer `kind`'s program: it keeps the bare name when it finds no path. No HTTP writer has one.
+    pub fn found(&self, kind: WriterKind) -> bool {
+        !kind.http() && self.program_of(kind).0.is_absolute()
     }
 
     /// The program that writes now.

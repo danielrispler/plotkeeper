@@ -88,6 +88,14 @@ impl WriterKind {
         }
     }
 
+    /// The program's own name, as the page says who writes an explanation.
+    pub fn agent(self) -> &'static str {
+        match self {
+            WriterKind::Claude => "Claude Code",
+            _ => self.name(),
+        }
+    }
+
     /// Whose service gets the writer's text; the OpenAI-compatible API's while no base URL is set.
     pub fn provider(self) -> &'static str {
         match self {
@@ -170,7 +178,7 @@ impl WriterKind {
     }
 
     /// Whether explanations may be written with `model`. `claude` takes any id, as it does for summaries.
-    pub(crate) fn briefs_with(self, model: &str) -> bool {
+    pub fn briefs_with(self, model: &str) -> bool {
         self == WriterKind::Claude || self.brief_models().iter().any(|m| m.model == model)
     }
 

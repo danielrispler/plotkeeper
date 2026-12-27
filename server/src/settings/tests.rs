@@ -1,7 +1,7 @@
 use super::{
-    PrConsent, brief_backfill_in, edit_text, plain_json, pr_briefs_effort_in, pr_briefs_model_in,
-    pr_consent_in, run_settings_in, save_explanations_in, save_pr_briefs_auto_in, save_writer_in,
-    summaries_notice, summary_writer_in, write_in,
+    BriefChoice, PrConsent, brief_backfill_in, brief_choice_in, edit_text, plain_json,
+    pr_consent_in, run_settings_in, save_brief_writer_in, save_explanations_in,
+    save_pr_briefs_auto_in, save_writer_in, summaries_notice, summary_writer_in, write_in,
 };
 use serde_json::json;
 use studio_understanding::WriterKind;
@@ -585,54 +585,103 @@ fn an_answer_is_saved_to_the_key_that_names_the_folder_and_takes_effect() {
 }
 
 #[test]
-fn the_pr_briefs_model_is_opus_unless_the_settings_name_another() {
-    assert_eq!(pr_briefs_model_in(""), "opus");
-    assert_eq!(pr_briefs_model_in("not json"), "opus");
-    assert_eq!(
-        pr_briefs_model_in(r#"{ "prBriefs": { "model": "" } }"#),
-        "opus"
-    );
-    assert_eq!(
-        pr_briefs_model_in(r#"{ "prBriefs": { "model": 3 } }"#),
-        "opus"
-    );
-    let set = "{ // the briefs\n \"prBriefs\": { \"model\": \"sonnet\", }, }";
-    assert_eq!(pr_briefs_model_in(set), "sonnet");
-    let commented = "{\n  \"prBriefs\": { \"model\": \"sonnet\" }, // cheaper\n}\n";
-    assert_eq!(pr_briefs_model_in(commented), "sonnet");
-    // The summaries' model is its own setting.
-    assert_eq!(
-        pr_briefs_model_in(r#"{ "summaries": { "model": "haiku" } }"#),
-        "opus"
-    );
+fn who_writes_explanations_is_claude_at_opus_and_low_unless_the_settings_name_another() {
+    use WriterKind::{Claude, Codex};
+    let briefs = |of: &str| format!(r#"{{ "prBriefs": {{ {of} }} }}"#);
+    for (text, writer, model, effort) in [
+        (String::new(), Some(Claude), "opus", "low"),
+        ("not json".into(), Some(Claude), "opus", "low"),
+        (briefs(r#""model": """#), Some(Claude), "opus", "low"),
+        (briefs(r#""model": 3"#), Some(Claude), "opus", "low"),
+        (
+            "{ // the briefs\n \"prBriefs\": { \"model\": \"sonnet\", }, }".into(),
+            Some(Claude),
+            "sonnet",
+            "low",
+        ),
+        (
+            "{\n  \"prBriefs\": { \"model\": \"sonnet\", \"effort\": \"medium\" }, // cheaper\n}\n"
+                .into(),
+            Some(Claude),
+            "sonnet",
+            "medium",
+        ),
+        // Claude's own effort: no --effort at all.
+        (briefs(r#""effort": "default""#), Some(Claude), "opus", ""),
+        (briefs(r#""effort": """#), Some(Claude), "opus", ""),
+        (briefs(r#""effort": "turbo""#), Some(Claude), "opus", "low"),
+        // The summaries' settings are their own.
+        (
+            r#"{ "summaries": { "writer": "codex", "model": "haiku", "effort": "high" } }"#.into(),
+            Some(Claude),
+            "opus",
+            "low",
+        ),
+        (briefs(r#""writer": "claude""#), Some(Claude), "opus", "low"),
+        (
+            briefs(r#""writer": "codex""#),
+            Some(Codex),
+            "gpt-6.2-sol",
+            "medium",
+        ),
+        // A model of another writer is kept as it is written, so it is refused by name and never swapped.
+        (
+            briefs(r#""writer": "codex", "model": "opus", "effort": "low""#),
+            Some(Codex),
+            "opus",
+            "low",
+        ),
+        // One that writes none, or that nobody knows, is no writer: never Claude in its place.
+        (briefs(r#""writer": "copilot""#), None, "opus", "low"),
+        (briefs(r#""writer": "Codex""#), None, "opus", "low"),
+        (briefs(r#""writer": 3"#), None, "opus", "low"),
+    ] {
+        let want = BriefChoice {
+            writer,
+            model: model.into(),
+            effort: effort.into(),
+        };
+        assert_eq!(brief_choice_in(&text), want, "{text}");
+    }
 }
 
 #[test]
-fn the_pr_briefs_effort_is_low_unless_the_settings_name_another_or_claudes_own() {
-    assert_eq!(pr_briefs_effort_in(""), "low");
-    assert_eq!(
-        pr_briefs_effort_in(r#"{ "prBriefs": { "model": "opus" } }"#),
-        "low"
-    );
-    let medium = "{ // slower, more thought\n \"prBriefs\": { \"effort\": \"medium\", }, }";
-    assert_eq!(pr_briefs_effort_in(medium), "medium");
-    // Claude's own effort: no --effort at all.
-    assert_eq!(
-        pr_briefs_effort_in(r#"{ "prBriefs": { "effort": "default" } }"#),
-        ""
-    );
-    assert_eq!(
-        pr_briefs_effort_in(r#"{ "prBriefs": { "effort": "" } }"#),
-        ""
-    );
-    assert_eq!(
-        pr_briefs_effort_in(r#"{ "prBriefs": { "effort": "turbo" } }"#),
-        "low"
-    );
-    assert_eq!(
-        pr_briefs_effort_in(r#"{ "summaries": { "effort": "high" } }"#),
-        "low"
-    );
+fn a_picked_explanation_writer_is_saved_whole_and_an_unlisted_model_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let before = "{\n  // mine\n  \"prBriefs\": { \"model\": \"haiku\", \"projects\": { \"/w/app\": true } }\n}\n";
+    std::fs::write(&file, before).unwrap();
+    for (writer, model) in [
+        (WriterKind::Codex, "opus"),
+        (WriterKind::Codex, "gpt-6-luna"),
+        (WriterKind::Claude, "haiku"),
+        (WriterKind::Copilot, "auto"),
+    ] {
+        let refused = save_brief_writer_in(&file, Some(before), writer, model).unwrap_err();
+        assert!(refused.contains(model), "{refused}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    }
+    let mut text = before.to_string();
+    for (writer, model, effort) in [
+        (WriterKind::Codex, "gpt-6.2-sol", "medium"),
+        (WriterKind::Claude, "sonnet", "medium"),
+        (WriterKind::Claude, "opus", "low"),
+    ] {
+        text = save_brief_writer_in(&file, Some(&text), writer, model).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        let want = BriefChoice {
+            writer: Some(writer),
+            model: model.into(),
+            effort: effort.into(),
+        };
+        assert_eq!(brief_choice_in(&text), want);
+        assert!(
+            text.contains("// mine") && pr_consent_in(&text, "/w/app") == PrConsent::On,
+            "{text}"
+        );
+    }
+    let stale = save_brief_writer_in(&file, Some(before), WriterKind::Codex, "gpt-6.2-sol");
+    assert!(stale.unwrap_err().contains("changed since"));
 }
 
 #[test]

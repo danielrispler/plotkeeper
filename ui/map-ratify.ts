@@ -10,6 +10,7 @@ import { copyOverturn, decideWith, detailLines, evidenceLine, mapCheckLine, mapL
 import { estimateLine, spentLine } from "./run-cost.js";
 import { logStop } from "./stop-rules.js";
 import type { ImportSite, LinkSites, Loosening, MapReview, RatifyRow } from "./types.js";
+import { claudeFound } from "./writers.js";
 
 // `flags`: what the Map text review flagged on it (`reviewFlags`, #645), which an overturn quotes; `item`: a Still true? row's review item
 // id (#698).
@@ -240,7 +241,9 @@ export function mapReviewNode(review: MapReview | null, start: () => Promise<unk
   // What its run took, beside what it found (#1056); the estimate goes after the button that starts another.
   const took = spentLine(review?.cost, "ratify-review-cost", "span");
   if (took) node.append(took);
-  if (said.start) {
+  // Claude Code alone reviews, also where another program wrote the brief (#1774).
+  if (said.start && !claudeFound()) node.append(text("span", "Checking the map's text needs Claude Code, which was not found."));
+  else if (said.start) {
     const button = pressable(text("button", said.start, "btn quiet ratify-review-start"), null);
     hint(button, "Check this PR's changed map text against its code, reading only; nothing waits on it");
     button.addEventListener("click", () => {

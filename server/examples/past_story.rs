@@ -22,11 +22,8 @@ fn main() -> Result<(), String> {
     let store = BriefStore::open(output).map_err(|e| e.to_string())?;
     let writer = ClaudeWriter::beside(&output.join("events"))
         .map_err(|e| e.to_string())?
-        .with_brief_effort(settings::pr_briefs_effort);
-    if !writer.claude_found() {
-        return Err("stories need Claude Code".into());
-    }
-    let briefs = PrBriefs::new(Some(Arc::new(writer)));
+        .with_brief_effort(settings::claude_brief_effort);
+    let briefs = PrBriefs::of(Arc::new(writer));
     let story = briefs.write_past(&project.to_string_lossy(), commit, gh, &store, None)?;
     println!("#{} {} at {}", story.pr, story.brief.title, story.head);
     Ok(())

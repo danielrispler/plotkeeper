@@ -3,6 +3,8 @@
 // to read or open has one row; a row opens the PR's panel (`pr-panel.ts`, spec #957). A map with no story yet also offers one merged PR to
 // try there (spec #1485), alone or as one line under the open PRs.
 
+import { briefWriters } from "./brief-writer.js";
+import { canWrite, needsShort } from "./brief-writer-model.js";
 import { cut, failure, hint, invoke, keyed, pageStore, pressable, text } from "./dom.js";
 import { branchOf } from "./history.js";
 import { studio } from "./state.js";
@@ -14,8 +16,7 @@ import { type Consent, saysWriting } from "./pr-panel-model.js";
 import { introduce } from "./introduce.js";
 import { watchSeen } from "./seen.js";
 import { logStop } from "./stop-rules.js";
-import type { PrToTry, ReadyPr } from "./types.js";
-import { briefsWritten } from "./writers.js";
+import type { BriefWriters, PrToTry, ReadyPr } from "./types.js";
 import { NOT_SENT } from "./words.js";
 
 export type TrayRow = { number: number; title: string; note: string };
@@ -24,20 +25,20 @@ export type TrayRow = { number: number; title: string; note: string };
  * The tray's rows (spec #957, ticket #960): one per PR, every one a button; none when nothing is ready, so the tray is not drawn. Left
  * out: a quiet PR (nothing it tracks changed) with no older brief to read, and a PR with no brief stored whose brief is being written ahead, which appears when the
  * brief lands. A write Daniel started (`asked`) keeps its row. In a project that is not "on" (`consent`, spec #1485) opening a row writes
- * nothing, so the note says what was explained, and no other write is said to run. Without `claude` (`briefs` false) no brief is written, so a PR with none
- * stored says briefs need Claude (spec #320). A stored brief says how far Daniel is: "N of M chapters read", "read", or "brief ready";
+ * nothing, so the note says what was explained, and no other write is said to run. When the chosen writer is missing (`who`) no brief is written, so a PR with none
+ * stored says what briefs need (spec #320, #1774). A stored brief says how far Daniel is: "N of M chapters read", "read", or "brief ready";
  * after a push, why it is what it is (`note`, #477 part B); a short brief, made by code for a PR that changes the map but fogs
  * nothing (#644), says "map changed" in place of "brief ready".
  */
 const notSent = `${NOT_SENT} Open it to try again`;
-export const trayRows = (ready: ReadyPr[], consent: Consent, briefs = true): TrayRow[] =>
+export const trayRows = (ready: ReadyPr[], consent: Consent, who: BriefWriters | null = null): TrayRow[] =>
   ready.flatMap((pr): TrayRow[] => {
     const title = pr.title || `PR #${pr.number}`;
     const brief = pr.brief;
     const row = (note: string): TrayRow[] => [{ number: pr.number, title, note: `#${pr.number} · ${note}` }];
     if (brief?.quiet) return brief.chapters.length ? row("nothing to explain at the newest push") : [];
     if (!brief || brief.chapters.length === 0) {
-      if (!briefs) return row("briefs need Claude");
+      if (!canWrite(who)) return row(needsShort(who));
       if (saysWriting(brief, consent)) return brief?.asked ? row("writing the brief…") : [];
       if (brief?.failed) return row(brief.not_sent ? notSent : "the brief could not be written; open it to try again");
       // With "on", opening the row writes the brief (the start writes only a few, newest first).
@@ -130,7 +131,7 @@ function paint(view: MapView, expanded = false) {
   // ReadyPr has no creation date. Higher PR numbers were opened later.
   const ready = showsNow(view) ? [...(view.state.ready ?? [])] : [];
   ready.sort((a, b) => local(b) - local(a) || b.number - a.number);
-  const rows = trayRows(ready, view.state.pr_consent, briefsWritten());
+  const rows = trayRows(ready, view.state.pr_consent, briefWriters());
   const offer = showsNow(view) && asked?.project === view.project && !isDismissed(view.project) ? asked.offer : null;
   const { tray } = view.slots;
   const previous = tray.querySelector<HTMLElement>(".tray-list");

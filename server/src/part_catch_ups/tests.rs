@@ -2,6 +2,7 @@ use super::*;
 use crate::fog::{Strength, effective, refresh};
 use crate::map::{UserState, read_user};
 use studio_test_support::{git as run, repo};
+use studio_understanding::pr_brief::BriefWriter;
 
 const MAP: &str = r#"{"version":1,
   "parts":[
@@ -229,7 +230,7 @@ fn a_ready_offer_carries_the_catch_ups_title_and_step_headlines_and_never_its_gi
         })
         .unwrap();
     let catch_ups = CatchUps::default();
-    let offered = catch_up_offer(Some(&store), &catch_ups, true, "p", "a", &fog);
+    let offered = catch_up_offer(Some(&store), &catch_ups, None, "p", "a", &fog);
     let Offer::CatchUp { ready, outline, .. } = &offered else {
         panic!("a catch-up: {offered:?}");
     };
@@ -267,7 +268,7 @@ fn a_ready_offer_carries_the_catch_ups_title_and_step_headlines_and_never_its_gi
         "a step without a law has no law field: {wire}"
     );
 
-    let stale = catch_up_offer(Some(&store), &catch_ups, true, "p", "a", &fog[..1]);
+    let stale = catch_up_offer(Some(&store), &catch_ups, None, "p", "a", &fog[..1]);
     assert!(
         matches!(
             stale,
@@ -320,7 +321,7 @@ fn a_part_whose_stored_catch_up_covers_entries_all_still_fogged_offers_it_as_old
     let grown = catch_up_offer(
         Some(&store),
         &catch_ups,
-        true,
+        None,
         "p",
         "a",
         &list(&["c1", "c2", "c3"]),
@@ -357,7 +358,7 @@ fn a_part_whose_stored_catch_up_covers_entries_all_still_fogged_offers_it_as_old
     let cleared = catch_up_offer(
         Some(&store),
         &catch_ups,
-        true,
+        None,
         "p",
         "a",
         &list(&["c2", "c3"]),
@@ -370,7 +371,7 @@ fn a_part_whose_stored_catch_up_covers_entries_all_still_fogged_offers_it_as_old
     let fresh = catch_up_offer(
         Some(&store),
         &catch_ups,
-        true,
+        None,
         "p",
         "a",
         &list(&["c1", "c2"]),
@@ -389,12 +390,13 @@ fn a_part_whose_stored_catch_up_covers_entries_all_still_fogged_offers_it_as_old
 }
 
 #[test]
-fn without_claude_a_catch_up_is_muted_with_why_unless_one_is_stored_and_a_stored_one_still_opens() {
+fn without_its_writer_a_catch_up_is_muted_with_why_unless_one_is_stored_and_a_stored_one_still_opens()
+ {
     let data = tempfile::tempdir().unwrap();
     let store = || CatchUpStore::open(data.path()).unwrap();
     put_catch_up(&store(), &["c1", "c2"], "The story");
-    let why =
-        "Catch up needs Claude Code, which was not found. Install it, then restart plotkeeper.";
+    let needs = "Codex, which was not found. Install it, then restart plotkeeper.";
+    let why = "Catch up needs Codex, which was not found. Install it, then restart plotkeeper.";
     // (the part's fog, whether there is a writer, the reason its offer gives)
     let cases: [(&[&str], bool, Option<&str>); 5] = [
         (&["c1", "c2"], false, None),
@@ -405,18 +407,18 @@ fn without_claude_a_catch_up_is_muted_with_why_unless_one_is_stored_and_a_stored
     ];
     for (fog, writes, want) in cases {
         let catch_ups = CatchUps::default();
-        let offered = catch_up_offer(Some(&store()), &catch_ups, writes, "p", "a", &list(fog));
+        let needs = (!writes).then_some(needs);
+        let offered = catch_up_offer(Some(&store()), &catch_ups, needs, "p", "a", &list(fog));
         let Offer::CatchUp { muted, .. } = &offered else {
             panic!("a catch-up: {offered:?}");
         };
-        assert_eq!(*muted, want, "{fog:?} {writes}");
+        assert_eq!(muted.as_deref(), want, "{fog:?} {writes}");
     }
     // A press with no writer: the stored one opens, an older one when asked for, and any other is refused with the same reason.
     let press = |fog: &[&str], older: bool| {
         ask(
             &CatchUps::default(),
-            None,
-            "opus".into(),
+            Err(needs.into()),
             "p",
             "a",
             list(fog),
@@ -564,8 +566,10 @@ impl CatchUpRig {
         let ended = self.ended.clone();
         ask(
             &self.catch_ups,
-            Some(writer.clone()),
-            "opus".into(),
+            Ok(Chosen {
+                writer: writer.clone(),
+                model: "opus".into(),
+            }),
             &self.rig.main,
             part,
             self.fog(part),
@@ -866,7 +870,7 @@ fn an_offer_says_its_write_was_not_sent_for_that_fog_list_alone() {
     let said = |list: &[String]| {
         let store = rig.store();
         let main = &rig.rig.main;
-        match catch_up_offer(Some(&store), &rig.catch_ups, true, main, "a", list) {
+        match catch_up_offer(Some(&store), &rig.catch_ups, None, main, "a", list) {
             Offer::CatchUp {
                 ready,
                 failed,
@@ -1099,7 +1103,7 @@ fn a_catch_up_written_over_a_part_s_unread_commits_on_diverged_history_is_offere
         "The story",
     );
     let unread = crate::fog::unread(&read_user(&file, &project), MAP);
-    let offered = offers(&CatchUps::default(), true, &project, &unread);
+    let offered = offers(&CatchUps::default(), None, &project, &unread);
     assert!(
         matches!(offered.get("a"), Some(Offer::CatchUp { ready: true, .. })),
         "{offered:?}"

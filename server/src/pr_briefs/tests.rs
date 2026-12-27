@@ -3443,6 +3443,77 @@ pub(crate) fn story_app() -> crate::App {
     app
 }
 
+/// Who writes is the settings' choice at the start of each write: a missing program is named, and the installed one never steps in.
+#[test]
+fn the_chosen_writer_writes_and_a_missing_one_is_named_and_never_replaced() {
+    use studio_understanding::{ClaudeWriter, WriterKind};
+    crate::isolated_home::set();
+    let [settings, _] = crate::settings::paths().unwrap();
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let program = |found: bool, name: &str| {
+        if found {
+            dir.path().join(name)
+        } else {
+            name.into()
+        }
+    };
+    let missing = |name: &str| {
+        Some(format!(
+            "{name}, which was not found. Install it, then restart plotkeeper."
+        ))
+    };
+    let codex = r#""writer": "codex""#;
+    // (claude found, codex found, the settings, the model that writes, what writing needs)
+    for (claude, has_codex, briefs, model, needs) in [
+        (true, false, "", Some("opus"), None),
+        (true, true, "", Some("opus"), None),
+        (true, true, r#""model": "sonnet""#, Some("sonnet"), None),
+        (false, true, "", None, missing("Claude Code")),
+        (false, true, codex, Some("gpt-6.2-sol"), None),
+        (true, false, codex, None, missing("Codex")),
+        (
+            true,
+            true,
+            r#""writer": "codex", "model": "opus""#,
+            None,
+            Some("another `prBriefs.model` in settings.json, as Codex does not write them with \"opus\".".into()),
+        ),
+        (
+            true,
+            true,
+            r#""writer": "agy""#,
+            None,
+            Some("another `prBriefs.writer` in settings.json, as this one does not write them.".into()),
+        ),
+    ] {
+        std::fs::write(&settings, format!(r#"{{ "prBriefs": {{ {briefs} }} }}"#)).unwrap();
+        let folder = || dir.path().to_path_buf();
+        let programs = ClaudeWriter::new(program(claude, "claude"), folder())
+            .with_codex(program(has_codex, "codex"), folder());
+        let queue = PrBriefs::of(std::sync::Arc::new(programs));
+        let row = format!("{claude} {has_codex} {briefs}");
+        let chosen = queue.chosen();
+        assert_eq!(chosen.as_ref().ok().map(|c| c.model.as_str()), model, "{row}");
+        assert_eq!(chosen.err(), needs, "{row}");
+        assert_eq!(queue.writes(), needs.is_none(), "{row}");
+        let page = queue.writers();
+        assert_eq!(page.needs, needs, "{row}");
+        let listed: Vec<_> = (page.choices.iter())
+            .map(|c| (c.kind, c.provider, c.model.as_str(), c.found))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (WriterKind::Claude, "Anthropic", "opus", claude),
+                (WriterKind::Claude, "Anthropic", "sonnet", claude),
+                (WriterKind::Codex, "OpenAI", "gpt-6.2-sol", has_codex),
+            ],
+            "{row}"
+        );
+    }
+}
+
 /// The page sends what it played: the story may have been rewritten, or its PR merged, since it opened.
 #[test]
 #[allow(clippy::too_many_lines, reason = "a table of cases, one per row")]
@@ -3607,7 +3678,7 @@ fn past_story_offer_counts_placed_and_unowned_files_on_todays_map() {
         (0, 1, 0, "core", json!("no-part")),
         (0, 0, 2, "core", json!("map-only")),
         (0, 0, 0, "core", json!("map-only")),
-        (0, 0, 0, "missing", json!("no-claude")),
+        (0, 0, 0, "missing", json!("no-writer")),
     ] {
         let (dir, project) = repo();
         let at = dir.path();

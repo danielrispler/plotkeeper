@@ -33,13 +33,12 @@ pub fn set_summaries_on(app: &App, on: bool) {
     app.writing.summaries_on(on);
 }
 
-/// What the page's writer section lists (spec #320): available writers, whether summaries are on, and whether PR briefs
-/// can be written, which needs `claude`.
+/// What the page's writer section lists (spec #320): available writers and whether summaries are on. Who writes PR explanations is
+/// `pr_briefs::BriefWriters`.
 #[derive(serde::Serialize)]
 pub struct Writers {
     pub writers: Vec<studio_understanding::FoundWriter>,
     pub summaries_on: bool,
-    pub briefs: bool,
     /// The API-key writers whose key is set; never a key.
     pub keys: Vec<WriterKind>,
     /// The OpenAI-compatible writer's base URL, from `settings.json`; none: OpenAI's own.
@@ -80,7 +79,6 @@ pub fn writers(app: &App) -> Writers {
     Writers {
         writers,
         summaries_on: app.summaries_on.load(Ordering::Acquire),
-        briefs: app.briefs.writes(),
         keys,
         base_url,
         key_store: app.keys.store(),

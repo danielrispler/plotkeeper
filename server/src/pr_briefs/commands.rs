@@ -185,23 +185,24 @@ pub fn lookup_later(
         let (app, project) = (app.clone(), project.to_string());
         looking.push(std::thread::spawn(move || {
             let briefs = &app.briefs;
-            // Without `claude` a PR that changes the map but fogs nothing still gets its short brief and its head's map check, and a
+            // Without a writer a PR that changes the map but fogs nothing still gets its short brief and its head's map check, and a
             // read is still carried over. So does one of a project that is not "on" (#1486), read now, so a change takes effect with
             // no restart (#1206).
             let on = briefs.answer(&project) == PrConsent::On;
-            let writer = briefs.writer.clone().filter(|_| on);
+            let chosen = briefs.chosen().ok().filter(|_| on);
             let Some(store) = store_of(&project) else {
                 return;
             };
-            let Some(claim) = briefs.claim(&project, pr.number, writer.is_some()) else {
+            let Some(claim) = briefs.claim(&project, pr.number, chosen.is_some()) else {
                 return;
             };
-            let model = briefs.model();
             let seen = briefs.seen_of(&project);
             let reading = reading_of(&project);
             let with = Writing {
-                writer: writer.as_deref().map(|w| w as &dyn BriefWriter),
-                model: &model,
+                writer: chosen
+                    .as_ref()
+                    .map(|c| c.writer.as_ref() as &dyn BriefWriter),
+                model: chosen.as_ref().map_or("", |c| c.model.as_str()),
                 store: &store,
                 reading: reading.as_ref().map(|r| r as &dyn Reading),
             };
@@ -211,7 +212,7 @@ pub fn lookup_later(
                 pr.number,
                 &pr.head,
                 || {
-                    if writer.is_some() {
+                    if chosen.is_some() {
                         // A write starts: the tray says so.
                         app.events
                             .emit("map-landed", serde_json::json!(project.clone()));
@@ -287,10 +288,10 @@ pub fn pr_brief(
     if !full && let Some((from, story)) = store.since(number, &head) {
         return Ok(Some(Opened::Brief(Box::new(since_view(from, story)))));
     }
-    let writer = briefs.writer.clone();
+    let chosen = briefs.chosen().ok();
     if let Some(stored) = store
         .get(number, &head)
-        .filter(|b| !b.stale && is_story(b, writer.is_some()))
+        .filter(|b| !b.stale && is_story(b, chosen.is_some()))
     {
         return Ok(Some(Opened::Brief(Box::new(view_of(
             &project, &store, stored, true,
@@ -302,8 +303,8 @@ pub fn pr_brief(
             .latest(number)
             .map(|latest| Opened::Brief(Box::new(view_of(&project, &store, latest, true)))));
     }
-    // Without `claude` a full brief cannot be rewritten, so the latest one opens; a short brief, made by code, is written as ever.
-    if writer.is_none()
+    // Without its writer a full brief cannot be rewritten, so the latest one opens; a short brief, made by code, is written as ever.
+    if chosen.is_none()
         && let Some(latest) = store.latest(number).filter(|b| !b.short)
     {
         return Ok(Some(Opened::Brief(Box::new(view_of(
@@ -314,12 +315,13 @@ pub fn pr_brief(
         let (app, project) = (app.clone(), project.clone());
         move |claim: BusyGuard| {
             let briefs = &app.briefs;
-            let model = briefs.model();
             let seen = briefs.seen_of(&project);
             let reading = reading_of(&project);
             let with = Writing {
-                writer: writer.as_deref().map(|w| w as &dyn BriefWriter),
-                model: &model,
+                writer: chosen
+                    .as_ref()
+                    .map(|c| c.writer.as_ref() as &dyn BriefWriter),
+                model: chosen.as_ref().map_or("", |c| c.model.as_str()),
                 store: &store,
                 reading: reading.as_ref().map(|r| r as &dyn Reading),
             };
@@ -535,7 +537,9 @@ pub fn pr_panel(
         number,
         landed.as_deref(),
     )?;
-    let (estimate, median_ms) = app.runner.past_story_estimate(&app.briefs.model());
+    let (estimate, median_ms) = app
+        .runner
+        .past_story_estimate(&crate::settings::brief_choice());
     if panel.merged {
         // Read the claim before the story. A write that finished during the Git
         // reads must leave the panel either writing or stored, never ready again.
@@ -586,7 +590,7 @@ fn past_reason(
     files: &[ChangedFile],
 ) -> Result<Option<PastReason>, String> {
     if !briefs.writes() {
-        return Ok(Some(PastReason::NoClaude));
+        return Ok(Some(PastReason::NoWriter));
     }
     let paths: Vec<_> = files.iter().map(|f| f.path.clone()).collect();
     if paths == [system_map::MAP_FILE] {
@@ -716,10 +720,7 @@ pub fn guard_draft(
     number: u64,
     landed: Option<String>,
 ) -> Result<crate::back_a_law::NewLaw, String> {
-    let writer = app
-        .briefs
-        .writer()
-        .ok_or("no writer: plotkeeper found no `claude` to ask")?;
+    let chosen = (app.briefs.chosen()).map_err(|needs| format!("Drafting a law needs {needs}"))?;
     let open = app.prs.ready(&project).iter().any(|r| r.number == number);
     let repo = Path::new(&project);
     if let Some(commit) = &landed {
@@ -732,12 +733,7 @@ pub fn guard_draft(
     let map_text = crate::map::read_map(Path::new(&project))
         .source
         .ok_or("this project has no map")?;
-    crate::back_a_law::draft(
-        writer.as_ref(),
-        &crate::settings::pr_briefs_model(),
-        &map_text,
-        &brief,
-    )
+    crate::back_a_law::draft(chosen.writer.as_ref(), &chosen.model, &map_text, &brief)
 }
 
 /// PR `number`'s "Since you read" story at `head` was read to its end (#497): the read carries over to `head` (`since_read`).
@@ -894,10 +890,12 @@ impl super::PrBriefs {
         if let Some(old) = store.past(landing.number, commit) {
             source.earlier_decisions = old.brief.decisions;
         }
-        let writer = self.writer.as_deref().ok_or("no brief writer")?;
+        let chosen = self
+            .chosen()
+            .map_err(|needs| format!("Stories need {needs}"))?;
         let story = write_pr_brief_staged(
-            writer,
-            &self.model(),
+            chosen.writer.as_ref(),
+            &chosen.model,
             &source,
             store,
             |line| log::warn!("past PR at {commit}: {line}"),

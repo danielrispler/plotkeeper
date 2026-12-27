@@ -1,0 +1,56 @@
+// Who writes PR explanations and Catch up (#1774), as pure words: the program and the company each line names, by the server's answer
+// (`brief_writers`, `BriefWriters` in `server/src/pr_briefs/queue.rs`). Nothing here knows a program but Claude Code, whose provider is the user's
+// own to set.
+
+import type { BriefWriterRow, BriefWriters } from "./types.js";
+
+/** Whether explanations can be written; until the server said, yes. */
+export const canWrite = (who: BriefWriters | null): boolean => !who || who.needs === null;
+
+const goTo = (by: BriefWriterRow) => (by.kind === "claude" ? "the provider your Claude Code uses, normally Anthropic" : by.provider);
+
+/** What a press sends, and to whom: `what` of the change, its diff and the map. */
+export function sendsLine(who: BriefWriters | null, what: string): string {
+  const by = who?.by;
+  return `Sends ${by?.name ?? "the program picked in Settings"} ${what}, up to 64 KB of its diff, and your map.${by ? ` They go to ${goTo(by)}.` : ""}`;
+}
+
+/** Why `what`, such as "Stories", cannot be written, null when they can. */
+export const needsLine = (who: BriefWriters | null, what: string): string | null => (who?.needs ? `${what} need ${who.needs}` : null);
+
+/** The same in a few words, for a row of the tray. */
+export const needsShort = (who: BriefWriters | null): string => `briefs need ${who?.by && !who.by.found ? who.by.name : "another writer"}`;
+
+const modelWords = (by: BriefWriterRow) => `${by.model}${by.effort ? `, ${by.effort} effort` : ""}`;
+
+/** The name a choice is saved and picked by. */
+export const choiceId = (by: Pick<BriefWriterRow, "kind" | "model">): string => `${by.kind}/${by.model}`;
+
+/** The options of the setting: each program and model that can write, the ones not found shown but not pickable, and one the file names that is not listed. */
+export function writerOptions(who: BriefWriters): { value: string; label: string; disabled: boolean }[] {
+  const label = (by: BriefWriterRow) =>
+    `${by.name} · ${modelWords(by)}${by.kind === "claude" && by.model === "sonnet" ? " · costs less" : ""}${by.found ? "" : " (not found)"}`;
+  const own = who.by && !who.choices.some((each) => choiceId(each) === choiceId(who.by as BriefWriterRow)) ? [who.by] : [];
+  return [
+    ...(who.by ? [] : [{ value: "", label: "Pick one…", disabled: true }]),
+    ...[...own, ...who.choices].map((each) => ({ value: choiceId(each), label: label(each), disabled: !each.found })),
+  ];
+}
+
+/** What picking `by` means, said before it is saved: who gets the text, and that projects explained automatically use it too. */
+export const pickedLine = (by: BriefWriterRow): string =>
+  `${by.name} gets the PR's or the commits' text, up to 64 KB of the diff, and your map, and they go to ${goTo(by)}. Projects that explain PRs automatically use it too, from the next one.`;
+
+/** The writer to offer in place of the one that is missing: the first that is installed. Never taken by itself. */
+export const insteadOf = (who: BriefWriters | null): BriefWriterRow | null => (canWrite(who) ? null : (who?.choices.find((each) => each.found) ?? null));
+
+/** What the Settings switch for automatic explanations covers. */
+export const automaticLine = (who: BriefWriters | null): string =>
+  `When on, each new PR of this project, whoever wrote it, is explained without asking, and again after each push. ${sendsLine(who, "the PR's description, linked issue and check results")} `;
+
+/** Whose limits an explanation uses. */
+export const loginLine = (who: BriefWriters | null): string => {
+  const name = who?.by?.name;
+  if (!name) return "";
+  return name === "Claude Code" ? "It uses your Claude Code login: your plan's limits, or your API credit. " : `It uses your ${name} login and its limits. `;
+};

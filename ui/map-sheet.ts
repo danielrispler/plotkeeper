@@ -14,6 +14,7 @@
 // The sheet's left edge resizes it (#445), and a click on the empty map closes it and its drawer (`map.ts`'s `pan`).
 
 import { logStop, markMap } from "./stop-rules.js";
+import { insteadNodes } from "./brief-writer.js";
 import { age, availability, closeButton, cut, element, failure, hint, invoke, isUnavailable, keepsFold, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
 import { checkLanded, currentMap, lawMark, nameIn, onBuildRead, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
 import { partLawDraft } from "./law-draft.js";
@@ -674,7 +675,7 @@ function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof 
   }
   const row = text("div", "", "catch-up-actions");
   row.append(...buttons);
-  return [row, ...(actions.main?.note ? [text("p", actions.main.note, "sheet-catch-up-note")] : [])];
+  return [row, ...(actions.main?.note ? [text("p", actions.main.note, "sheet-catch-up-note")] : []), ...(actions.main?.why ? insteadNodes("sheet") : [])];
 }
 
 // "Read the one you have" (#638): the stored catch-up of an earlier fog list, played under its own list, so reading it to the end clears only

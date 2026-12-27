@@ -640,6 +640,12 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             &arg::<String>(a, "path")?,
             arg(a, "line")?,
         )),
+        "brief_writers" => out(app.briefs.writers()),
+        "set_brief_writer" => res(crate::settings::save_brief_writer(
+            arg(a, "expected")?,
+            arg(a, "writer")?,
+            &arg::<String>(a, "model")?,
+        )),
         "set_pr_briefs_auto" => res(crate::pr_briefs::set_pr_briefs_auto(
             app,
             &arg::<String>(a, "project")?,

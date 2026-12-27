@@ -361,21 +361,21 @@ impl App {
         writer: Writer,
         effects: Arc<dyn Effects>,
     ) -> io::Result<App> {
-        // The PR briefs' writer is Claude whatever `summaries.writer` says, and never the fake of the checks. Without
-        // `claude` there is none, so only a short brief, made by code, is stored, and the page says briefs need Claude (spec #320, #634).
+        // The PR briefs' writer is the one `prBriefs.writer` names, whatever `summaries.writer` says, and never the fake of the
+        // checks. When its program is missing only a short brief, made by code, is stored, and the page says what briefs need (#634, #1774).
         // The first-run journey's `claude` is itself a fake, which keeps each call in its inbox, so there it stays the writer.
         let journey = std::env::var_os("PLOTKEEPER_JOURNEY_INBOX").is_some();
-        let briefs =
-            pr_briefs::PrBriefs::new(match std::env::var("PLOTKEEPER_CARD_WRITER").as_deref() {
-                Ok("fake") if !journey => None,
-                _ => ClaudeWriter::beside(log)
-                    .ok()
-                    .filter(ClaudeWriter::claude_found)
-                    .map(|w| {
-                        Arc::new(w.with_brief_effort(settings::pr_briefs_effort))
-                            as Arc<dyn studio_understanding::pr_brief::BriefWriter + Send + Sync>
-                    }),
-            });
+        let briefs = match std::env::var("PLOTKEEPER_CARD_WRITER").as_deref() {
+            Ok("fake") if !journey => None,
+            _ => ClaudeWriter::beside(log).ok(),
+        }
+        .map_or_else(
+            || pr_briefs::PrBriefs::new(None),
+            |programs| {
+                let programs = programs.with_brief_effort(settings::claude_brief_effort);
+                pr_briefs::PrBriefs::of(Arc::new(programs))
+            },
+        );
         let mut studio = Studio::with_roots(studio_understanding::worktree_root);
         studio.know_roots(saved_roots(log));
         let core: Core = Arc::new(Mutex::new(studio));

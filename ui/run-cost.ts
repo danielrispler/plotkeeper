@@ -35,10 +35,10 @@ const SUBSCRIPTION = "Uses your Claude subscription";
 export const LARGE_ABOVE = 15;
 
 // What a run uses, said before the click (#1272): a subscriber's share is in the hover alone, and an unknown plan gets no dollars.
-function usageOf(figure: Figure | null | undefined): { words: string; hover: string | null } {
+function usageOf(figure: Figure | null | undefined, program = "Claude Code"): { words: string; hover: string | null } {
   if (figure?.measured) return { words: SUBSCRIPTION, hover: `${figure.text}. ${costHover(figure)}` };
   if (figure?.api) return { words: `about ${figure.text}`, hover: costHover(figure) };
-  return { words: "Uses your Claude Code login", hover: null };
+  return { words: `Uses your ${program} login`, hover: null };
 }
 
 /** What a button's run uses: "Uses your Claude subscription"; null when the view carries no estimate, or without Claude Code, which every run uses. */
@@ -58,9 +58,9 @@ const largeOf = (what: "map" | "update", large: boolean, api: boolean) => ({
   warning: large && !api ? `Large ${what}: may use a large share of your plan's limit` : null,
 });
 
-/** Explain my map's and a past story's line, with their time. */
-export function buildUsage(figure: Figure | null | undefined, time: string, large = false) {
-  const { words, hover } = usageOf(figure);
+/** Explain my map's, a PR explanation's and a past story's line, with their time. `program`: whose login it uses when there is no figure. */
+export function buildUsage(figure: Figure | null | undefined, time: string, large = false, program?: string) {
+  const { words, hover } = usageOf(figure, program);
   const { size, warning } = largeOf("map", large, Boolean(figure?.api));
   return { line: `${words}${size} · ${time}`, share: figure?.measured ? hover : null, warning };
 }

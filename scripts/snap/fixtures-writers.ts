@@ -1,6 +1,6 @@
 // The writer's section of Settings: the writers found, their Test, and API keys.
 
-import type { Fixture } from "./base.ts";
+import { briefWritersOf, type Fixture } from "./base.ts";
 import { draftOf, group } from "./fixtures-map.ts";
 import { busySessions, confirmFirst, list, mapScanOf, mapState } from "./fixtures-shared.ts";
 
@@ -48,7 +48,7 @@ const writersOpen = (extra: Partial<Fixture>, check: string, press = false): Fix
 
 /** Unconfigured, with Claude and agy found and Cursor refused: preset to Claude, summaries off until a Test passes; picking agy tells of its copies and of Google's terms. */
 export const writersList = () =>
-  writersOpen({ writers: { writers: [claudeWriter, agyWriter, cursorWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the Windows Credential Manager" } }, `
+  writersOpen({ writers: { writers: [claudeWriter, agyWriter, cursorWriter], summaries_on: false, keys: [], base_url: null, key_store: "the Windows Credential Manager" } }, `
     const picks = [...document.querySelectorAll("#writer-pick option")].map((o) => o.textContent + (o.disabled ? "!" : ""));
     if (picks.join() !== "Claude,Antigravity,Cursor (not on native Windows yet)!") log("snap:fail the writers listed: " + picks.join());
     if (document.getElementById("writer-pick").value !== "claude") log("snap:fail the preset is not Claude");
@@ -67,7 +67,7 @@ export const writersList = () =>
 /** A passed Test of Codex, the first writer found. */
 export const writersPassed = () =>
   writersOpen({
-    writers: { writers: [{ ...claudeWriter, found: false }, codexWriter, agyWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+    writers: { writers: [{ ...claudeWriter, found: false }, codexWriter, agyWriter], summaries_on: false, keys: [], base_url: null, key_store: "the macOS Keychain" },
     test_writer: { outcome: "passed", line: "Passed: `codex` answered. Summaries are written with it.", settings: null },
   }, `
     if (document.getElementById("writer-pick").value !== "codex") log("snap:fail the preset is not codex, the first found");
@@ -76,7 +76,7 @@ export const writersPassed = () =>
 /** A failed Test with its reason and the writer's own fix. */
 export const writersFailed = () =>
   writersOpen({
-    writers: { writers: [claudeWriter, agyWriter], summaries_on: true, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+    writers: { writers: [claudeWriter, agyWriter], summaries_on: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
     test_writer: { outcome: "not_logged_in", line: "`claude` is not logged in. Run `claude` in a terminal and log in with /login.", settings: null },
   }, `${writerStatusBefore}
     document.getElementById("writer-test").click();
@@ -85,7 +85,7 @@ export const writersFailed = () =>
     if (!outcome?.classList.contains("failed") || !outcome.textContent.includes("/login")) log("snap:fail no failed outcome with its fix: " + outcome?.textContent);${writerStatusAfter("/login")}`);
 /** No API key set (#366): the writer is listed but cannot be picked, and the key row offers to add one. */
 export const writersKeyNotSet = () =>
-  writersOpen({ writers: { writers: [anthropicWriter, claudeWriter, agyWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" } }, `
+  writersOpen({ writers: { writers: [anthropicWriter, claudeWriter, agyWriter], summaries_on: false, keys: [], base_url: null, key_store: "the macOS Keychain" } }, `
     const first = document.querySelector("#writer-pick option");
     if (first?.textContent !== "Anthropic API key (not set)" || !first.disabled) log("snap:fail the unset key is not listed first and unpickable: " + first?.textContent);
     if (!document.getElementById("writer-key-state")?.textContent.includes("not set")) log("snap:fail the key row does not say not set");
@@ -97,7 +97,7 @@ export const writersKeyNotSet = () =>
 /** An API key set: it comes first in the preset order, and a Test of the Anthropic writer passes. */
 export const writersKeySet = () =>
   writersOpen({
-    writers: { writers: [{ ...anthropicWriter, found: true }, claudeWriter, agyWriter], summaries_on: false, briefs: true, keys: ["anthropic"], base_url: null, key_store: "the macOS Keychain" },
+    writers: { writers: [{ ...anthropicWriter, found: true }, claudeWriter, agyWriter], summaries_on: false, keys: ["anthropic"], base_url: null, key_store: "the macOS Keychain" },
     test_writer: { outcome: "passed", line: "Passed: `anthropic` answered. Summaries are written with it.", settings: null },
   }, `
     if (document.getElementById("writer-pick").value !== "anthropic") log("snap:fail the preset is not the API key");
@@ -114,7 +114,7 @@ export const writersKeySet = () =>
  */
 export const writersOpenAI = (): Fixture => ({
   ...writersOpen({
-    writers: { writers: [anthropicWriter, { ...openaiWriter, found: true }, claudeWriter, agyWriter], summaries_on: false, briefs: true, keys: [], base_url: "http://localhost:11434/v1", key_store: "the macOS Keychain" },
+    writers: { writers: [anthropicWriter, { ...openaiWriter, found: true }, claudeWriter, agyWriter], summaries_on: false, keys: [], base_url: "http://localhost:11434/v1", key_store: "the macOS Keychain" },
     test_writer: { outcome: "passed", line: "Passed: `openai` answered. Summaries are written with it.", settings: null },
   }, `
     if (document.getElementById("writer-pick").value !== "openai") log("snap:fail the preset is not the OpenAI-compatible API");
@@ -128,13 +128,24 @@ export const writersOpenAI = (): Fixture => ({
     ${confirmFirst(`document.getElementById("writer-openai-remove").click()`, "remove_api_key", "Remove", ["http://localhost:11434/v1", "Keychain"])}`, true),
   contrast: true,
 });
-/** Only Codex: it writes the summaries, the section says PR briefs need Claude, and the plan row and the status line are gone (#1673). */
-export const writersBriefsNeedClaude = () =>
+/** Only Codex: it writes the summaries, PR explanations need Claude Code until Codex is picked, and the plan row and the status line are gone (#1673, #1774). */
+export const writersOnlyCodex = () =>
   writersOpen({
-    writers: { writers: [{ ...claudeWriter, found: false }, codexWriter, { ...agyWriter, found: false }], summaries_on: true, briefs: false, keys: [], base_url: null, key_store: "the macOS Keychain" },
+    writers: { writers: [{ ...claudeWriter, found: false }, codexWriter, { ...agyWriter, found: false }], summaries_on: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+    brief_writers: briefWritersOf({ found: ["codex"] }),
     settings_files: { settings: '{ "summaries": { "writer": "codex", "model": "gpt-5.6-terra" } }', keymap: null },
   }, `
-    if (!document.getElementById("writer-briefs")?.textContent.includes("briefs need Claude")) log("snap:fail no briefs need Claude line");
+    const who = document.getElementById("brief-writers");
+    if (!who?.textContent.includes("They need Claude Code, which was not found.")) log("snap:fail the setting does not say what is missing");
+    const pick = document.getElementById("brief-writer-pick");
+    if ([...pick.options].filter((o) => !o.disabled).map((o) => o.value).join() !== "codex/gpt-6.2-sol") log("snap:fail what can be picked: " + [...pick.options].map((o) => o.value + o.disabled).join());
+    pick.value = "codex/gpt-6.2-sol";
+    pick.dispatchEvent(new Event("change", { bubbles: true }));
+    if (!document.getElementById("brief-writer-says")?.textContent.includes("they go to OpenAI.")) log("snap:fail the pick does not name OpenAI");
+    if (document.getElementById("brief-writer-use")?.textContent !== "Use Codex") log("snap:fail no button saves the pick");
+    if (document.activeElement !== document.getElementById("brief-writer-pick")) log("snap:fail the pick lost the focus");
+    if (who.scrollWidth > who.clientWidth) log("snap:fail the setting is wider than the panel");
+    who.scrollIntoView({ block: "start" });
     if (document.getElementById("writer-plan-state") || document.getElementById("writer-plan-pick")) log("snap:fail the plan row shows without Claude Code");
     if (document.querySelector(".switchboard-status-line")?.checkVisibility() ?? true) log("snap:fail Claude Code's status line shows without Claude Code");
     if (!document.getElementById("open-files-in")?.checkVisibility()) log("snap:fail the rest of the Switchboard is gone too");
@@ -149,7 +160,7 @@ export const writersUnread = () =>
 /** #456: a key the Keychain refuses: its error is said in the section's status region, and tied to the key's field. */
 export const writersKeyError = () =>
   writersOpen({
-    writers: { writers: [anthropicWriter, claudeWriter, agyWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+    writers: { writers: [anthropicWriter, claudeWriter, agyWriter], summaries_on: false, keys: [], base_url: null, key_store: "the macOS Keychain" },
     set_api_key: { __throw: "the Keychain refused the key" } as never,
   }, `${writerStatusBefore}
     document.getElementById("writer-key").value = "sk-ant-not-a-key";
@@ -166,7 +177,7 @@ ${writerStatusAfter("Keychain refused")}
  */
 export const writersSecretService = () =>
   writersOpen({
-    writers: { writers: [{ ...anthropicWriter, found: true }, claudeWriter, agyWriter], summaries_on: true, briefs: true, keys: ["anthropic"], base_url: null, key_store: "the Secret Service" },
+    writers: { writers: [{ ...anthropicWriter, found: true }, claudeWriter, agyWriter], summaries_on: true, keys: ["anthropic"], base_url: null, key_store: "the Secret Service" },
     set_api_key: { __throw: "No secret store on this machine; install a keyring and libsecret-tools, or pick a CLI writer." } as never,
   }, `${writerStatusBefore}
     if (document.getElementById("writer-key-state")?.textContent !== "Anthropic API key: set, kept in the Secret Service.") log("snap:fail the key row does not name the Secret Service: " + document.getElementById("writer-key-state")?.textContent);
@@ -184,7 +195,7 @@ ${writerStatusAfter("pick a CLI writer")}
 /** The plan row (spec #1056, #1064), detected and not yet confirmed: it says so, and Confirm turns it to confirmed in place. */
 export const writersPlanDetected = () =>
   writersOpen({
-    writers: { writers: [claudeWriter, agyWriter], summaries_on: true, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+    writers: { writers: [claudeWriter, agyWriter], summaries_on: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
     settings_files: { settings: '{ "plan": { "kind": "max", "confirmed": false } }', keymap: null },
     set_plan: '{ "plan": { "kind": "max", "confirmed": true } }',
   }, `
@@ -200,7 +211,7 @@ export const writersPlanDetected = () =>
 /** The plan row confirmed: no Confirm; Detect again shows what it found, and Change sends the plan picked, which the row then shows. */
 export const writersPlanConfirmed = () =>
   writersOpen({
-    writers: { writers: [claudeWriter, agyWriter], summaries_on: true, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+    writers: { writers: [claudeWriter, agyWriter], summaries_on: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
     settings_files: { settings: '{ "plan": { "kind": "pro", "confirmed": true } }', keymap: null },
     detect_plan: { plan: { kind: "pro", confirmed: true }, line: "/usage says the Pro plan; your confirmed plan is kept.", settings: null },
     set_plan: '{ "plan": { "kind": "max", "confirmed": true } }',
@@ -229,7 +240,7 @@ export const summariesOff = (): Fixture => ({
   ...list(),
   selected: null,
   map_state: mapState(),
-  writers: { writers: [claudeWriter], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+  writers: { writers: [claudeWriter], summaries_on: false, keys: [], base_url: null, key_store: "the macOS Keychain" },
   snapScript: `
     const wait = (ms) => new Promise((done) => setTimeout(done, ms));
     await wait(200);

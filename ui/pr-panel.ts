@@ -14,6 +14,8 @@
 // Map changes' Ratify and a decision's press play the Ratify step alone (#963) from the stored brief, writing nothing; when the brief closes
 // the panel reads the PR again, so what was ratified shows.
 
+import { briefWriters, insteadNodes, onBriefWriters } from "./brief-writer.js";
+import { canWrite } from "./brief-writer-model.js";
 import { availability, code, failure, held, hint, invoke, isUnavailable, keyed, listen, messageOf, patch, pressable, statusLine, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
 import { explained, explanationsOn, explainToggle, onExplanations, PR_PANEL, pressToggle, settingsSaved } from "./explanations.js";
@@ -29,7 +31,7 @@ import { sessionProjectName } from "./projects.js";
 import { buildUsage, withHover } from "./run-cost.js";
 import { studio } from "./state.js";
 import type { BriefInfo, BriefView, MapReview, PastGh, PrDiffArgs, PrPanel, RatifyRow } from "./types.js";
-import { briefsWritten } from "./writers.js";
+import { claudeFound } from "./writers.js";
 
 type Got = { panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] | null; review: MapReview | null };
 // The panel shown: its box (made anew by each draw of the left panel), the PR, what was read of it, why a read failed, the line an editor
@@ -70,7 +72,7 @@ export function prPanelIn(box: HTMLElement, project: string, number: number, lan
   shown = { box, project, number, landed, got: same?.got ?? null, problem: null, said: "", toggle: same?.toggle ?? explainToggle(explanationsOn()), opening: false, asking: false, played: same?.played ?? false, gh: same?.gh ?? null, ghAsking: false };
   hear();
   if (consentOf(shown) === "on" && !pressedOf(shown).write) {
-    if (writesOnOpen(infoOf(shown), briefsWritten(), "on", null)) void write(shown, false);
+    if (writesOnOpen(infoOf(shown), canWrite(briefWriters()), "on", null)) void write(shown, false);
     else shown.opening = true;
   }
   draw();
@@ -164,7 +166,7 @@ async function read() {
     const offer = rows === undefined ? (panel.merged && brief?.brief.head === panel.head ? null : []) : rows;
     at.got = { panel, brief: brief && panel.merged ? { ...brief, landed: panel.head } : brief, rows: offer, review };
     at.problem = null;
-    if (at.opening && writesOnOpen(infoOf(at), briefsWritten(), consentOf(at), brief)) void write(at, false);
+    if (at.opening && writesOnOpen(infoOf(at), canWrite(briefWriters()), consentOf(at), brief)) void write(at, false);
     at.opening = false;
   } catch (e) {
     if (!wanted() || shown !== at) return;
@@ -228,7 +230,7 @@ function draw() {
   const consent = consentOf(at);
   const { write: asked } = pressedOf(at);
   const asking = at.asking || (!!asked && (asked.press || consent === "on"));
-  const sections = prPanelView({ ...got, rows: reading === undefined ? got.rows : reading, playing: playingOf(at), nameOf, info: infoOf(at), briefs: briefsWritten(), consent, asking, gh: at.gh, map: view?.state ?? null });
+  const sections = prPanelView({ ...got, rows: reading === undefined ? got.rows : reading, playing: playingOf(at), nameOf, info: infoOf(at), who: briefWriters(), consent, asking, gh: at.gh, map: view?.state ?? null });
   head.append(...headerNodes(sections));
   // Ratify alone plays the stored brief as it is, whatever its head: it writes nothing. A press reads the brief at press time, as every
   // listener here does: `patch` keeps a keyed button and its listener from the draw that made it, and a brief may have landed since.
@@ -313,13 +315,20 @@ function waitNodes(sections: PrPanelView): HTMLElement[] {
     waitingCard(host, wait.line);
     return explained(host, PR_PANEL.writing, explanationsOn());
   }
-  return [keyed(text("p", wait.line, "pr-quiet"), `wait-${wait.kind}`)];
+  const line = keyed(text("p", wait.line, "pr-quiet"), `wait-${wait.kind}`);
+  if (wait.kind === "none") return [line];
+  const block = keyed(text("div", "", "pr-story pr-instead"), "instead");
+  block.append(line, ...insteadNodes("pr"));
+  return [block];
 }
+
+const writerName = () => briefWriters()?.by?.name ?? null;
+const withWriter = (words: string) => (writerName() ? `${words} with ${writerName()}` : words);
 
 // What a button that explains a PR uses and what its press sends: the two lines that describe it. `share`, of the plan, is the hover.
 function usageOf(cost: Cost | null): { lines: HTMLElement[]; share: string | null } {
   if (!cost) return { lines: [], share: null };
-  const { line, share } = buildUsage(cost.figure, draftTime(cost.ms));
+  const { line, share } = buildUsage(cost.figure, draftTime(cost.ms), false, writerName() ?? undefined);
   const node = text("p", line, "run-cost pr-story-cost");
   node.id = "pr-usage";
   return { lines: [withHover(node, share)], share };
@@ -360,7 +369,7 @@ function askNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   if (unwritten) block.append(keyed(statusLine("error", unwritten), "unwritten"));
   const { lines: usage, share } = usageOf(ask.cost);
   const sent = sentLine(ask.sent);
-  const explain = choice(ask.label, "primary pr-story-button", share ?? "Write this PR's brief with Claude Code", [...usage, sent].map((line) => line.id).join(" "), () => void write(at, true));
+  const explain = choice(ask.label, "primary pr-story-button", share ?? withWriter("Write this PR's brief"), [...usage, sent].map((line) => line.id).join(" "), () => void write(at, true));
   if (!ask.question) {
     block.append(explain, ...usage, sent);
     return [block];
@@ -373,7 +382,7 @@ function askNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   project.translate = false;
   const auto = keyed(text("p", "", "pr-quiet"), "auto");
   auto.id = "pr-auto";
-  auto.append("New PRs in ", project, ", whoever wrote them, and again after each push. Each explanation uses about the same. When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. Change this in Settings.");
+  auto.append("New PRs in ", project, ", whoever wrote them, and again after each push. Each explanation uses about the same. ", ...(claudeFound() ? ["When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. "] : []), "Change this in Settings.");
   block.append(
     title, sent, explain, ...usage,
     choice("Explain PRs automatically", "pr-ask-auto", "Write this one now, and this project's new PRs from here on", auto.id, () => void answer(at, true)), auto,
@@ -396,7 +405,7 @@ function storyNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   const press = () => {
     if (!isUnavailable(again)) void writeStory(at);
   };
-  const why = story.why ? [text("p", story.why, "pr-quiet pr-story-why")] : [];
+  const why = story.why ? [text("p", story.why, "pr-quiet pr-story-why"), ...(at.got?.panel.past?.reason === "no-writer" ? insteadNodes("pr") : [])] : [];
   const again = keyed(pressable(text("button", story.kind === "failed" ? "Try again" : story.label, "primary pr-story-button"), null, press), "story-button");
   const { lines, share } = usageOf(story.cost);
   if (story.sent) {
@@ -410,7 +419,7 @@ function storyNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
     return explained(row, PR_PANEL.failed, explanationsOn());
   }
   const block = keyed(text("div", "", "pr-story"), "story");
-  availability(again, share ?? "Write this PR's story with Claude Code", story.why);
+  availability(again, share ?? withWriter("Write this PR's story"), story.why);
   block.append(again, ...why, ...lines);
   if (story.note) block.append(text("p", story.note, "pr-quiet pr-story-note"));
   return [block];
@@ -578,6 +587,11 @@ onDraw(() => {
   draw();
 });
 onExplanations(() => draw());
+// Another writer has another cost and other words, and may write what the last one could not: the PR is read again.
+onBriefWriters(() => {
+  draw();
+  void read();
+});
 
 // The PR asked to open once its project's map is drawn, and the chapter to play then.
 let pending: { project: string; number: number; chapter: number | undefined; landed: string | undefined } | null = null;
@@ -606,7 +620,7 @@ export function openPrPanel(project: string, number: number, chapter?: number, l
 async function playChapter(project: string, number: number, chapter: number, stored: BriefView | null = null, landed = stored?.landed) {
   const view = currentMap();
   const info = view?.project === project ? briefInfoOf(view.state.ready ?? [], number) : null;
-  if (!landed && !info?.stale && !standsIn(stored, briefsWritten())) return openBriefOf(project, number, chapter, true);
+  if (!landed && !info?.stale && !standsIn(stored, canWrite(briefWriters()))) return openBriefOf(project, number, chapter, true);
   const brief =
     stored ??
     (await invoke("pr_brief_stored", prTarget(project, number, landed)).catch((e: unknown) => {

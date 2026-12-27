@@ -226,15 +226,11 @@ pub fn pre_flight_predict(
     issue: Option<u64>,
     text: Option<String>,
 ) -> Result<PreFlight, String> {
-    let writer = app
-        .briefs
-        .writer()
-        .ok_or("no writer: plotkeeper found no `claude` to ask")?;
+    let chosen = (app.briefs.chosen()).map_err(|needs| format!("A pre-flight needs {needs}"))?;
     let store = store_of(&project).ok_or("no data folder")?;
     let map_text = crate::map::read_map(Path::new(&project))
         .source
         .ok_or("this project has no map to predict on")?;
-    let model = crate::settings::pr_briefs_model();
     let now = studio_understanding::millis();
     let pre = match (issue, text) {
         (Some(number), _) => {
@@ -244,11 +240,25 @@ pub fn pre_flight_predict(
                 title: found["title"].as_str().unwrap_or(""),
                 body: found["body"].as_str().unwrap_or(""),
             };
-            predict_into(&store, writer.as_ref(), &model, &map_text, &input, now)?
+            predict_into(
+                &store,
+                chosen.writer.as_ref(),
+                &chosen.model,
+                &map_text,
+                &input,
+                now,
+            )?
         }
         (None, Some(text)) if !text.trim().is_empty() => {
             let input = Input::Text(text.trim());
-            predict_into(&store, writer.as_ref(), &model, &map_text, &input, now)?
+            predict_into(
+                &store,
+                chosen.writer.as_ref(),
+                &chosen.model,
+                &map_text,
+                &input,
+                now,
+            )?
         }
         _ => return Err("pick an open issue or write what you are about to build".into()),
     };
