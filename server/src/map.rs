@@ -865,16 +865,9 @@ fn team_source(
     )
 }
 
-/// `read_map` with the default branch given by `default`, asked only in a git repository, and the pending file and the user's choice of
-/// each main checkout by `pending` and `chosen`.
-fn read_from(
-    repo: &Path,
-    default: impl FnOnce() -> Option<DefaultBranch>,
-    pending: impl FnOnce(&str) -> Option<PathBuf>,
-    chosen: impl FnOnce(&str) -> crate::personal_map::Which,
-) -> MapState {
-    use crate::personal_map::Which;
-    let mut state = MapState {
+/// The state of the folder `repo` with nothing of its map read yet.
+fn unread(repo: &Path) -> MapState {
+    MapState {
         project: repo.display().to_string(),
         main: String::new(),
         status: Status::None,
@@ -918,7 +911,19 @@ fn read_from(
         not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
         landed_check: None,
-    };
+    }
+}
+
+/// `read_map` with the default branch given by `default`, asked only in a git repository, and the pending file and the user's choice of
+/// each main checkout by `pending` and `chosen`.
+fn read_from(
+    repo: &Path,
+    default: impl FnOnce() -> Option<DefaultBranch>,
+    pending: impl FnOnce(&str) -> Option<PathBuf>,
+    chosen: impl FnOnce(&str) -> crate::personal_map::Which,
+) -> MapState {
+    use crate::personal_map::Which;
+    let mut state = unread(repo);
     let Ok(main) = studio_workbench::main_checkout(repo) else {
         state.status = Status::NotGit;
         state.note = Some("not a git repository: no map".into());
