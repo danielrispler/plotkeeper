@@ -224,6 +224,10 @@ impl Adapter {
             // One that waits for what it started itself goes on.
             let ends = raw["fullyIdle"] != false || event.failed().is_some();
             as_worker(&mut event, root, ends);
+        } else if raw["rootConversationId"].as_str() != Some(&id) {
+            // What it started names the same root, or none below 1.5.22, so it is no subagent of this one.
+            let spawned = |h: &Happened| matches!(h, Happened::SubagentSpawned(_));
+            event.happened.retain(|h| !spawned(h));
         }
         Some(vec![event])
     }
@@ -310,9 +314,7 @@ impl Adapter {
             conversation.open.remove(&step);
             conversation.done.insert(step.clone());
             let failed = raw["error"].as_str().is_some_and(|e| !e.is_empty());
-            // Below 1.5.22 the child names no root, so it is a session of its own and no subagent.
             if tool.kind == ToolKind::Spawn
-                && raw["rootConversationId"].is_string()
                 && let Some(child) = raw["result"].as_str().and_then(started)
             {
                 let text = |key: &str| call["args"][key].as_str().map(str::to_owned);

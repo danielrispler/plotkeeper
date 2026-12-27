@@ -177,7 +177,7 @@ session of two turns with a `/clear` between them, a worker, an answered questio
 `agy.session`, an agy session with the conversation state its adapter keeps. `server/tests/session_files.rs` loads them.
 
 `session-v1-2/` holds one file of `sessions/`, also at version 1, `agy-worker.session`: an agy session as written once it keeps its
-workers' conversations beside its own (`worker_conversations`, left out when it has none, #1786). `session-v1/`, without the field, reads
+subagents' conversations beside its own (`subagent_conversations`, left out when it has none, #1786). `session-v1/`, without the field, reads
 with none. `server/tests/session_files.rs` loads it.
 
 `state-v19-4/` holds `studio-state.json`, the saved state at format 19 as written once a session keeps that its first event was a resume

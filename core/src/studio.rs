@@ -97,7 +97,7 @@ pub struct Studio {
     /// How long each command of checks ran when it did not fail (danielrispler/Falinks#461, decision 13).
     pub(crate) durations: checks::Durations,
     /// The row of each session that continues another after a `/clear` (danielrispler/Falinks#461, decision 18), and of each
-    /// worker that is an agy conversation of its own (#1786), by its own id. A session not here is its own row.
+    /// subagent that is an agy conversation of its own (#1786), by its own id. A session not here is its own row.
     pub(crate) rows: HashMap<String, String>,
     /// Summaries are written when Daniel opens a turn, not at its end, so they move no intention
     /// (danielrispler/Falinks#517, decisions 13 and 16), from the settings.

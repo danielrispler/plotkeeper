@@ -1321,6 +1321,15 @@ fn an_agy_worker_with_no_root_known_or_a_row_from_before_stays_a_session_of_its_
         "no root",
     );
 
+    // What such a worker starts names the same root, so it is no subagent of the worker: it shows once.
+    let mut nested = vec![start("worker", 20)];
+    nested.extend(spawn("root", "worker", "helper", 21, 1, "Searcher"));
+    nested.extend([start("helper", 23), step.clone()]);
+    let nested = Studio::replayed(nested);
+    alone(&nested, "one that started another");
+    let agents = &nested.session("worker").unwrap().agents;
+    assert_eq!((nested.sessions().len(), agents.len()), (2, 0));
+
     let mut from_before = Studio::default();
     let saved =
         Studio::replayed([start("root", 1), start("worker", 20)].iter().map(unrooted)).save();

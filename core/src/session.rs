@@ -1132,6 +1132,7 @@ impl Session {
 
     /// Takes in `worker`, until now a session of its own, as its subagent (#1786): its lines came before this session's
     /// first. `own_call` gives a call of it its id here. Its calls until now are of no turn, as none of this session's ran.
+    /// It has no questions or decisions to bring: agy's calls make none.
     pub(crate) fn take_in(
         &mut self,
         worker: Session,

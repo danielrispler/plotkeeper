@@ -11,15 +11,15 @@ pub struct StoredSession {
     /// `Session::pid_first_seen`, which the saved state leaves out.
     #[serde(default)]
     pid_first_seen: Option<u64>,
-    /// The ids each `/clear` gave it, and those of its workers that are agy conversations of their own, beside its own.
+    /// The ids each `/clear` gave it, and those of its subagents that are agy conversations of their own, beside its own.
     #[serde(default)]
     aliases: Vec<String>,
     /// agy's own state of it, for a session of agy.
     #[serde(default)]
     conversation: Option<agy::Conversation>,
-    /// And of each of its workers, by its id (#1786).
+    /// And of each of its subagents, by its id (#1786).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    worker_conversations: BTreeMap<String, agy::Conversation>,
+    subagent_conversations: BTreeMap<String, agy::Conversation>,
 }
 
 /// What an ended session out of memory tells the estimates of those that work on.
@@ -187,13 +187,13 @@ impl Studio {
         if let Some(conversation) = &mut conversation {
             conversation.root = None;
         }
-        let workers = aliases.iter().filter_map(|id| {
+        let subagents = aliases.iter().filter_map(|id| {
             let conversation = self.agy.conversations.get(id)?;
             Some((id.clone(), conversation.clone()))
         });
         Some(StoredSession {
             pid_first_seen: session.pid_first_seen.take(),
-            worker_conversations: workers.collect(),
+            subagent_conversations: subagents.collect(),
             session,
             aliases,
             conversation,
@@ -230,7 +230,7 @@ impl Studio {
             pid_first_seen,
             aliases,
             conversation,
-            worker_conversations,
+            subagent_conversations,
         } = stored;
         session.pid_first_seen = pid_first_seen;
         let id = session.agent.id.clone();
@@ -238,7 +238,7 @@ impl Studio {
         if let Some(conversation) = conversation {
             self.agy.conversations.insert(id.clone(), conversation);
         }
-        self.agy.conversations.extend(worker_conversations);
+        self.agy.conversations.extend(subagent_conversations);
         self.sessions.insert(id, session);
     }
 }

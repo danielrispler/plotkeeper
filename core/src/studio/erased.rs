@@ -10,7 +10,7 @@ use std::{borrow::Cow, collections::BTreeSet, fmt};
 /// session that its agent resumed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Erasure {
-    /// Every id that named the session: its own, those a `/clear` gave it and those of agy's workers.
+    /// Every id that named the session: its own, those a `/clear` gave it and those of its agy subagents.
     pub ids: BTreeSet<String>,
     /// When it was deleted, in Unix milliseconds.
     pub at: u64,
