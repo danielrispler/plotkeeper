@@ -53,6 +53,7 @@ pub mod map_edits;
 pub mod map_review;
 pub mod map_scan;
 pub mod map_setup;
+pub mod map_share;
 pub mod micro_worlds;
 pub mod migrate;
 pub mod open_url;

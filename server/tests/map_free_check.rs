@@ -782,6 +782,60 @@ fn a_personal_map_and_the_teams_with_the_same_part_ids_drift_each_by_its_own_rec
     assert_eq!(bench.drifted(), ["b"]);
 }
 
+#[test]
+fn a_maps_parts_keep_their_baselines_through_a_share_and_back() {
+    let bench = bench();
+    dated_between(&bench);
+    assert!(bench.focus());
+    let flags = |bench: &Bench| bench.state()["drift_flags"].clone();
+    map_drift::keep_flag(&bench.project(), "part:b/purpose", "old", "Why", None, 1).unwrap();
+    let flagged = flags(&bench);
+    assert_eq!(flagged.as_array().map(Vec::len), Some(1));
+    assert_eq!(bench.drifted(), ["a", "b"]);
+    bench
+        .call("map_share", json!({ "agent": false, "ci": false }))
+        .unwrap();
+    assert_eq!(bench.state()["personal"], false);
+    assert_eq!(
+        (bench.drifted(), flags(&bench)),
+        (vec!["a".into(), "b".into()], flagged.clone())
+    );
+    // A pass on the shared map goes back with it, and so does what drifts after.
+    let tip = git(&bench.main, &["rev-parse", "main"]);
+    map_drift::record_passes(&bench.project(), &tip, MAP, &["a".into()]).unwrap();
+    assert_eq!(bench.drifted(), ["b"]);
+    bench.call("map_unshare", json!({})).unwrap();
+    assert_eq!(bench.state()["personal"], true);
+    assert_eq!(
+        (bench.drifted(), flags(&bench)),
+        (vec!["b".into()], flagged)
+    );
+    commit_in(&bench, 200, "a/x.ts", "export const x = 3;\n");
+    assert_eq!(bench.drifted(), ["a", "b"]);
+
+    // A map the user takes over it has marks of its own, from when it was taken.
+    write(
+        &bench.main,
+        "system-map.json",
+        &MAP.replace("Does a", "Does it"),
+    );
+    let take = json!({ "answer": "take" });
+    bench.call("map_root_answer", take.clone()).unwrap();
+    assert_eq!((bench.drifted(), flags(&bench)), (vec![], Value::Null));
+    commit_in(&bench, 250, "b/y.ts", "export const y = 3;\n");
+    assert_eq!(bench.drifted(), ["b"]);
+    // One that was on screen keeps the marks it had there.
+    fs::remove_file(personal_file(&bench)).unwrap();
+    write(&bench.main, "system-map.json", MAP);
+    let tip = git(&bench.main, &["rev-parse", "main~1"]);
+    let parts = ["a".into(), "b".into()];
+    map_drift::record_passes(&bench.project(), &tip, MAP, &parts).unwrap();
+    assert_eq!(bench.drifted(), ["b"]);
+    bench.call("map_root_answer", take).unwrap();
+    assert_eq!(bench.state()["personal"], true);
+    assert_eq!(bench.drifted(), ["b"]);
+}
+
 fn marks_file(bench: &Bench) -> PathBuf {
     let name: String = studio_workbench::main_checkout(&bench.main)
         .unwrap()

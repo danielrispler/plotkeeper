@@ -88,6 +88,27 @@ pub enum Which {
     Team,
 }
 
+/// How work begun on the map `read` of the checkout at `root` keeps which map that is: none for one at the root that Git does not track,
+/// which can still become the Personal map.
+pub(crate) fn mark(root: &Path, read: &crate::map::MapState) -> Option<Which> {
+    if read.file.as_deref() == Some(team_file(root).as_path()) && !tracked(root) {
+        return None;
+    }
+    Some(if read.personal {
+        Which::Mine
+    } else {
+        Which::Team
+    })
+}
+
+/// The map a [`mark`] names now.
+pub(crate) fn marked(root: &Path, mark: Option<Which>) -> Which {
+    mark.unwrap_or_else(|| match held(root) {
+        Some(_) => Which::Mine,
+        None => Which::Team,
+    })
+}
+
 /// What there is to ask about a map at the main checkout's root that Git does not track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -107,6 +128,16 @@ struct Shown {
     moved: bool,
     /// The [`text_id`] of each map at the root the user has answered for.
     answered: BTreeSet<String>,
+    /// The draft PR that Share with the team pushed and has not finished with, so a press again finds that PR and opens no second one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sharing: Option<Sharing>,
+}
+
+/// A sharing by a draft PR, under way: what it pushed, and the [`text_id`] of the Personal map it was pushed from.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Sharing {
+    pub opening: crate::map_draft::Opening,
+    pub source: String,
 }
 
 fn shown_file(main: &str) -> Option<PathBuf> {
@@ -162,8 +193,47 @@ fn update_shown(main: &str, change: impl FnOnce(&mut Shown)) -> Result<(), Strin
     saved.map_err(|e| format!("what you chose about the map could not be saved: {e}"))
 }
 
+/// The sharing under way of the project whose main checkout is `main`.
+pub(crate) fn sharing(main: &str) -> Option<Sharing> {
+    read_shown(&shown_file(main)?).sharing
+}
+
+/// Keeps `sharing` as [`sharing`]; the caller holds the lock, as for each of the next three.
+pub(crate) fn keep_sharing(main: &str, sharing: Option<Sharing>) -> Result<(), String> {
+    update_shown(main, |shown| shown.sharing = sharing)
+}
+
+/// The user, or plotkeeper by writing it, answered for the map `text` at the root of the main checkout `main`.
+pub(crate) fn answer(main: &str, text: &[u8]) -> Result<(), String> {
+    update_shown(main, |shown| {
+        shown.answered.insert(text_id(text));
+    })
+}
+
+/// The map `text` is the Personal map on screen from now on, and no longer one left at the root.
+pub(crate) fn show_mine(main: &str, text: &[u8]) -> Result<(), String> {
+    update_shown(main, |shown| {
+        shown.which = Which::Mine;
+        shown.answered.remove(&text_id(text));
+    })
+}
+
+/// plotkeeper is about to write `after` over `path`, a map of the checkout at `root`: one at the root that the user has answered for
+/// stays answered.
+pub(crate) fn follow_answer(root: &Path, path: &Path, after: &str) {
+    let main = root.display().to_string();
+    let answered = path == team_file(root)
+        && shown_file(&main).is_some_and(|file| {
+            let answered = read_shown(&file).answered;
+            fs::read(path).is_ok_and(|before| answered.contains(&text_id(&before)))
+        });
+    if answered && let Err(why) = answer(&main, after.as_bytes()) {
+        log::warn!("map: {why}");
+    }
+}
+
 /// How an answer names the `text` of a map at the root.
-fn text_id(text: &[u8]) -> String {
+pub(crate) fn text_id(text: &[u8]) -> String {
     format!("{:016x}", crate::records::fnv1a(text))
 }
 
@@ -227,22 +297,113 @@ pub fn move_in(folder: &Path, checkout: &dyn CheckoutIo) -> Result<(), String> {
             ) {
                 backup(&backup_file(&file), text)?;
             }
-            copy(&map, changed, &new, checkout).map_err(|e| e.to_string())?;
         }
         Err(e) => return Err(e.to_string()),
     }
-    let replaced = replace(&main, &old, &map, &new, checkout);
-    // The map at the root is whole and stays the one edits go to: a second copy would only grow apart from it.
-    if replaced.is_err() && fs::read(&old).is_ok_and(|kept| kept == map) {
-        fs::remove_file(&new).ok();
-    }
-    replaced?;
+    let moving = Moving {
+        from: &old,
+        held: &map,
+        map: &map,
+        changed,
+        to: &new,
+        home: true,
+        checkout,
+    };
+    // Before the removal, so a stop after it still has the page say where the map went.
+    moving.run(|| update_shown(&main, |shown| shown.moved = true))?;
     track(root)
 }
 
-/// Writes `map`, last changed at `changed`, as the new file `to`, which has that date too: a Personal map with no drift record is dated
-/// by its file. Never over a file that is there.
-fn copy(map: &[u8], changed: SystemTime, to: &Path, checkout: &dyn CheckoutIo) -> io::Result<()> {
+/// A map's way from one file to another. A stop at any step leaves a whole copy, and the same call again finishes; a step that fails
+/// leaves the map where it was.
+pub(crate) struct Moving<'a> {
+    /// The file that holds the map now, and its bytes.
+    pub from: &'a Path,
+    pub held: &'a [u8],
+    /// The map's text, and when it was last changed.
+    pub map: &'a [u8],
+    pub changed: SystemTime,
+    /// Where it goes: a file that does not exist, or one that has this text from a call that stopped.
+    pub to: &'a Path,
+    /// `to` is the Personal map's place, not the root.
+    pub home: bool,
+    pub checkout: &'a dyn CheckoutIo,
+}
+
+impl Moving<'_> {
+    /// Copies the map, does `before_removal` once the copy is known to be on the disk whole, and removes the original.
+    pub(crate) fn run(
+        &self,
+        before_removal: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let made = match fs::read(self.to) {
+            Ok(there) if there == self.map => false,
+            Ok(_) => return Err(format!("{} holds another map", self.to.display())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                copy(self.map, self.changed, self.to, self.checkout, false)
+                    .map_err(|e| crate::map_draft::write_failed(self.to, e))?;
+                true
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        let moved = self.replace(before_removal);
+        // The original is whole and stays the one that edits go to: a second copy would only grow apart from it. One at the root that
+        // was there before is left.
+        let kept = || fs::read(self.from).is_ok_and(|kept| kept == self.held);
+        if moved.is_err() && (made || self.home) && kept() {
+            fs::remove_file(self.to).ok();
+        }
+        moved
+    }
+
+    /// [`Self::run`] over the map in the Personal map's place, whose text is `old`: a failure puts that back.
+    pub(crate) fn run_over(
+        &self,
+        old: &[u8],
+        before_removal: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        copy(self.map, self.changed, self.to, self.checkout, true)
+            .map_err(|e| crate::map_draft::write_failed(self.to, e))?;
+        let moved = self.replace(before_removal);
+        if moved.is_err()
+            && fs::read(self.from).is_ok_and(|kept| kept == self.held)
+            && let Err(e) = studio_workbench::write_atomic(self.to, old)
+        {
+            log::warn!("map: {} was not put back: {e}", self.to.display());
+        }
+        moved
+    }
+
+    fn replace(&self, before_removal: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        if self.checkout.read(self.to).map_err(|e| e.to_string())? != self.map {
+            return Err("The map's copy read back differently. Try again.".into());
+        }
+        sync_names(self.to, if self.home { 2 } else { 1 }).map_err(|e| e.to_string())?;
+        before_removal()?;
+        retire(self.from, self.held, self.checkout)
+    }
+}
+
+/// Removes `file` while it still holds `held`.
+pub(crate) fn retire(file: &Path, held: &[u8], checkout: &dyn CheckoutIo) -> Result<(), String> {
+    if fs::read(file).map_err(|e| e.to_string())? != held {
+        return Err(format!("{} changed meanwhile. Try again.", file.display()));
+    }
+    match checkout.remove(file) {
+        Err(e) if file.exists() => Err(format!("{} could not be removed: {e}", file.display())),
+        _ => Ok(()),
+    }
+}
+
+/// Writes `map`, last changed at `changed`, as the file `to`, which has that date too: a Personal map with no drift record is dated
+/// by its file. Never over a file that is there, but when it `replaces` one.
+fn copy(
+    map: &[u8],
+    changed: SystemTime,
+    to: &Path,
+    checkout: &dyn CheckoutIo,
+    replaces: bool,
+) -> io::Result<()> {
     let folder = to.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let mut temp = tempfile::Builder::new()
         .prefix(".system-map.json.")
@@ -250,34 +411,19 @@ fn copy(map: &[u8], changed: SystemTime, to: &Path, checkout: &dyn CheckoutIo) -
     checkout.write(temp.as_file_mut(), map)?;
     temp.as_file().set_modified(changed)?;
     checkout.sync(temp.as_file())?;
-    temp.persist_noclobber(to)?;
+    if replaces {
+        temp.persist(to)?;
+    } else {
+        temp.persist_noclobber(to)?;
+    }
     Ok(())
 }
 
-/// Removes `old`, which holds `map`, once its copy in `new` is known to be on the disk whole.
-fn replace(
-    main: &str,
-    old: &Path,
-    map: &[u8],
-    new: &Path,
-    checkout: &dyn CheckoutIo,
-) -> Result<(), String> {
-    if checkout.read(new).map_err(|e| e.to_string())? != map {
-        return Err("the copy read back differently".into());
-    }
-    sync_names(new).map_err(|e| e.to_string())?;
-    // Before the removal, so a stop after it still has the page say where the map went.
-    update_shown(main, |shown| shown.moved = true)?;
-    if fs::read(old).map_err(|e| e.to_string())? != map {
-        return Err("the map at the root changed meanwhile".into());
-    }
-    checkout.remove(old).map_err(|e| e.to_string())
-}
-
-/// Puts the names of `file` and of its folder on the disk, so that a power cut after `file`'s original is removed does not lose both.
+/// Puts on the disk the names in the `levels` folders above `file`, so that a power cut after `file`'s original is removed does not
+/// lose both. In the Git folder that is two: plotkeeper made the lower one.
 #[cfg(unix)]
-fn sync_names(file: &Path) -> io::Result<()> {
-    for folder in file.ancestors().skip(1).take(2) {
+fn sync_names(file: &Path, levels: usize) -> io::Result<()> {
+    for folder in file.ancestors().skip(1).take(levels) {
         fs::File::open(folder)?.sync_all()?;
     }
     Ok(())
@@ -285,7 +431,7 @@ fn sync_names(file: &Path) -> io::Result<()> {
 
 /// Windows opens no folder as a file.
 #[cfg(windows)]
-fn sync_names(_: &Path) -> io::Result<()> {
+fn sync_names(_: &Path, _: usize) -> io::Result<()> {
     Ok(())
 }
 

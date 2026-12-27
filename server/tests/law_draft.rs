@@ -1,7 +1,9 @@
 // Unix only: the runner launches the harness in a sandbox on Unix.
 #![cfg(unix)]
 
+mod broken_checkout;
 mod isolated_home;
+use broken_checkout::Broken;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -12,6 +14,8 @@ use std::{
 };
 use studio_server::{
     law_draft::{LawDrafts, State},
+    map_draft::MapDrafts,
+    map_setup::Ticked,
     personal_map::{Which, map_show},
     runner::{Config, Harness, HarnessCommand, Plan, Runner},
 };
@@ -727,6 +731,50 @@ fn a_law_stays_with_the_map_it_was_drafted_on() {
             assert_eq!(laws_in(&root), [""; 0], "{row}: the checkout");
         }
     }
+}
+
+#[test]
+fn laws_go_with_their_map_through_a_share_and_back() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.personal();
+    let root = Path::new(&b.main).join("system-map.json");
+    fs::remove_file(&root).unwrap();
+    let config = || {
+        let mut config = studio_server::map_draft::Config::in_data(b.dir.path());
+        config.gh = Some(b.dir.path().join("gh"));
+        config
+    };
+    let maps = MapDrafts::new(config(), &b.runner);
+    b.drafts = maps.law_drafts.clone();
+    b.drafts.start(&b.main, "db").unwrap();
+    b.wait(|v| v["fills"][0]["state"] == "ready");
+    // The map changes places while the writer of another part runs.
+    let hold = b.dir.path().join("hold-writer");
+    fs::write(&hold, "").unwrap();
+    b.drafts.start(&b.main, "app").unwrap();
+    let broken = Broken {
+        at: "not removed",
+        stops: false,
+    };
+    let failing = MapDrafts::with_checkout(config(), &b.runner, Box::new(broken));
+    failing.share(&b.main, Ticked::default()).unwrap_err();
+    assert_eq!(ids(&b.view()), ["db-skips"], "a failed share");
+    maps.share(&b.main, Ticked::default()).unwrap();
+    assert_eq!(ids(&b.view()), ["db-skips"]);
+    fs::remove_file(&hold).unwrap();
+    b.wait(|v| v["laws"].as_array().unwrap().len() == 3);
+    b.drafts.keep(&b.main, Some("db-skips")).unwrap();
+    assert_eq!(laws_in(&root), ["Skips."]);
+    let shown = studio_server::map::read_shown(Path::new(&b.main));
+    assert_eq!(shown.root_map, None, "the Keep wrote it");
+
+    maps.unshare(&b.main).unwrap();
+    assert_eq!(ids(&b.view()), ["app-writes-once", "app-reads-twice"]);
+    b.drafts.keep(&b.main, None).unwrap();
+    let kept = ["Skips.", "Writes once.", "Reads twice."];
+    assert_eq!(laws_in(&b.place()), kept);
+    assert!(!root.exists());
 }
 
 /// Rewrites the stored draft as version 0.13.0 does: without what it doesn't know.

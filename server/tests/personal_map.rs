@@ -1,6 +1,8 @@
 //! A Personal map in the repository's Git folder (ADR 0006): its save, which map shows, and what Git sees of it.
 //! A restart with the last review already in the draft needs no agent.
+mod broken_checkout;
 mod isolated_home;
+use broken_checkout::Broken;
 use serde_json::{Value, json};
 use std::{
     fmt::Write as _,
@@ -697,54 +699,6 @@ fn start_over_removes_only_the_shown_map_and_sets_its_backup_aside() {
     }
 }
 
-#[test]
-fn agent_setup_adds_ci_only_for_a_tracked_map_on_github() {
-    // The last: a Personal map on screen beside the team's tracked one, which CI could check but the page does not show.
-    for (github, tracked, beside) in [
-        (true, false, false),
-        (true, true, false),
-        (false, true, false),
-        (true, true, true),
-    ] {
-        let b = ready();
-        b.drafts.pick_up();
-        let root = Path::new(&b.main);
-        if github {
-            git(
-                root,
-                &[
-                    "remote",
-                    "add",
-                    "origin",
-                    "https://github.com/example/repo.git",
-                ],
-            );
-        }
-        if tracked {
-            let team = root.join("system-map.json");
-            fs::copy(place(root), team).unwrap();
-            if !beside {
-                fs::remove_file(place(root)).unwrap();
-            }
-            b.drafts.setup_agents(&b.main).unwrap();
-            assert!(!root.join(studio_server::map_setup::CI_FILE).exists());
-            git(root, &["add", "system-map.json"]);
-        }
-        for _ in 0..2 {
-            let saved = b.drafts.setup_agents(&b.main).unwrap();
-            assert!(saved.agent.present);
-            assert_eq!(
-                fs::read_to_string(root.join(saved.agent.file)).unwrap(),
-                saved.agent.preview
-            );
-            assert_eq!(
-                root.join(studio_server::map_setup::CI_FILE).is_file(),
-                github && tracked && !beside
-            );
-        }
-    }
-}
-
 fn show(b: &Ready, which: Which) {
     studio_server::personal_map::map_show(&b.main, which).unwrap();
 }
@@ -794,6 +748,8 @@ fn an_edit_goes_to_the_map_on_screen_and_only_a_personal_maps_refreshes_its_back
     // On a team's map no commit holds yet, it rewrites the file at the root.
     git(root, &["rm", "-q", "--cached", "system-map.json"]);
     git(root, &["commit", "-qm", "not yet"]);
+    // On a branch that does not track it, the map plotkeeper wrote is none to ask about.
+    assert_eq!(studio_server::map::read_shown(root).root_map, None);
     git(root, &["add", "system-map.json"]);
     rename(&b, "Drafted");
     assert!(read(&team).contains("\"Drafted\""));
@@ -823,50 +779,6 @@ fn a_tracked_map_is_never_personal_and_never_refreshes_the_backup() {
     rename(&b, "Team");
     assert!(fs::read_to_string(&path).unwrap().contains("Team"));
     assert_eq!(fs::read(&backup).unwrap(), kept);
-}
-
-/// A checkout where the move goes wrong at the step `at`: it `stops` there as a killed plotkeeper does, or the step fails.
-struct Broken {
-    at: &'static str,
-    stops: bool,
-}
-
-impl Broken {
-    fn at(&self, step: &str) -> io::Result<()> {
-        if self.at != step {
-            return Ok(());
-        }
-        assert!(!self.stops, "stopped at {step}");
-        Err(io::Error::new(io::ErrorKind::StorageFull, "disk full"))
-    }
-}
-
-impl CheckoutIo for Broken {
-    fn write(&self, file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
-        let (half, rest) = bytes.split_at(bytes.len() / 2);
-        io::Write::write_all(file, half)?;
-        self.at("half copied")?;
-        io::Write::write_all(file, rest)?;
-        self.at("copied")
-    }
-    fn sync(&self, file: &fs::File) -> io::Result<()> {
-        file.sync_all()?;
-        self.at("synced")
-    }
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        self.at("in its place")?;
-        let back = fs::read(path)?;
-        self.at("read back")?;
-        if self.at == "reads back differently" {
-            return Ok(b"different".to_vec());
-        }
-        Ok(back)
-    }
-    fn remove(&self, path: &Path) -> io::Result<()> {
-        self.at("not removed")?;
-        fs::remove_file(path)?;
-        self.at("removed")
-    }
 }
 
 fn map_state(app: &Arc<App>, folder: &Path) -> Value {

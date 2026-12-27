@@ -10,8 +10,12 @@
 //! - **Commit map.** A local commit of the map and of the setup files whose one change is plotkeeper's, with the person's git
 //!   identity and the repository's hooks: never a push, and never another file, staged or not.
 
-use serde::{Deserialize, Serialize};
-use std::{fs, io, path::Path, time::Duration};
+use serde::Serialize;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use studio_workbench::run::{self, run_until};
 
 /// The longest Commit map's commit may take, the repository's hooks included.
@@ -29,6 +33,9 @@ Never remove or loosen a law, or add a link, only to make it pass: say so in the
 
 /// Where the CI box writes its workflow.
 pub const CI_FILE: &str = ".github/workflows/map-check.yml";
+
+/// Every file a box can write.
+pub(crate) const FILES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", CI_FILE];
 
 /// The CI workflow, one job that runs the check: what the CI box writes, and what the Keep it current card shows.
 pub const CI_WORKFLOW: &str = "name: Map check
@@ -59,9 +66,21 @@ pub struct SetupFile {
     pub preview: String,
 }
 
-/// The agent setup preview for a checkout (`map_setup`).
+/// The map's own file, which sharing a Personal map writes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MapFile {
+    /// Its path from the checkout's root.
+    pub file: String,
+    /// A file is there already, so sharing writes no map.
+    pub exists: bool,
+}
+
+/// What sharing the map and setting up its agents would write in a checkout (`map_setup`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Setup {
+    pub map: MapFile,
+    /// Why a map not shared yet cannot be shared by a draft PR; none when it can, or when the map is shared.
+    pub pr_muted: Option<String>,
     /// The agent file and its line.
     pub agent: SetupFile,
     /// The CI workflow; none when `origin` is not on GitHub.
@@ -72,12 +91,10 @@ pub struct Setup {
     pub tracked: bool,
 }
 
-/// The setup boxes the person ticked, which Accept and Open a draft PR take; a box left out is not ticked.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+/// The setup files the person ticked, which a share and Set up your agents take.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Ticked {
-    #[serde(default)]
     pub agent: bool,
-    #[serde(default)]
     pub ci: bool,
 }
 
@@ -102,37 +119,33 @@ pub fn setup(root: &Path, install: &Path) -> Result<Setup, String> {
             preview: CI_WORKFLOW.into(),
         }
     });
-    let tracked = crate::map::git(
-        root,
-        &["ls-files", "--error-unmatch", "--", system_map::MAP_FILE],
-    )
-    .is_ok();
+    let file = crate::personal_map::team_file(root);
     Ok(Setup {
+        map: MapFile {
+            file: system_map::MAP_FILE.into(),
+            exists: fs::symlink_metadata(file).is_ok(),
+        },
+        pr_muted: None,
         agent,
         ci,
         github,
-        tracked,
+        tracked: crate::personal_map::tracked(root),
     })
 }
 
-/// The card writes both eligible files in one press. Recheck Git here even
-/// if a page saw a tracked map when it requested the preview.
-pub(crate) fn setup_agents(root: &Path, install: &Path) -> Result<Setup, String> {
+/// Writes the files `ticked` for the Shared map on screen; a Personal one changes no file of the project.
+pub(crate) fn setup_agents(root: &Path, install: &Path, ticked: Ticked) -> Result<Setup, String> {
     let shown = crate::map::read_map(root);
     if shown.status != crate::map::Status::Loaded {
         return Err("Open a map before setting up your agents".into());
     }
-    let found = setup(root, install)?;
-    let files = plan(
-        root,
-        Ticked {
-            agent: true,
-            // CI checks the team's map, never the Personal one shown beside it.
-            ci: found.tracked && !shown.personal,
-        },
-        found,
-    )?;
-    write(root, &files)?;
+    if shown.personal || crate::personal_map::visibility(root).0 {
+        return Err(
+            "Your map is Personal, so your project's files stay as they are: share the map first"
+                .into(),
+        );
+    }
+    write(root, &planned(root, install, ticked)?)?;
     setup(root, install)
 }
 
@@ -213,31 +226,63 @@ fn appended(before: &str, line: &str) -> String {
 
 /// Writes `planned` in `root`: the agent line appended to its file, made when none is there, and the workflow made only where
 /// nothing is, never over a file that came meanwhile. A file reached through a link outside `root`, or under a folder that is a link,
-/// is never written.
-pub(crate) fn write(root: &Path, planned: &[Planned]) -> Result<(), String> {
+/// is never written. When one cannot be written, the ones before it are taken back.
+pub(crate) fn write(root: &Path, planned: &[Planned]) -> Result<Written, String> {
+    let mut written = Written(Vec::new());
     for one in planned {
-        let path = root.join(&one.file);
-        let failed = |e: io::Error| format!("{} could not be written: {e}", one.file);
-        if linked_folder(root, &one.file) {
-            return Err(format!(
-                "{} is under a folder that is a link: plotkeeper does not write there, so add it yourself",
-                one.file
-            ));
+        if let Err(why) = write_one(root, one, &mut written) {
+            written.undo();
+            return Err(why);
         }
-        if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder).map_err(failed)?;
-        }
-        let mut open = fs::OpenOptions::new();
-        if one.file == CI_FILE {
-            open.write(true).create_new(true);
-        } else {
-            inside(root, &path, &one.file)?;
-            open.append(true).create(true);
-        }
-        let mut file = open.open(&path).map_err(failed)?;
-        io::Write::write_all(&mut file, one.text.as_bytes()).map_err(failed)?;
     }
-    Ok(())
+    Ok(written)
+}
+
+/// What [`write`] wrote: each file, with its length before, none for one it made.
+#[derive(Debug)]
+pub(crate) struct Written(Vec<(PathBuf, Option<u64>)>);
+
+impl Written {
+    /// Takes the lines and files back.
+    pub(crate) fn undo(self) {
+        for (path, before) in self.0 {
+            let undone = match before {
+                Some(length) => fs::OpenOptions::new()
+                    .write(true)
+                    .open(&path)
+                    .and_then(|file| file.set_len(length)),
+                None => fs::remove_file(&path),
+            };
+            if let Err(e) = undone {
+                log::warn!("map setup: {} was not put back: {e}", path.display());
+            }
+        }
+    }
+}
+
+fn write_one(root: &Path, one: &Planned, written: &mut Written) -> Result<(), String> {
+    let path = root.join(&one.file);
+    let failed = |e: io::Error| format!("{} could not be written: {e}", one.file);
+    if linked_folder(root, &one.file) {
+        return Err(format!(
+            "{} is under a folder that is a link: plotkeeper does not write there, so add it yourself",
+            one.file
+        ));
+    }
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder).map_err(failed)?;
+    }
+    let before = fs::metadata(&path).ok().map(|found| found.len());
+    let mut open = fs::OpenOptions::new();
+    if one.file == CI_FILE {
+        open.write(true).create_new(true);
+    } else {
+        inside(root, &path, &one.file)?;
+        open.append(true).create(true);
+    }
+    let mut file = open.open(&path).map_err(failed)?;
+    written.0.push((path, before));
+    io::Write::write_all(&mut file, one.text.as_bytes()).map_err(failed)
 }
 
 /// Whether a folder on the way from `root` to its file `file` is a link, which could lead outside the checkout.
