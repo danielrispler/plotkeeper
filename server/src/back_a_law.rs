@@ -539,7 +539,7 @@ impl LawRuns {
         // A map only in the checkout (a Personal map, or one not committed yet) still gives the prompt to copy (#1357).
         let source = match &committed {
             Ok(source) => source.clone(),
-            Err(e) => fs::read_to_string(repo.join(system_map::MAP_FILE))
+            Err(e) => fs::read_to_string(crate::personal_map::file(repo))
                 .ok()
                 .ok_or_else(|| format!("the default branch has no system-map.json: {e}"))?,
         };

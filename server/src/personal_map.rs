@@ -11,6 +11,11 @@ use studio_workbench::run::{self, RunError, run_until};
 const ENTRY: &str =
     "# plotkeeper: Personal map (Track with Git removes these two lines)\n/system-map.json\n";
 
+/// Where the map of the checkout at `root` is: every reader and writer of the checkout's map asks this.
+pub(crate) fn file(root: &Path) -> PathBuf {
+    root.join(system_map::MAP_FILE)
+}
+
 /// Whether this call added the pair: a write that then does not land takes it back with [`take_back`].
 pub(crate) fn exclude(root: &Path) -> Result<bool, String> {
     match run_until(

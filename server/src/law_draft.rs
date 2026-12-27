@@ -365,7 +365,7 @@ impl LawDrafts {
                     .as_ref()
                     .is_some_and(|(pending, _)| !pending.exists())
                 || merged.is_none()
-                    && fs::read_to_string(Path::new(&main).join(system_map::MAP_FILE))
+                    && fs::read_to_string(crate::personal_map::file(Path::new(&main)))
                         .ok()
                         .as_ref()
                         == Some(&source);
@@ -1199,7 +1199,7 @@ fn keep_checkout(draft: &mut Draft, id: Option<&str>) -> Result<(), String> {
     }
     let guard = crate::map_edits::lock();
     let root = Path::new(&draft.project);
-    let path = root.join(system_map::MAP_FILE);
+    let path = crate::personal_map::file(root);
     let before = crate::map_edits::checkout_text(&path)?;
     let source = checkout(&draft.project)?;
     if map::readable(&before)? != source {
@@ -1228,7 +1228,8 @@ fn keep_checkout(draft: &mut Draft, id: Option<&str>) -> Result<(), String> {
         if !problems.is_empty() {
             return Err(problems.join("\n"));
         }
-        let mut temp = tempfile::NamedTempFile::new_in(root).map_err(|e| e.to_string())?;
+        let folder = path.parent().ok_or("The checkout has no folder")?;
+        let mut temp = tempfile::NamedTempFile::new_in(folder).map_err(|e| e.to_string())?;
         temp.write_all(text.as_bytes())
             .and_then(|()| temp.as_file().sync_all())
             .map_err(|e| e.to_string())?;

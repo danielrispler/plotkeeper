@@ -663,7 +663,7 @@ impl MapDrafts {
         let _draft = self.lock();
         let _checkout = crate::map_edits::lock();
         let shown = crate::map::read_map(root);
-        let path = root.join(system_map::MAP_FILE);
+        let path = crate::personal_map::file(root);
         if shown.from != Some(crate::map::ReadFrom::Checkout)
             || shown.source.as_deref() != Some(source)
             || path.is_symlink()
@@ -697,7 +697,7 @@ impl MapDrafts {
         let copy =
             crate::personal_map::read_backup(&file)?.ok_or("There is no backup to restore")?;
         crate::map::readable(&copy.map)?;
-        let path = root.join(system_map::MAP_FILE);
+        let path = crate::personal_map::file(root);
         let ((), exclude_failed) = crate::personal_map::write_personal(root, |_| {
             match write_checkout(&path, &copy.map, None, self.checkout.as_ref(), || Ok(()))? {
                 Accepted::Written { .. } => Ok(()),
@@ -789,7 +789,7 @@ impl MapDrafts {
         if self.has_draft(&main) {
             return Err("A Map draft is there already: let it finish or stop it first".into());
         }
-        if root.join(system_map::MAP_FILE).is_symlink()
+        if crate::personal_map::file(root).is_symlink()
             || crate::map::read_map(root).status != crate::map::Status::None
         {
             return Err(HAS_MAP.into());
@@ -977,8 +977,7 @@ impl MapDrafts {
             save: draft.save.clone(),
             ms_per_part: history.as_ref().and_then(|h| h.ms_per_part),
             loose,
-            path: Path::new(main)
-                .join(system_map::MAP_FILE)
+            path: crate::personal_map::file(Path::new(main))
                 .display()
                 .to_string(),
             cost: costs
@@ -2259,7 +2258,7 @@ impl MapDrafts {
         let accepted = {
             let _checkout = crate::map_edits::lock();
             write_checkout(
-                &Path::new(&main).join(system_map::MAP_FILE),
+                &crate::personal_map::file(Path::new(&main)),
                 &found.map,
                 replace,
                 &Disk,
@@ -2515,7 +2514,7 @@ sandbox, say so and ask the user to run it. Never remove or loosen a law, or add
 /// Why a `system-map.json` in `project`'s main checkout keeps Open a draft PR from opening; none when there is none.
 fn checkout_file(project: &str) -> Option<String> {
     let main = studio_workbench::main_checkout(Path::new(project)).ok()?;
-    let path = Path::new(&main).join(system_map::MAP_FILE);
+    let path = crate::personal_map::file(Path::new(&main));
     fs::symlink_metadata(&path).ok()?;
     let problem = match fs::read_to_string(&path) {
         Ok(text) => match crate::map::readable(&text) {

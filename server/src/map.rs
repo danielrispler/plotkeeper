@@ -642,13 +642,24 @@ pub fn read_map(repo: &Path) -> MapState {
 
 /// [`read_map`] with the default branch as `refs` has it.
 pub(crate) fn read_map_at(repo: &Path, refs: &Refs) -> MapState {
+    read_team_at(repo, refs)
+}
+
+/// The team's map, for what is about a commit, a pull request or CI: the default branch's, and where that has none, what follows it
+/// in `read_map`'s order. What is drawn or placed on the screen takes `read_map`.
+pub(crate) fn read_team(repo: &Path) -> MapState {
+    read_team_at(repo, &Refs::read(repo))
+}
+
+/// [`read_team`] with the default branch as `refs` has it.
+pub(crate) fn read_team_at(repo: &Path, refs: &Refs) -> MapState {
     read_from(repo, || refs.default.clone(), pending_file)
 }
 
 /// The map of a repository that never committed one, for its PR briefs (#753, "PR briefs while the map is not committed"): the
-/// map `read_map` reads from the checkout or a pending PR; none when it reads the default branch's, or none.
+/// map [`read_team`] reads from the checkout or a pending PR; none when it reads the default branch's, or none.
 pub(crate) fn uncommitted_map(repo: &Path) -> Option<String> {
-    let read = read_map(repo);
+    let read = read_team(repo);
     match read.from {
         Some(ReadFrom::Checkout | ReadFrom::PendingPr) => read.source,
         _ => None,
@@ -760,9 +771,9 @@ pub fn pending_file(main: &str) -> Option<PathBuf> {
         .map(|path| path.with_extension("pending.json"))
 }
 
-/// The text of `system-map.json` in the main checkout `main`; none when there is no such file, else why it cannot be read.
+/// The text of the map of the main checkout `main`; none when there is no such file, else why it cannot be read.
 fn checkout_text(main: &str) -> Option<Result<String, String>> {
-    match std::fs::read_to_string(Path::new(main).join(MAP_FILE)) {
+    match std::fs::read_to_string(crate::personal_map::file(Path::new(main))) {
         Ok(text) => Some(Ok(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => Some(Err(format!("cannot read it ({error})"))),
@@ -854,7 +865,9 @@ fn read_from(
         state.pending = Some(PendingPr {
             number: found.number,
             closed: found.closed,
-            path: Path::new(&main).join(MAP_FILE).display().to_string(),
+            path: crate::personal_map::file(Path::new(&main))
+                .display()
+                .to_string(),
             pr_muted: None,
         });
         (ReadFrom::PendingPr, Ok(found.map))
@@ -1624,7 +1637,7 @@ pub fn pr_diff(args: PrDiffArgs) -> Result<crate::history::Commit, String> {
         (!past)
             .then(|| crate::history::at(repo, &head).ok().map(|at| at.source))
             .flatten()
-            .or_else(|| read_map(repo).source)
+            .or_else(|| read_team(repo).source)
             .and_then(|text| system_map::parse_lenient(&text).ok())
     });
     let keep = |all: Vec<String>| match (parts, paths) {
