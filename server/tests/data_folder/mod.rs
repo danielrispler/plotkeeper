@@ -279,7 +279,8 @@ pub(crate) fn as_an_older_one(folder: &Folder, work: impl FnOnce(&Folder)) {
     std::fs::rename(folder.path("away"), folder.path("sessions")).unwrap();
 }
 
-/// Every file under `folder` with its bytes, by its path in it.
+/// Every file under `folder` with its bytes, by its path in it. A lock is empty and is not read: a start still holds the log's while
+/// it prunes, and Windows lets no one read a file that is locked.
 pub(crate) fn files_of(folder: &Folder) -> BTreeMap<PathBuf, Vec<u8>> {
     let (mut files, mut folders) = (BTreeMap::new(), vec![folder.0.path().to_owned()]);
     while let Some(within) = folders.pop() {
@@ -289,7 +290,13 @@ pub(crate) fn files_of(folder: &Folder) -> BTreeMap<PathBuf, Vec<u8>> {
                 folders.push(path);
             } else {
                 let name = path.strip_prefix(folder.0.path()).unwrap().to_owned();
-                files.insert(name, std::fs::read(&path).unwrap());
+                let bytes = if path.extension().is_some_and(|e| e == "lock") {
+                    assert_eq!(path.metadata().unwrap().len(), 0, "{}", path.display());
+                    Vec::new()
+                } else {
+                    std::fs::read(&path).unwrap()
+                };
+                files.insert(name, bytes);
             }
         }
     }
