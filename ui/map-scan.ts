@@ -411,7 +411,7 @@ export function draftBlock(
     const usage = text("p", line, "run-cost map-scan-time");
     usage.dataset.key = "scan usage";
     if (warning) usage.append(text("span", " " + warning, "map-scan-share"));
-    const alone = text("p", "Saved for you alone, outside your project's files.", "map-scan-why");
+    const alone = text("p", "Saved for you alone, outside your project's files.", "map-scan-alone");
     alone.dataset.key = "scan alone";
     block.append(withHover(usage, share), alone);
   } else block.append(text("p", why, "map-scan-why"));
