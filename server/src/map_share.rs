@@ -203,8 +203,10 @@ impl MapDrafts {
         map_drift::date_parts(&map::read_map(Path::new(main)));
         carrying(main, laws, (Which::Mine, Which::Team), step)?;
         // First map's view of the map it saved names the place it left.
-        let mut saved = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
-        saved.remove(main);
+        self.saved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(main);
         Ok(())
     }
 
@@ -447,8 +449,10 @@ impl MapDrafts {
             if let Err(why) = marked {
                 log::warn!("map: the parts of the map {main} took have no baseline: {why}");
             }
-            let mut saved = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
-            saved.remove(main);
+            self.saved
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(main);
         }
         self.tell(main);
         Ok(())
@@ -466,8 +470,7 @@ fn at_root(root: &Path, file: &Path) -> Result<Found, String> {
 /// Takes a map that no commit holds out of Git's index, where the user may have added it.
 fn unstage(root: &Path) -> Result<(), String> {
     if personal_map::tracked(root) {
-        let out = ["rm", "--cached", "-q", "-f", "--", system_map::MAP_FILE];
-        map::git(root, &out)?;
+        map::git(root, &["reset", "-q", "--", system_map::MAP_FILE])?;
     }
     Ok(())
 }

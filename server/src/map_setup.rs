@@ -10,7 +10,7 @@
 //! - **Commit map.** A local commit of the map and of the setup files whose one change is plotkeeper's, with the person's git
 //!   identity and the repository's hooks: never a push, and never another file, staged or not.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -91,12 +91,10 @@ pub struct Setup {
     pub tracked: bool,
 }
 
-/// The setup boxes the person ticked, which Accept and Open a draft PR take; a box left out is not ticked.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+/// The setup files the person ticked, which a share and Set up your agents take.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Ticked {
-    #[serde(default)]
     pub agent: bool,
-    #[serde(default)]
     pub ci: bool,
 }
 

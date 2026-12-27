@@ -327,17 +327,31 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         )),
         "map_moved_seen" => res(crate::personal_map::map_moved_seen(arg(a, "project")?)),
         "map_track" => res(app.drafts.track_map(&arg::<String>(a, "project")?)),
-        "map_share" => res(app.drafts.share(&arg::<String>(a, "project")?, whole(a)?)),
-        "map_share_pr" => res(app
-            .drafts
-            .share_pr(&arg::<String>(a, "project")?, whole(a)?)),
+        "map_share" => res(app.drafts.share(
+            &arg::<String>(a, "project")?,
+            crate::map_setup::Ticked {
+                agent: arg(a, "agent")?,
+                ci: arg(a, "ci")?,
+            },
+        )),
+        "map_share_pr" => res(app.drafts.share_pr(
+            &arg::<String>(a, "project")?,
+            crate::map_setup::Ticked {
+                agent: arg(a, "agent")?,
+                ci: arg(a, "ci")?,
+            },
+        )),
         "map_unshare" => res(app.drafts.unshare(&arg::<String>(a, "project")?)),
         "map_root_answer" => res(app
             .drafts
             .root_answer(&arg::<String>(a, "project")?, arg(a, "answer")?)),
-        "map_setup_agents" => res(app
-            .drafts
-            .setup_agents(&arg::<String>(a, "project")?, whole(a)?)),
+        "map_setup_agents" => res(app.drafts.setup_agents(
+            &arg::<String>(a, "project")?,
+            crate::map_setup::Ticked {
+                agent: arg(a, "agent")?,
+                ci: arg(a, "ci")?,
+            },
+        )),
         "map_setup" => res(app.drafts.setup(&arg::<String>(a, "project")?)),
         "map_git" => res(crate::map_setup::git_state(&arg::<String>(a, "project")?)),
         "map_git_commit" => res(crate::map_setup::commit(&arg::<String>(a, "project")?)),

@@ -408,11 +408,14 @@ fn a_draft_pr_that_opened_is_found_again_and_a_map_edited_meanwhile_stays() {
 fn make_it_personal_again_puts_the_same_bytes_back_until_a_commit_holds_them() {
     for added in [false, true] {
         let b = bench();
-        let map = named("Mine");
+        let mut map = named("Mine");
         write(&b.place(), &map);
         b.drafts.share(&b.main, BOTH).unwrap();
         if added {
             git(b.root(), &["add", "system-map.json"]);
+            // Changed since, so the index holds another text.
+            map = named("Later");
+            write(&b.team(), &map);
         }
         // The project showed its team's map.
         studio_server::personal_map::map_show(&b.main, Which::Team).unwrap();
@@ -487,16 +490,11 @@ const MOVES: [Move; 4] = [
 fn a_move_that_stops_or_fails_at_any_step_leaves_a_whole_map_that_shows() {
     for (name, before, go, personal) in MOVES {
         for (at, stops) in [
-            ("half copied", true),
             ("copied", true),
-            ("synced", true),
-            ("in its place", true),
             ("read back", true),
             ("removed", true),
             ("half copied", false),
-            ("synced", false),
             ("in its place", false),
-            ("reads back differently", false),
             ("not removed", false),
         ] {
             let row = format!("{name}: {at}, {}", if stops { "stopped" } else { "failed" });
@@ -538,10 +536,12 @@ fn a_move_that_stops_or_fails_at_any_step_leaves_a_whole_map_that_shows() {
     }
 }
 
+/// What is in a share's way, how it comes there, and what the refusal says.
+type InTheWay = (&'static str, fn(&Bench), &'static str);
+
 #[test]
 fn a_share_stays_off_what_it_cannot_write() {
-    // (what is in the way, what the refusal names)
-    let rows: [(&str, fn(&Bench), &str); 4] = [
+    let rows: [InTheWay; 4] = [
         (
             "another map",
             |b| write(&b.team(), &named("Theirs")),

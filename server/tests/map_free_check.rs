@@ -792,7 +792,9 @@ fn a_maps_parts_keep_their_baselines_through_a_share_and_back() {
     let flagged = flags(&bench);
     assert_eq!(flagged.as_array().map(Vec::len), Some(1));
     assert_eq!(bench.drifted(), ["a", "b"]);
-    bench.call("map_share", json!({})).unwrap();
+    bench
+        .call("map_share", json!({ "agent": false, "ci": false }))
+        .unwrap();
     assert_eq!(bench.state()["personal"], false);
     assert_eq!(
         (bench.drifted(), flags(&bench)),
