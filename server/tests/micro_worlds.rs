@@ -192,8 +192,9 @@ fn bench_on(run: Run, dsh: bool, sandbox: bool) -> Bench {
 }
 
 impl Bench {
+    /// As the page asks for it: `C:/…` on Windows, where the settings' folders are read so too.
     fn project(&self) -> String {
-        self.repo.to_string_lossy().into_owned()
+        studio_core::paths::read(&self.repo.to_string_lossy(), cfg!(windows)).into_owned()
     }
 
     fn head(&self) -> String {
