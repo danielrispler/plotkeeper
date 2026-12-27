@@ -380,7 +380,7 @@ fn edit_shown(project: &str, edit: Edit, pass: Option<(&str, &str)>) -> Result<E
     };
     let result = match read.from {
         Some(ReadFrom::Checkout) => {
-            let path = root.join(system_map::MAP_FILE);
+            let path = crate::personal_map::file(root);
             let before = checkout_text(&path)?;
             let made = replay(
                 root,
@@ -503,7 +503,7 @@ pub(crate) fn checkout_text(path: &Path) -> Result<String, String> {
 /// each by its own path and only when nothing in the map places it, as a draft PR does (`map_draft::accepted_map`). Not when setup writes
 /// them: the check refuses an ignored pattern that matches no tracked file. A map that does not read is left as it is.
 pub(crate) fn leave_off(main: &str, files: &[String]) -> Result<(), String> {
-    let path = Path::new(main).join(system_map::MAP_FILE);
+    let path = crate::personal_map::file(Path::new(main));
     let _guard = lock();
     let Ok(before) = checkout_text(&path).and_then(|text| crate::map::readable(&text)) else {
         return Ok(());
@@ -545,7 +545,7 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
     match read.from {
         Some(ReadFrom::Checkout) => {
             let step = (stored.checkout.last().cloned()).ok_or("There is no map edit to undo")?;
-            let path = root.join(system_map::MAP_FILE);
+            let path = crate::personal_map::file(root);
             if checkout_text(&path)? != step.after {
                 return Err(
                     "system-map.json changed since the edit, so it is not undone over".into(),
@@ -729,7 +729,7 @@ pub fn map_edits_write(project: String) -> Result<crate::map_draft::Accepted, St
     if pending.edits.is_empty() {
         return Err("There are no pending map edits to write".into());
     }
-    let path = Path::new(&main).join(system_map::MAP_FILE);
+    let path = crate::personal_map::file(Path::new(&main));
     if fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_symlink()) {
         return Err("system-map.json in the checkout is a symbolic link: plotkeeper writes only a plain file there, so remove the link first".into());
     }
@@ -943,7 +943,7 @@ pub(crate) fn drawn(
             save(&stored);
             return None;
         }
-        let file_holds = fs::read_to_string(root.join(system_map::MAP_FILE))
+        let file_holds = fs::read_to_string(crate::personal_map::file(root))
             .is_ok_and(|text| same_map(&text, &written));
         head_holds = crate::map::git(root, &["show", &format!("HEAD:{}", system_map::MAP_FILE)])
             .is_ok_and(|text| same_map(&text, &written));
