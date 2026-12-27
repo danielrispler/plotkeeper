@@ -3,7 +3,9 @@
 //! (spec #1072), and how the first start moves the old `events.jsonl` into them.
 
 mod isolated_home;
+use axum::body::Bytes;
 use std::{
+    collections::HashSet,
     io::Write,
     path::{Path, PathBuf},
     sync::{
@@ -11,7 +13,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
-use studio_server::{App, Follower, Notice, Sink, hook_copies, migrate, tell};
+use studio_server::{App, Follower, Notice, ServerEffects, Sink, hook_copies, migrate, tell};
 use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
 
 const LOG: &str = include_str!("../../core/tests/fixtures/two-sessions.jsonl");
@@ -26,6 +28,8 @@ const FIRST: &str = "c41d8e27-6a3f-4b90-8e15-2f7a9b0c3d64";
 #[derive(Default)]
 struct FakeSink {
     events: Mutex<Vec<(String, serde_json::Value)>>,
+    /// The rows of the last list sent by them.
+    rows: Mutex<Vec<Bytes>>,
     focused: AtomicBool,
     replayed: AtomicBool,
 }
@@ -33,6 +37,13 @@ struct FakeSink {
 impl Sink for FakeSink {
     fn emit(&self, name: &str, payload: serde_json::Value) {
         self.events.lock().unwrap().push((name.into(), payload));
+    }
+    fn emit_rows(&self, name: &str, rows: &[Bytes]) {
+        *self.rows.lock().unwrap() = rows.to_vec();
+        let items = rows
+            .iter()
+            .map(|row| serde_json::from_slice::<serde_json::Value>(row).unwrap());
+        self.emit(name, items.collect());
     }
     fn focused(&self) -> bool {
         self.focused.load(Ordering::Acquire)
@@ -120,6 +131,66 @@ fn the_replay_sends_the_list_once_and_a_live_line_sends_it_again() {
     let lists = sink.take("sessions");
     assert_eq!(lists.len(), 1);
     assert!(ids(&lists[0]).contains(&"third"));
+}
+
+/// The writer's jobs run on threads of their own: a list one sent could come before an older one of the loop's (#1718).
+#[test]
+fn a_row_the_writer_changed_is_sent_by_the_loop_alone_on_its_next_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let (log, _) = fixture_log(dir.path());
+    let (app, sink) = app(&log);
+    let mut follower = Follower::start_at(&app, &log, NOW);
+    follower.pass();
+    sink.take("sessions");
+    // A change of a row with no line for the loop to read, as a writer's is.
+    let renamed = serde_json::json!({
+        "session_id": FIRST, "hook_event_name": "StudioRename", "studio_name": "Renamed", "studio_received_ms": NOW,
+    });
+    app.core().apply(&renamed.to_string());
+    let effects = ServerEffects::default();
+    effects.attach(&app);
+
+    effects.list();
+    assert!(sink.take("sessions").is_empty(), "not by the writer");
+    follower.pass();
+
+    let lists = sink.take("sessions");
+    assert_eq!(lists.len(), 1);
+    let mut rows = lists[0].as_array().unwrap().iter();
+    let row = rows.find(|row| row["id"] == FIRST).unwrap();
+    assert_eq!(row["name"], "Renamed");
+}
+
+/// The list is megabytes, and each line of the log can change it: a row that did not change is not written again (#1718).
+#[test]
+fn the_rows_that_did_not_change_are_sent_from_the_same_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let (log, _) = fixture_log(dir.path());
+    let (app, sink) = app(&log);
+    let mut follower = Follower::start_at(&app, &log, NOW);
+    // The second pass writes to today's file that the fixture's sessions ended, and the third reads it.
+    for _ in 0..3 {
+        follower.pass();
+    }
+    let before = sink.rows.lock().unwrap().clone();
+    let now = studio_understanding::millis();
+    let prompt = serde_json::json!({
+        "session_id": "third", "prompt_id": "p", "cwd": "/nowhere", "hook_event_name": "UserPromptSubmit", "prompt": "Hello",
+        "studio_received_ms": now,
+    });
+    let day = format!("{}.jsonl", studio_workbench::clock::utc_date(now));
+    let mut file = (std::fs::OpenOptions::new().create(true).append(true))
+        .open(log.join(day))
+        .unwrap();
+    writeln!(file, "{prompt}").unwrap();
+
+    follower.pass();
+
+    let after = sink.rows.lock().unwrap().clone();
+    let addresses =
+        |rows: &[Bytes]| -> HashSet<_> { rows.iter().map(|row| row.as_ptr()).collect() };
+    assert_eq!((before.len(), after.len()), (2, 3));
+    assert!(addresses(&before).is_subset(&addresses(&after)));
 }
 
 struct NoPage;
