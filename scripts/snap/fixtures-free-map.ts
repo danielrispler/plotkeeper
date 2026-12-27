@@ -1210,7 +1210,7 @@ const mapFreeRuns = (refused = false): Fixture => freeMapPage(`
         more.click();
         await wait(100);
         const items = [...document.querySelectorAll("#map-actions button")].filter((one) => one.checkVisibility()).map((one) => one.textContent);
-        if (items.join() !== "Set up your agents,Start over") log("snap:fail the live map's menu holds " + items);
+        if (items.join() !== "Agent instructions and CI…,Start over") log("snap:fail the live map's menu holds " + items);
         document.getElementById("map-actions").hidePopover();
         answer("map_state", free);
         window.dispatchEvent(new Event("focus"));

@@ -1,7 +1,7 @@
 //! Set up your agents and Commit map, on the server (spec #1092, "Finish" and "After writing"; ticket #1098).
 //!
-//! - **Setup targets.** The map's menu writes, on the person's opt-in, the agent line and the CI workflow, which the Keep it
-//!   current card shows from the same preview (`ui/map-keep.ts`). The agent file is `CLAUDE.md` when Claude Code is wired, as `plotkeeper install`'s own record
+//! - **Setup targets.** Share with the team writes, on the person's opt-in, the agent line and the CI workflow, which its
+//!   dialog shows from the same preview (`ui/map-keep.ts`). The agent file is `CLAUDE.md` when Claude Code is wired, as `plotkeeper install`'s own record
 //!   in the data folder says, never Claude Code's settings (AGENTS.md, Hard rules), or when `CLAUDE.md` exists; else
 //!   `AGENTS.md`, created when it is not there. The line is appended only when the file has none. The workflow
 //!   goes to [`CI_FILE`], offered only when `origin` is on GitHub, and never over a file there.
@@ -21,7 +21,7 @@ use studio_workbench::run::{self, run_until};
 /// The longest Commit map's commit may take, the repository's hooks included.
 const HOOKS_LIMIT: Duration = Duration::from_secs(300);
 
-/// The line for `AGENTS.md` or `CLAUDE.md`: what the agent box appends, and what the Keep it current card shows (`ui/map-keep.ts`, by
+/// The line for `AGENTS.md` or `CLAUDE.md`: what the agent box appends, and what the share dialog shows (`ui/map-keep.ts`, by
 /// `map_setup`'s preview). Without `--fetch-retries=0`, `npx` in a sandbox with no network retries for about 70 s before it fails (#1671).
 pub const AGENT_LINE: &str = "When you change files, update `system-map.json` and run `plotkeeper map check`, or \
 `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, until it passes. \
@@ -37,7 +37,7 @@ pub const CI_FILE: &str = ".github/workflows/map-check.yml";
 /// Every file a box can write.
 pub(crate) const FILES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", CI_FILE];
 
-/// The CI workflow, one job that runs the check: what the CI box writes, and what the Keep it current card shows.
+/// The CI workflow, one job that runs the check: what the CI box writes, and what the share dialog shows.
 pub const CI_WORKFLOW: &str = "name: Map check
 on: [pull_request]
 jobs:
@@ -53,7 +53,7 @@ jobs:
       - run: npx -y plotkeeper map check
 ";
 
-/// One file the setup card previews (`map_setup`).
+/// One file the share dialog previews (`map_setup`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SetupFile {
     /// Its path from the checkout's root.
