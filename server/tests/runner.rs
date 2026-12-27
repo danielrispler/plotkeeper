@@ -307,7 +307,7 @@ fn the_claude_command_holds_the_flags_the_tools_and_the_sandbox_block() {
                     "denyRead": [
                         "/home/d/Library/Application Support/plotkeeper", "~/.claude", "~/.claude.json", "~/.ssh",
                         "~/.aws", "~/.config/gh", "~/.npmrc", "~/.netrc", "~/.cargo/credentials.toml", "~/.gnupg",
-                        "~/.kube",
+                        "~/.kube", "~/.codex", "~/.gemini",
                     ],
                     // The shared temp folder, where every session keeps its scratchpad: should Claude Code fall back to
                     // it as the tools' `TMPDIR`, they still cannot write there (#773).
