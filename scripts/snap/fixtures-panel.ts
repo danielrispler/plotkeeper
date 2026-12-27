@@ -1195,10 +1195,13 @@ export const mapPanelSettings = (): Fixture =>
       // Another tab's answer, which the map's next state brings.
       const { core } = window.__TAURI__;
       const invoke = core.invoke;
-      core.invoke = async (command, args) => ({ ...(await invoke.call(core, command, args)), ...(command === "map_state" ? { pr_consent: "off" } : {}) });
-      await (await import("./map.js")).reloadMap();
-      core.invoke = invoke;
-      if (auto.checked) log("snap:fail the switch does not follow the map's state");
+      for (const [answer, says] of [["off", ""], ["again", "You changed who writes explanations. Nothing runs by itself here until you say yes."]]) {
+        core.invoke = async (command, args) => ({ ...(await invoke.call(core, command, args)), ...(command === "map_state" ? { pr_consent: answer } : {}) });
+        await (await import("./map.js")).reloadMap();
+        core.invoke = invoke;
+        const said = document.getElementById("pr-briefs-auto-said").textContent;
+        if (auto.checked || said !== says) log("snap:fail the switch does not follow the map's state: " + answer + ", " + auto.checked + ", " + said);
+      }
       if (!panel.querySelector("#switchboard .switchboard-snippet")?.textContent.includes("plotkeeper statusline")) log("snap:fail the Switchboard section does not show the status-line snippet");
       document.getElementById("settings-button").click();
       await wait(200);
@@ -2060,7 +2063,7 @@ export const mapPrPanelWriting = (): Fixture => mapPrPanelWritingOf(false);
  * The PR panel before a model reads the PR (spec #1485, #1487), in a project that gave no answer to automatic briefs: opening #955 sends
  * nothing, and the block fits the panel. `check` runs once it is drawn; `press` is the block's buttons, `sent` the commands that write or save.
  */
-const mapPrPanelAskOf = (stale: boolean, check: string): Fixture => ({
+const mapPrPanelAskOf = (stale: boolean, check: string, again = false): Fixture => ({
   ...mapOpened(`
       const calm = document.createElement("style");
       calm.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }";
@@ -2105,8 +2108,9 @@ const mapPrPanelAskOf = (stale: boolean, check: string): Fixture => ({
       }
       ${check}
       log("pr panel asks ok");`, {
-    map_state: { ...writingState(stale ? { stale: true, writing: false, chapters: prStored().brief.brief.chapters.map((c) => c.title), chapters_read: [0], quiet: false } : null), pr_consent: "ask" },
-    pr_panel: { ...prAnswer(), since_chapters: [], usage: { estimate: { text: "1–3% of the 5-hour window", measured: "2026-12-01" }, median_ms: 65000 }, ...(stale ? { brief_head: "0ld0ld0".padEnd(40, "0"), chapters_read: [0] } : { brief_head: null, chapters_read: [] }) },
+    map_state: { ...writingState(stale ? { stale: true, writing: false, chapters: prStored().brief.brief.chapters.map((c) => c.title), chapters_read: [0], quiet: false } : null), pr_consent: again ? "again" : "ask", reviews_alone: false },
+    ...(again && { brief_writers: briefWritersOf({ writer: "codex" }) }),
+    pr_panel: { ...prAnswer(), since_chapters: [], usage: { estimate: again ? null : { text: "1–3% of the 5-hour window", measured: "2026-12-01" }, median_ms: 65000 }, ...(stale ? { brief_head: "0ld0ld0".padEnd(40, "0"), chapters_read: [0] } : { brief_head: null, chapters_read: [] }) },
     pr_brief_stored: stale ? { ...prStored(), brief: { ...prStored().brief, head: "0ld0ld0".padEnd(40, "0") } } : null,
     pr_ratify: prRows(),
     set_pr_briefs_auto: "{}",
@@ -2134,6 +2138,18 @@ export const mapPrPanelAskOffNarrow = (): Fixture => mapPrPanelAskOf(false, `${t
       ring(press()[0], "Explain this PR");
       if (!block().textContent.includes("Sends Claude Code the PR's description")) log("snap:fail the off block does not say what is sent");
       fits();`);
+/** A project that said yes, after Codex was picked (#1781): the question again, why, and both companies a yes sends code to. */
+export const mapPrPanelAskAgain = (): Fixture => mapPrPanelAskOf(false, `
+      const says = (words) => {
+        if (!block().textContent.includes(words)) log("snap:fail the block does not say: " + words);
+      };
+      says("You changed who writes explanations. Nothing runs by itself here until you say yes.");
+      says("They go to OpenAI.");
+      says("Claude Code also gets a read-only copy of the project's files to check it, and it goes to the provider your Claude Code uses, normally Anthropic.");
+      if (document.getElementById(block().getAttribute("aria-describedby"))?.textContent.startsWith("You changed") !== true) log("snap:fail the question is not described by its reason");
+      if (sent.length) log("snap:fail opening it sent " + sent);
+      fits();`, true);
+export const mapPrPanelAskAgainNarrow = (): Fixture => mapPrPanelAskAgain();
 /** Claude Code writes and is not installed, Codex is (#1774): the panel names it, offers Codex and OpenAI, and a press picks it and sends nothing of the PR. */
 export const mapPrPanelInsteadNarrow = (): Fixture => ({
   ...mapOpened(`

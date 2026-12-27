@@ -41,12 +41,13 @@ test("the setting lists each program and model, one not found not pickable, and 
   assert.deepEqual(writerOptions(writtenBy("agy"))[0], { value: "", label: "Pick one…", disabled: true });
 });
 
-test("a pick says who gets the code and that automatic projects use it too", () => {
-  const { choices } = writtenBy("claude");
+test("a pick says who gets the code, and only another program's that automatic projects wait for a new yes", () => {
+  const { by, choices } = writtenBy("claude");
   for (const [i, company] of ["the provider your Claude Code uses, normally Anthropic", "the provider your Claude Code uses, normally Anthropic", "OpenAI"].entries()) {
-    const line = pickedLine(choices[i]);
+    const line = pickedLine(choices[i], by);
     assert.ok(line.includes(`they go to ${company}.`), line);
-    assert.match(line, /automatically use it too/);
+    assert.equal(/Projects that explain PRs automatically stop until you say yes again\./.test(line), i === 2, line);
+    assert.doesNotMatch(line, /use it too/);
   }
 });
 
@@ -76,7 +77,7 @@ test("the setting saves a pick only by its button, under the words that name the
   assert.equal(use(), undefined);
   pick().value = "codex/gpt-6.2-sol/medium";
   pick().listeners.change();
-  assert.match(said(), /Codex gets .* they go to OpenAI\./);
+  assert.match(said(), /Codex gets .* they go to OpenAI\. Projects that explain PRs automatically stop until you say yes again\./);
   const saves = () => calls.filter(([command]) => command === "set_brief_writer").map(([, args]) => args);
   assert.deepEqual(saves(), [], "a pick alone saves nothing");
   use().listeners.click();

@@ -25,6 +25,11 @@ export function namedWriter(said: BriefWriters | null = who): BriefWriterRow["ki
   if (said) return said.by?.kind ?? null;
   throw new Error("who writes explanations is not read yet. Try again in a moment.");
 }
+/** Everyone the words of a yes to automatic explanations name, which go with it as a press's writer does: who writes, and who checks the map's text. */
+export function namedProviders(): BriefWriterRow["kind"][] {
+  const named = [namedWriter(), who?.reviewer?.kind ?? null].filter((kind) => kind !== null);
+  return [...new Set(named)];
+}
 /** Runs `run` each time who writes changed. */
 export const onBriefWriters = (run: () => void) => void hear.push(run);
 
@@ -73,7 +78,7 @@ export function insteadNodes(id: string, project: string): HTMLElement[] {
   const by = insteadOf(who);
   if (!by) return [];
   const at = [id, project, choiceId(by)].join(" ");
-  const says = keyed(text("p", `${pickedLine(by)} This press sends nothing.`, "pr-quiet brief-writer-says"), `instead-says-${choiceId(by)}`);
+  const says = keyed(text("p", `${pickedLine(by, who?.by ?? null)} This press sends nothing.`, "pr-quiet brief-writer-says"), `instead-says-${choiceId(by)}`);
   says.id = `${id}-instead-says`;
   const button = keyed(
     pressable(text("button", `Use ${by.name} instead`, "btn brief-writer-instead"), null, () => {
@@ -151,7 +156,7 @@ export function briefWriterSection(): HTMLElement {
     const missing = picked ? null : needsLine(writers, "They");
     const nodes = [field, ...(missing ? [text("p", missing, "writer-briefs")] : [])];
     if (by) {
-      const says = text("p", pickedLine(by), "writer-hint");
+      const says = text("p", pickedLine(by, writers.by), "writer-hint");
       says.id = "brief-writer-says";
       pick.setAttribute("aria-describedby", `${pick.getAttribute("aria-describedby") ?? ""} ${says.id}`.trim());
       nodes.push(says);

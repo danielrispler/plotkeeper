@@ -1,6 +1,6 @@
 use super::{
     BriefChoice, PrConsent, brief_backfill_in, brief_choice_in, edit_text, plain_json,
-    pr_consent_in, run_settings_in, save_brief_writer_in, save_explanations_in,
+    pr_consent_in, reviews_alone_in, run_settings_in, save_brief_writer_in, save_explanations_in,
     save_pr_briefs_auto_in, save_writer_in, summaries_notice, summary_writer_in, write_in,
 };
 use serde_json::json;
@@ -497,8 +497,8 @@ fn a_projects_answer_is_its_own_then_the_saved_auto_then_not_asked() {
             Ask,
         ),
     ] {
-        let answers =
-            ["/w/app", "/w/tool", "/w/app/ui"].map(|project| pr_consent_in(text, project));
+        let answers = ["/w/app", "/w/tool", "/w/app/ui"]
+            .map(|project| pr_consent_in(text, project, Some(WriterKind::Claude)));
         assert_eq!(answers, [app, tool, inside], "{text}");
     }
     // A Windows path, as `checks` compares it: either slash, any case, the long prefix.
@@ -510,7 +510,146 @@ fn a_projects_answer_is_its_own_then_the_saved_auto_then_not_asked() {
         ("C:/x", Ask),
         ("d:/W", Off),
     ] {
-        assert_eq!(pr_consent_in(windows, project), answer, "{project}");
+        let read = pr_consent_in(windows, project, Some(WriterKind::Claude));
+        assert_eq!(read, answer, "{project}");
+    }
+}
+
+/// A yes for Claude Code alone.
+const CLAUDE: &[WriterKind] = &[WriterKind::Claude];
+
+/// A value of `/w/app` or of `auto`, and what starts by itself under it: explanations by Claude Code and by Codex, then the Map text
+/// review, which Claude Code runs, while Claude Code and while Codex writes the explanations.
+#[test]
+fn a_yes_starts_only_what_the_providers_it_names_would_run() {
+    use PrConsent::{Again, Ask, Off, On};
+    let own = |value: &str| format!(r#""projects": {{ "/w/app": {value} }}"#);
+    let two = |a: &str, b: &str| format!(r#""projects": {{ "/w/app": {a}, "/w/app/": {b} }}"#);
+    for (of, claude, codex, review, review_beside_codex) in [
+        (r#""projects": {}"#.into(), Ask, Ask, false, false),
+        // Yeses from before a yes named anyone.
+        (own("true"), On, Again, true, false),
+        (r#""auto": true"#.into(), On, Again, true, false),
+        (own("false"), Off, Off, false, false),
+        (own("[]"), Again, Again, false, false),
+        (own(r#"["codex"]"#), Again, On, false, false),
+        (own(r#"["claude"]"#), On, Again, true, false),
+        (
+            own(r#"["codex", "claude", /* both */]"#),
+            On,
+            On,
+            true,
+            true,
+        ),
+        (own(r#"["claude", "claude"]"#), On, Again, true, false),
+        (own(r#"["cursor"]"#), Again, Again, false, false),
+        // Not understood, so off, whatever else it names.
+        (own(r#"["codxe"]"#), Off, Off, false, false),
+        (own(r#"["codex", "Claude"]"#), Off, Off, false, false),
+        (own(r#"["codex", "claude", 5]"#), Off, Off, false, false),
+        (own(r#"[["codex", "claude"]]"#), Off, Off, false, false),
+        (own(r#""codex""#), Off, Off, false, false),
+        (own(r#"{ "claude": true }"#), Off, Off, false, false),
+        (own("null"), Off, Off, false, false),
+        (
+            r#""auto": ["claude", "codex"]"#.into(),
+            Off,
+            Off,
+            false,
+            false,
+        ),
+        // The project's own list wins over `auto`.
+        (
+            format!(r#""auto": true, {}"#, own("[]")),
+            Again,
+            Again,
+            false,
+            false,
+        ),
+        // Two keys that name one folder: only what both say yes to.
+        (
+            two(r#"["codex"]"#, r#"["codex", "claude"]"#),
+            Again,
+            On,
+            false,
+            false,
+        ),
+        (two("true", r#"["codex"]"#), Again, Again, false, false),
+        (two(r#"["claude"]"#, "true"), On, Again, true, false),
+        (two(r#"["codex"]"#, "false"), Off, Off, false, false),
+        (two(r#"["codxe"]"#, r#"["codex"]"#), Off, Off, false, false),
+    ] {
+        let with = |writer: &str| format!(r#"{{ "prBriefs": {{ "writer": "{writer}", {of} }} }}"#);
+        let explains = |writer| pr_consent_in(&with("claude"), "/w/app", Some(writer));
+        assert_eq!(
+            [WriterKind::Claude, WriterKind::Codex].map(explains),
+            [claude, codex],
+            "{of}"
+        );
+        let reviews = |writer| reviews_alone_in(&with(writer), "/w/app");
+        assert_eq!(
+            ["claude", "codex"].map(reviews),
+            [review, review_beside_codex],
+            "{of}"
+        );
+    }
+    // Nobody the settings can name writes, or no run can start on the harness they name.
+    let yes = own(r#"["claude", "codex"]"#);
+    let nobody = format!(r#"{{ "prBriefs": {{ "writer": "copilot", {yes} }} }}"#);
+    assert_eq!(pr_consent_in(&nobody, "/w/app", None), Off);
+    assert!(!reviews_alone_in(&nobody, "/w/app"));
+    for (harness, reviews) in [("claude", true), ("codex", false), ("nope", false)] {
+        let text = format!(
+            r#"{{ "backgroundRuns": {{ "harness": "{harness}" }}, "prBriefs": {{ {yes} }} }}"#
+        );
+        assert_eq!(reviews_alone_in(&text, "/w/app"), reviews, "{harness}");
+    }
+}
+
+/// `pr_consent_in` of plotkeeper 0.12.0, which the release commit of 0.13.0 has unchanged: what an older one makes of a file this one wrote.
+fn read_by_0_12_0(text: &str, project: &str) -> PrConsent {
+    use super::{CstObject, CstObjectProp, answers_of, named, parsed};
+    let object = |of: &CstObject, name: &str| named(of, name).pop().map(|prop| prop.object_value());
+    let Some(root) = parsed(text).ok().and_then(|root| root.object_value()) else {
+        return PrConsent::Off;
+    };
+    let briefs = match object(&root, "prBriefs") {
+        None => return PrConsent::Ask,
+        Some(None) => return PrConsent::Off,
+        Some(Some(briefs)) => briefs,
+    };
+    let mut answers = match object(&briefs, "projects") {
+        None => vec![],
+        Some(None) => return PrConsent::Off,
+        Some(Some(projects)) => answers_of(&projects, project),
+    };
+    if answers.is_empty() {
+        answers.extend(named(&briefs, "auto").pop());
+    }
+    let yes = |prop: &CstObjectProp| {
+        prop.value()
+            .and_then(|value| value.as_boolean_lit())
+            .is_some_and(|value| value.value())
+    };
+    match answers.as_slice() {
+        [] => PrConsent::Ask,
+        answers if answers.iter().all(yes) => PrConsent::On,
+        _ => PrConsent::Off,
+    }
+}
+
+#[test]
+fn plotkeeper_0_12_0_reads_a_list_as_off_and_its_own_yes_still_means_claude_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let before = r#"{ "prBriefs": { "projects": { "/w/app": true, "/w/tool": true } } }"#;
+    std::fs::write(&file, before).unwrap();
+    let text = save_pr_briefs_auto_in(&file, Some(before), "/w/app", Some(CLAUDE), None).unwrap();
+    assert_eq!(read_by_0_12_0(&text, "/w/app"), PrConsent::Off, "{text}");
+    assert_eq!(read_by_0_12_0(&text, "/w/tool"), PrConsent::On, "{text}");
+    for list in ["[]", r#"["codex"]"#, r#"["codex", "claude"]"#] {
+        let text = format!(r#"{{ "prBriefs": {{ "projects": {{ "/w/app": {list} }} }} }}"#);
+        assert_eq!(read_by_0_12_0(&text, "/w/app"), PrConsent::Off, "{list}");
     }
 }
 
@@ -564,22 +703,26 @@ fn an_answer_is_saved_to_the_key_that_names_the_folder_and_takes_effect() {
             r#"{"prBriefs":{"projects":{"c:\\X\\app":ON}}}"#,
         ),
     ] {
-        for (on, answer) in [(true, PrConsent::On), (false, PrConsent::Off)] {
+        for (yes, answer) in [(Some(CLAUDE), PrConsent::On), (None, PrConsent::Off)] {
+            let on = json!(yes.map_or(json!(false), |yes| json!(yes)));
             std::fs::write(&file, text).unwrap();
-            let written = save_pr_briefs_auto_in(&file, Some(text), project, on).unwrap();
+            let written = save_pr_briefs_auto_in(&file, Some(text), project, yes, None).unwrap();
             assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
             let saved: serde_json::Value =
                 serde_json::from_str(&saved.replace("ON", &on.to_string())).unwrap();
             assert_eq!(parsed(&written), saved, "{text} {on}");
-            assert_eq!(pr_consent_in(&written, project), answer, "{text} {on}");
+            let read = pr_consent_in(&written, project, Some(WriterKind::Claude));
+            assert_eq!(read, answer, "{text} {on}");
         }
     }
     // Refused, the file left as it is: a text the page did not read, and a `projects` that is not an object.
     let broken = r#"{ "prBriefs": { "projects": 5 } }"#;
     std::fs::write(&file, broken).unwrap();
-    let refused = save_pr_briefs_auto_in(&file, Some("{}"), "/w/app", true).unwrap_err();
+    let save =
+        |expected| save_pr_briefs_auto_in(&file, Some(expected), "/w/app", Some(CLAUDE), None);
+    let refused = save("{}").unwrap_err();
     assert!(refused.contains("changed since"), "{refused}");
-    let refused = save_pr_briefs_auto_in(&file, Some(broken), "/w/app", true).unwrap_err();
+    let refused = save(broken).unwrap_err();
     assert_eq!(refused, "prBriefs.projects is not an object");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
 }
@@ -675,13 +818,197 @@ fn a_picked_explanation_writer_is_saved_whole_and_an_unlisted_model_changes_noth
             effort: effort.into(),
         };
         assert_eq!(brief_choice_in(&text), want);
-        assert!(
-            text.contains("// mine") && pr_consent_in(&text, "/w/app") == PrConsent::On,
-            "{text}"
-        );
+        assert!(text.contains("// mine"), "{text}");
     }
     let stale = save_brief_writer_in(&file, Some(before), WriterKind::Codex, "gpt-6.2-sol");
     assert!(stale.unwrap_err().contains("changed since"));
+}
+
+/// A project's yes was for the providers the page named, so one drawn before another was picked saves nothing.
+#[test]
+fn a_yes_that_names_others_than_would_run_now_saves_nothing_and_says_why() {
+    use WriterKind::{Claude, Codex};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let of = |writer: &str| format!(r#"{{ "prBriefs": {{ "writer": "{writer}" }} }}"#);
+    // (the settings' writer, who reviews map text here, whom the page named, what is saved or why not)
+    #[allow(clippy::type_complexity, reason = "a table's row")]
+    let cases: [(
+        &str,
+        Option<WriterKind>,
+        &[WriterKind],
+        Result<serde_json::Value, &str>,
+    ); 9] = [
+        ("claude", Some(Claude), &[Claude], Ok(json!(["claude"]))),
+        ("claude", None, &[Claude], Ok(json!(["claude"]))),
+        ("codex", None, &[Codex], Ok(json!(["codex"]))),
+        (
+            "codex",
+            Some(Claude),
+            &[Codex, Claude],
+            Ok(json!(["codex", "claude"])),
+        ),
+        (
+            "codex",
+            Some(Claude),
+            &[Claude, Codex],
+            Ok(json!(["codex", "claude"])),
+        ),
+        (
+            "codex",
+            Some(Claude),
+            &[Claude],
+            Err("it named Claude Code, and now Codex and Claude Code would get the code"),
+        ),
+        (
+            "codex",
+            None,
+            &[Codex, Claude],
+            Err("it named Codex and Claude Code, and now Codex would get the code"),
+        ),
+        (
+            "claude",
+            Some(Claude),
+            &[],
+            Err("it named no program, and now Claude Code would get the code"),
+        ),
+        (
+            "copilot",
+            Some(Claude),
+            &[Claude],
+            Err("no program that can write explanations is picked"),
+        ),
+    ];
+    for (writer, reviewer, named, want) in cases {
+        let case = format!("{writer} {reviewer:?} {named:?}");
+        let text = of(writer);
+        std::fs::write(&file, &text).unwrap();
+        // The page that pressed may not have read the newer file either: why is still that others would get the code.
+        for expected in [text.as_str(), "{}"] {
+            let saved =
+                save_pr_briefs_auto_in(&file, Some(expected), "/w/app", Some(named), reviewer);
+            match &want {
+                Err(why) => assert!(saved.unwrap_err().contains(why), "{case}"),
+                Ok(_) if expected == "{}" => assert!(saved.unwrap_err().contains("changed since")),
+                Ok(list) => {
+                    let saved = parsed(&saved.unwrap());
+                    assert_eq!(saved["prBriefs"]["projects"]["/w/app"], *list, "{case}");
+                    std::fs::write(&file, &text).unwrap();
+                }
+            }
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "{case}");
+        }
+        // A no names nobody.
+        assert!(save_pr_briefs_auto_in(&file, Some(&text), "/w/app", None, reviewer).is_ok());
+    }
+}
+
+/// Picking another provider takes it out of every answer in the write that saves the pick, and leaves every other byte, comments too.
+#[test]
+fn picking_another_provider_asks_each_project_again_in_the_same_write() {
+    use WriterKind::{Claude, Codex};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("settings.json");
+    let model = |writer: WriterKind| writer.brief_models()[0].model;
+    let pick = |text: &str, writer: WriterKind| {
+        std::fs::write(&file, text).unwrap();
+        let written = save_brief_writer_in(&file, Some(text), writer, model(writer)).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+        written
+    };
+    // (the writer before, the one picked, the answers before, and after); WRITER is the three keys of the pick.
+    for (from, to, before, after) in [
+        // To Codex: a yes from before is Claude Code's, and stays.
+        (
+            Claude,
+            Codex,
+            r#""auto": true, "projects": { "/a": true, "/b": ["claude"], "/c": ["codex", "claude"], "/d": false }"#,
+            r#""auto": true, "projects": { "/a": true, "/b": ["claude"], "/c": ["claude"], "/d": false }"#,
+        ),
+        // Back to Claude Code: every yes that names it goes, `auto` too.
+        (
+            Codex,
+            Claude,
+            r#""auto": true, "projects": { "/a": true, "/b": ["claude", "claude"], "/c": ["codex", "claude"], "/d": false }"#,
+            r#""projects": { "/a": [], "/b": [], "/c": ["codex"], "/d": false }"#,
+        ),
+        (
+            Codex,
+            Claude,
+            r#""projects": {}, "auto": true"#,
+            r#""projects": {}"#,
+        ),
+        // An earlier `false`, which nothing read, must not come back as the answer of every project.
+        (
+            Codex,
+            Claude,
+            r#""auto": false, "auto": true, "projects": {}"#,
+            r#""projects": {}"#,
+        ),
+        (
+            Codex,
+            Claude,
+            r#""auto": false, "projects": {}"#,
+            r#""auto": false, "projects": {}"#,
+        ),
+        // What is not understood stays off.
+        (
+            Codex,
+            Claude,
+            r#""auto": "yes", "projects": { "/a": "yes", "/b": ["claude", "codxe"], "/c": ["claude", 5], "/d": null }"#,
+            r#""auto": "yes", "projects": { "/a": "yes", "/b": ["codxe"], "/c": [5], "/d": null }"#,
+        ),
+        (
+            Codex,
+            Claude,
+            r#""projects": 5, "auto": true"#,
+            r#""projects": 5"#,
+        ),
+        // Another model of the same provider changes no company.
+        (
+            Claude,
+            Claude,
+            r#""auto": true, "projects": { "/a": ["claude"] }"#,
+            r#""auto": true, "projects": { "/a": ["claude"] }"#,
+        ),
+        // Comments stay, wherever they stand.
+        (
+            Codex,
+            Claude,
+            "// a\n    /* b */ \"auto\": true, // c\n    \"projects\": { // d\n      \"/a\": true, // e\n      \"/b\": [\n        \"claude\", // f\n        /* g */ \"codex\" // h\n      ],\n    }, // i\n  ",
+            "// a\n    /* b */ // c\n    \"projects\": { // d\n      \"/a\": [], // e\n      \"/b\": [\n        // f\n        /* g */ \"codex\" // h\n      ],\n    }, // i\n  ",
+        ),
+        (
+            Codex,
+            Claude,
+            "\n    \"auto\": true,\n    \"projects\": { \"/a\": [\"codex\", \"claude\" /* j */] }\n  ",
+            "\n    \"projects\": { \"/a\": [\"codex\" /* j */] }\n  ",
+        ),
+    ] {
+        let whole = |writer: WriterKind, answers: &str| {
+            let writer = json!(writer);
+            let model = model(serde_json::from_value(writer.clone()).unwrap());
+            let effort = if writer == "claude" { "low" } else { "medium" };
+            format!(
+                "{{ // mine\n  \"prBriefs\": {{ \"writer\": {writer}, \"model\": \"{model}\", \"effort\": \"{effort}\", {answers} }}, // last\n}}\n"
+            )
+        };
+        let text = whole(from, before);
+        assert_eq!(pick(&text, to), whole(to, after), "{from:?} to {to:?}");
+    }
+    // Claude Code, then Codex, then Claude Code: nobody is on until asked.
+    let text = r#"{ "prBriefs": { "auto": true, "projects": { "/a": true, "/b": ["claude"], "/no": false } } }"#;
+    let text = pick(&pick(text, Codex), Claude);
+    use PrConsent::{Again, Ask, Off};
+    for (project, answer) in [("/a", Again), ("/b", Again), ("/no", Off), ("/new", Ask)] {
+        let read = pr_consent_in(&text, project, Some(Claude));
+        assert_eq!(read, answer, "{project}: {text}");
+        assert!(!reviews_alone_in(&text, project), "{project}: {text}");
+    }
+    // A file changed since the page read it takes neither the pick nor the answers.
+    let stale = save_brief_writer_in(&file, Some("{}"), Codex, model(Codex));
+    assert!(stale.unwrap_err().contains("changed since"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
 }
 
 #[test]
