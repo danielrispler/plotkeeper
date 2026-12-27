@@ -229,6 +229,7 @@ export const fixtures = {
   mapSheetDraftLawsPartMuted: (): Fixture => ({ ...mapSheetDraftLaws("part-muted"), motion: "reduce" }),
   mapSheetDraftLawsMuted: (): Fixture => ({ ...mapSheetDraftLaws("muted"), motion: "reduce" }),
   mapSheetDraftLawsFlagged: (): Fixture => ({ ...mapSheetDraftLaws("drafts"), motion: "reduce" }),
+  mapSheetDraftLawsShared: (): Fixture => ({ ...mapSheetDraftLaws("shared"), motion: "reduce" }),
   mapSheetLongName: (): Fixture => ({ ...mapSheetLongName(), motion: "reduce" }),
   // No contrast pass: the slide needs the real clock, which ends before one. `mapBrokenSheet` checks the caught-up row's contrast.
   mapCaughtUp: () => mapCaughtUp(),

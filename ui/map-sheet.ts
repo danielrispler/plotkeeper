@@ -236,7 +236,7 @@ function appendLawDraft(card: HTMLElement, view: MapView, part: Part, focused: E
   const targets = view.state.from === "checkout" || view.state.from === "default-branch"
     ? new Set([`part:${part.id}`, ...view.doc.links.filter((link) => link.from === part.id).map((link) => `link:${link.id}`)])
     : new Set<string>();
-  lawDraft.show(targets);
+  lawDraft.show(targets, view.state);
   const keep = focused instanceof HTMLElement && lawDraft.node.contains(focused) ? focused : null;
   card.append(lawDraft.node);
   return keep;

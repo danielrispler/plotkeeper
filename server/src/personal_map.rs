@@ -166,7 +166,7 @@ fn entries(bytes: &[u8]) -> Vec<(usize, std::ops::Range<usize>)> {
 
 /// Whether Git tracks the map at `root`. A checkout or pull of a branch that tracks it overwrites the ignored file, so a tracked map
 /// is the team's, never Personal, and never refreshes the backup.
-fn tracked(root: &Path) -> bool {
+pub(crate) fn tracked(root: &Path) -> bool {
     crate::map::git(
         root,
         &["ls-files", "--error-unmatch", "--", system_map::MAP_FILE],

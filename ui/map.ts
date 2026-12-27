@@ -2438,7 +2438,7 @@ function drawShown() {
   const laws = element("map-law-draft");
   if ((loaded?.from === "checkout" || loaded?.from === "default-branch") && doc?.ok && !past && !shown && !timeline) {
     if (lawDraftPanel?.project !== loaded.project) lawDraftPanel = mapLawDraft(laws, loaded.project, doc);
-    lawDraftPanel.show(doc);
+    lawDraftPanel.show(doc, loaded);
   } else if (lawDraftPanel) {
     lawDraftPanel = null;
     laws.hidden = true;

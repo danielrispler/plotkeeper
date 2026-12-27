@@ -5,6 +5,7 @@ use crate::{
     map::{self, ReadFrom},
     map_draft::{self, Instead},
     map_review,
+    personal_map::{self, Which},
     records::{Notice, fnv1a, project_folder},
     run_cost::Figure,
     runner::{self, End, Ended, Kind, Limits, Request, Runner},
@@ -27,6 +28,18 @@ pub struct Law {
     pub law: DraftLaw,
     pub flag: Option<String>,
     pub why: Option<String>,
+    /// Stored only: the page's laws come without it. A law an older build kept has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drafted: Option<Drafted>,
+}
+
+/// Where a law comes from.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Drafted {
+    fill: String,
+    /// The map its fill read; see [`StoredFill`].
+    #[serde(default)]
+    map: Option<Which>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +69,9 @@ struct StoredFill {
     batch: Option<String>,
     #[serde(default)]
     commit: Option<String>,
+    // The map it reads. None for an untracked one at the root, which can still become the Personal map, and in an older build's file.
+    #[serde(default)]
+    map: Option<Which>,
     #[serde(default)]
     pr_route: Option<bool>,
     map_hash: u64,
@@ -73,7 +89,7 @@ impl StoredFill {
 #[derive(Clone, Serialize, Deserialize)]
 struct Delivery {
     id: String,
-    // The fills whose laws these are; empty when they came from Keep.
+    // The fills whose laws these are, in a delivery an older build queued when its fill ended; empty for a Keep's.
     fills: Vec<String>,
     laws: Vec<Law>,
     // Saved before pushing, so recovery can report the count for the map actually pushed.
@@ -94,8 +110,30 @@ struct Draft {
     laws: Vec<Law>,
     dropped: usize,
     gone: usize,
+    // The map one marked with none is: the Personal map when there is one.
+    #[serde(skip)]
+    unmarked: Which,
 }
 
+impl Draft {
+    fn on(&self, marked: Option<Which>) -> Which {
+        marked.unwrap_or(self.unmarked)
+    }
+
+    /// The map `law` was drafted on, the only one it can join.
+    fn map_of(&self, law: &Law) -> Which {
+        self.on(law.drafted.as_ref().and_then(|drafted| drafted.map))
+    }
+
+    /// The fill of `part` on the map `on` that still runs.
+    fn runs(&self, part: &str, on: Which) -> bool {
+        self.fills.iter().any(|f| {
+            self.on(f.map) == on && f.covers(part) && matches!(f.view.state, State::Running)
+        })
+    }
+}
+
+/// What a page shows of the Law draft: the fills and laws of the map on screen.
 #[derive(Debug, Serialize)]
 pub struct View {
     pub fills: Vec<Fill>,
@@ -106,6 +144,8 @@ pub struct View {
     pub all_failed: bool,
     pub muted: Option<String>,
     pub muted_parts: BTreeMap<String, String>,
+    /// Whether keeping a law opens a draft PR: the map is the default branch's.
+    pub opens_pr: bool,
     pub estimate: Figure,
 }
 
@@ -222,14 +262,19 @@ impl LawDrafts {
     }
 
     fn read(&self, main: &str) -> Result<Draft, String> {
-        match fs::read(self.file(main)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Draft {
+        let mut draft = match fs::read(self.file(main)) {
+            Ok(bytes) => released(serde_json::from_slice(&bytes).map_err(|e| e.to_string())?),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Draft {
                 project: main.into(),
                 ..Draft::default()
-            }),
-            Err(e) => Err(e.to_string()),
-        }
+            },
+            Err(e) => return Err(e.to_string()),
+        };
+        draft.unmarked = match personal_map::held(Path::new(main)) {
+            Some(_) => Which::Mine,
+            None => Which::Team,
+        };
+        Ok(draft)
     }
     fn save(&self, draft: &Draft) -> Result<(), DraftError> {
         serde_json::to_vec(draft)
@@ -244,11 +289,11 @@ impl LawDrafts {
             })
     }
 
-    /// [`source`], refused on the default branch's map while no PR can open for its laws.
-    fn open_source(&self, main: &str) -> Result<(String, Option<String>), String> {
-        let found = source(main)?;
+    /// [`source`] of the map `read`, refused on the default branch's while no PR can open for its laws.
+    fn open_source(&self, main: &str, read: map::MapState) -> Result<Source, String> {
+        let found = source(main, read)?;
         let muted = found
-            .1
+            .commit
             .as_ref()
             .and_then(|_| self.gh.muted(main, Instead::Laws));
         muted.map_or(Ok(found), Err)
@@ -257,14 +302,19 @@ impl LawDrafts {
     pub fn view(&self, project: &str) -> Result<View, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         // Saves replace the file atomically, so drawing never waits for a writer.
-        let draft = self.read(&main)?;
+        let mut draft = self.read(&main)?;
+        let read = map::read_map(Path::new(&main));
+        let (shown, opens_pr) = (which(&read), read.from == Some(ReadFrom::DefaultBranch));
+        let (unmarked, mut laws) = (draft.unmarked, std::mem::take(&mut draft.laws));
+        laws.retain(|law| draft.map_of(law) == shown);
+        (draft.fills).retain(|fill| fill.map.unwrap_or(unmarked) == shown);
         let mut muted_parts = BTreeMap::new();
         let muted = self
             .runner
             .require_sandbox(Kind::LawDraft)
             .map_err(str::to_owned)
             .and_then(|()| {
-                let (text, commit) = self.open_source(&main)?;
+                let Source { text, commit, .. } = self.open_source(&main, read)?;
                 muted_parts = pending_parts(&main, &text, commit.as_deref())?;
                 Ok(())
             })
@@ -293,11 +343,17 @@ impl LawDrafts {
                     views
                 })
                 .collect(),
-            laws: draft.laws,
+            laws: (laws.into_iter())
+                .map(|law| Law {
+                    drafted: None,
+                    ..law
+                })
+                .collect(),
             dropped: draft.dropped,
             gone: draft.gone,
             muted,
             muted_parts,
+            opens_pr,
             estimate: self.runner.costs().estimate(Kind::LawDraft, 1),
         })
     }
@@ -305,7 +361,14 @@ impl LawDrafts {
     pub fn start(self: &Arc<Self>, project: &str, part: &str) -> Result<(), String> {
         self.runner.require_sandbox(Kind::LawDraft)?;
         let main = studio_workbench::main_checkout(Path::new(project))?;
-        let (source, commit) = self.open_source(&main)?;
+        let read = map::read_map(Path::new(&main));
+        let on = which(&read);
+        let mark = mark(Path::new(&main), &read);
+        let Source {
+            text: source,
+            commit,
+            ..
+        } = self.open_source(&main, read)?;
         let map = parse(&source)?;
         if !exists(&map, "parts", part) {
             if let Some(reason) = pending_parts(&main, &source, commit.as_deref())?.remove(part) {
@@ -319,17 +382,13 @@ impl LawDrafts {
             draft
                 .fills
                 .iter()
-                .any(|f| f.covers(part) && d.fills.contains(&f.view.id))
+                .any(|f| draft.on(f.map) == on && f.covers(part) && d.fills.contains(&f.view.id))
         }) {
             let id = delivery.id.clone();
             drop(guard);
             return self.deliver(&main, &id).map(drop).map_err(String::from);
         }
-        if draft
-            .fills
-            .iter()
-            .any(|f| f.covers(part) && matches!(f.view.state, State::Running))
-        {
+        if draft.runs(part, on) {
             return Err(format!("Draft laws is already running for {part}"));
         }
         let (requests, failure) = self.prepare_groups(
@@ -338,6 +397,7 @@ impl LawDrafts {
             vec![vec![part.into()]],
             None,
             commit.as_deref(),
+            mark,
         )?;
         drop(guard);
         self.submit_runs(&main, &source, commit.as_deref(), requests, failure)?
@@ -390,40 +450,30 @@ impl LawDrafts {
                 };
                 let guard = self.lock();
                 let mut draft = self.read(&main)?;
+                let commit = merged.as_ref().map(|(_, commit)| commit.as_str());
+                // The map of a First map PR is the team's. One saved in the checkout is whichever it is now.
+                let mark = commit.map(|_| Which::Team);
                 let groups = if saved {
                     groups
                 } else {
                     groups
                         .into_iter()
                         .filter_map(|mut parts| {
-                            parts.retain(|p| {
-                                !draft
-                                    .fills
-                                    .iter()
-                                    .any(|f| f.covers(p) && matches!(f.view.state, State::Running))
-                            });
+                            parts.retain(|p| !draft.runs(p, draft.on(mark)));
                             (!parts.is_empty()).then_some(parts)
                         })
                         .collect()
                 };
                 draft.accepted = Some(path.into());
-                let commit = merged.as_ref().map(|(_, commit)| commit.as_str());
                 let (requests, failure) = self.prepare_groups(
                     &mut draft,
                     &source,
                     groups,
                     Some(batch.to_string()),
                     commit,
+                    mark,
                 )?;
-                // A group whose run folder could not be made never ends: siblings done before a stop wait on it no more.
-                let delivery = queue_batch(&mut draft, batch);
-                if delivery.is_some() {
-                    self.save(&draft)?;
-                }
                 drop(guard);
-                if let Some(id) = delivery {
-                    self.deliver_soon(&main, &id);
-                }
                 if let Some(why) = self.submit_runs(&main, &source, commit, requests, failure)? {
                     log::warn!("accepted map law draft: {why}");
                 }
@@ -463,13 +513,13 @@ impl LawDrafts {
         groups: Vec<Vec<String>>,
         mut batch: Option<String>,
         commit: Option<&str>,
+        mark: Option<Which>,
     ) -> Result<(Vec<LawRun>, Option<String>), DraftError> {
+        let (unmarked, on) = (draft.unmarked, draft.on(mark));
+        let here = |fill: &StoredFill| fill.map.unwrap_or(unmarked) == on;
         if !groups.is_empty()
-            && draft.laws.is_empty()
-            && !draft
-                .fills
-                .iter()
-                .any(|f| matches!(f.view.state, State::Running))
+            && !draft.laws.iter().any(|law| draft.map_of(law) == on)
+            && !(draft.fills.iter()).any(|f| here(f) && matches!(f.view.state, State::Running))
         {
             draft.dropped = 0;
             draft.gone = 0;
@@ -487,8 +537,11 @@ impl LawDrafts {
             let replace_at = draft
                 .fills
                 .iter()
-                .position(|fill| parts.contains(&fill.view.part));
+                .position(|fill| here(fill) && parts.contains(&fill.view.part));
             draft.fills.retain_mut(|fill| {
+                if !here(fill) {
+                    return true;
+                }
                 fill.others.retain(|p| !parts.contains(p));
                 if parts.contains(&fill.view.part) {
                     let Some(next) = fill.others.pop() else {
@@ -535,6 +588,7 @@ impl LawDrafts {
                     others: parts.collect(),
                     batch: batch.clone(),
                     commit: commit.map(str::to_owned),
+                    map: mark,
                     pr_route,
                     map_hash: fnv1a(source),
                     run,
@@ -606,20 +660,17 @@ impl LawDrafts {
             return Ok(());
         };
         fail(fill, why);
-        let batch = fill.batch.clone();
-        let delivery = batch.and_then(|batch| queue_batch(&mut draft, &batch));
         self.save(&draft)?;
         drop(guard);
-        if let Some(id) = delivery {
-            self.deliver_soon(main, &id);
-        }
         self.changed.tell(main);
         Ok(())
     }
 
     fn settle(self: &Arc<Self>, end: &Ended) -> Result<(), DraftError> {
-        let route = source(&end.project);
         let snapshot = self.read(&end.project)?;
+        let route = (snapshot.fills.iter())
+            .find(|f| f.run.as_deref() == Some(&end.id))
+            .and_then(|f| source_of(&end.project, snapshot.on(f.map)).ok());
         let writer_files = snapshot
             .fills
             .iter()
@@ -646,8 +697,9 @@ impl LawDrafts {
                 Some(files) => files
                     .and_then(|files| {
                         // A map that does not read now keeps the route its fill started with.
-                        let committed =
-                            route.map_or(draft.fills[at].commit.is_some(), |(_, c)| c.is_some());
+                        let committed = route.map_or(draft.fills[at].commit.is_some(), |found| {
+                            found.commit.is_some()
+                        });
                         let (folder, answer) = (&end.folder, &out.result);
                         self.written(&mut draft, at, folder, answer, committed, &files)
                     })
@@ -666,8 +718,6 @@ impl LawDrafts {
         if let Err(why) = result {
             fail(&mut draft.fills[at], why);
         }
-        let batch = draft.fills[at].batch.clone();
-        let delivery = batch.and_then(|batch| queue_batch(&mut draft, &batch));
         self.save(&draft)?;
         drop(guard);
         if let Some((request, source)) = review
@@ -680,9 +730,6 @@ impl LawDrafts {
             if let Err(why) = self.runner.cancel(&end.id) {
                 log::warn!("law draft: run {} was not dismissed: {why}", end.id);
             }
-        }
-        if let Some(id) = delivery {
-            self.deliver_soon(&end.project, &id);
         }
         self.changed.tell(&end.project);
         Ok(())
@@ -705,11 +752,12 @@ impl LawDrafts {
             .iter()
             .chain(draft.fills.iter().flat_map(|f| &f.proposals));
         let mut earlier: BTreeSet<String> = waiting.clone().map(|law| law.id.clone()).collect();
+        let on = draft.on(draft.fills[at].map);
         // Previous fills count as existing wording. The writer's cap applies to this answer.
         let existing = map["laws"]
             .as_array_mut()
             .ok_or("The map has no laws array")?;
-        for law in waiting {
+        for law in waiting.filter(|law| draft.map_of(law) == on) {
             let (_, target) = law
                 .law
                 .target
@@ -743,11 +791,14 @@ impl LawDrafts {
                 law,
                 flag: None,
                 why: None,
+                drafted: Some(Drafted {
+                    fill: fill.view.id.clone(),
+                    map: fill.map,
+                }),
             });
         }
         if fill.proposals.is_empty() {
-            fill.run = None;
-            fill.view.state = State::Ready;
+            settled(fill);
             return Ok(None);
         }
         // A whole map has one route, even if the map is committed between writer answers.
@@ -763,7 +814,10 @@ impl LawDrafts {
         }
         let fill = &mut draft.fills[at];
         if committed {
-            fill.run = None;
+            // Map text review checks them, once a press has opened their PR.
+            let laws = std::mem::take(&mut fill.proposals);
+            draft.laws.extend(laws);
+            settled(fill);
             return Ok(None);
         }
         let asked = fill
@@ -822,26 +876,18 @@ impl LawDrafts {
         };
         let result = self.open(main, &delivery);
         self.change(main, |draft| {
-            let state = match &result {
-                Ok((pr, gone)) => {
-                    delivered(draft, &delivery, *gone);
-                    pr.as_ref().map_or(State::Ready, |pr| State::Opened {
-                        number: pr.number,
-                        url: pr.url.clone(),
-                    })
-                }
+            match &result {
+                Ok((pr, gone)) => delivered(draft, &delivery, pr.as_ref(), *gone),
                 Err(why) => {
                     for d in draft.deliveries.iter_mut().filter(|d| d.id == id) {
                         d.failed = true;
                     }
-                    State::Failed {
-                        why: why.message.clone(),
+                    let why = &why.message;
+                    for fill in &mut draft.fills {
+                        if delivery.fills.contains(&fill.view.id) {
+                            fill.view.state = State::Failed { why: why.clone() };
+                        }
                     }
-                }
-            };
-            for fill in &mut draft.fills {
-                if delivery.fills.contains(&fill.view.id) {
-                    fill.view.state = state.clone();
                 }
             }
             Ok(())
@@ -987,14 +1033,15 @@ impl LawDrafts {
     pub fn edit(&self, project: &str, id: &str, sentence: &str) -> Result<(), String> {
         self.change(project, |draft| {
             let at = position(draft, id)?;
-            let (text, commit) = source(&draft.project)?;
+            let on = draft.map_of(&draft.laws[at]);
+            let Source { text, commit, .. } = source_of(&draft.project, on)?;
             let map = parse(&text)?;
             let files = map_draft::tracked(Path::new(&draft.project), commit.as_deref())?;
             let others = draft
                 .laws
                 .iter()
                 .chain(draft.fills.iter().flat_map(|f| &f.proposals))
-                .filter(|l| l.id != id)
+                .filter(|l| l.id != id && draft.map_of(l) == on)
                 .map(|l| l.law.clone())
                 .collect::<Vec<_>>();
             draft.laws[at].law =
@@ -1013,14 +1060,24 @@ impl LawDrafts {
         .map_err(String::from)
     }
 
+    /// Adds the undecided law `id` to the map it was drafted on, or with no `id` every one of the map on screen: in the checkout or the
+    /// Personal map's place at once, on the default branch through a draft PR.
     pub fn keep(
         &self,
         project: &str,
         id: Option<&str>,
     ) -> Result<Option<map_draft::OpenedPr>, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
-        if source(&main)?.1.is_none() {
-            self.change(&main, |draft| keep_checkout(draft, id))?;
+        let own = match id {
+            None => None,
+            Some(id) => {
+                let draft = self.read(&main)?;
+                (draft.laws.iter().find(|law| law.id == id)).map(|law| draft.map_of(law))
+            }
+        };
+        let on = own.unwrap_or_else(|| which(&map::read_map(Path::new(&main))));
+        if source_of(&main, on)?.commit.is_none() {
+            self.change(&main, |draft| keep_checkout(draft, on, id))?;
             return Ok(None);
         }
         let _opening = self.one_opening();
@@ -1032,6 +1089,7 @@ impl LawDrafts {
                 .laws
                 .iter()
                 .filter(|l| id.is_none_or(|id| l.id == id) && !proposed.contains(&l.id))
+                .filter(|l| draft.map_of(l) == on)
                 .cloned()
                 .collect();
             if laws.is_empty() {
@@ -1078,7 +1136,8 @@ impl LawDrafts {
             };
             self.change(main, |draft| {
                 if found.is_some() {
-                    delivered(draft, &keep, keep.attempted.unwrap_or_default());
+                    let gone = keep.attempted.unwrap_or_default();
+                    delivered(draft, &keep, found.as_ref(), gone);
                 } else {
                     draft.deliveries.retain(|d| d.id != keep.id);
                 }
@@ -1178,8 +1237,30 @@ fn code(text: &str) -> String {
     format!("{fence}{pad}{text}{pad}{fence}")
 }
 
-/// `delivery` is done, `gone` of its laws having lost their target: a Keep's laws leave the draft, but one edited since.
-fn delivered(draft: &mut Draft, delivery: &Delivery, gone: usize) {
+/// `delivery` is done, `gone` of its laws having lost their target: `pr` shows on the fills its laws came from, and a Keep's laws leave
+/// the draft, but one edited since.
+fn delivered(
+    draft: &mut Draft,
+    delivery: &Delivery,
+    pr: Option<&map_draft::OpenedPr>,
+    gone: usize,
+) {
+    let kept: BTreeSet<_> = (delivery.laws.iter())
+        .filter_map(|law| Some(law.drafted.as_ref()?.fill.as_str()))
+        .collect();
+    for fill in &mut draft.fills {
+        let queued = delivery.fills.contains(&fill.view.id);
+        if let Some(pr) = pr
+            && (queued || kept.contains(fill.view.id.as_str()))
+        {
+            fill.view.state = State::Opened {
+                number: pr.number,
+                url: pr.url.clone(),
+            };
+        } else if queued {
+            fill.view.state = State::Ready;
+        }
+    }
     if delivery.fills.is_empty() {
         draft.laws.retain(|l| {
             !delivery
@@ -1193,14 +1274,19 @@ fn delivered(draft: &mut Draft, delivery: &Delivery, gone: usize) {
     draft.dropped += gone;
 }
 
-fn keep_checkout(draft: &mut Draft, id: Option<&str>) -> Result<(), String> {
+/// Writes the kept laws into the map `on`, a file: the Personal map's in its place, or the checkout's.
+fn keep_checkout(draft: &mut Draft, on: Which, id: Option<&str>) -> Result<(), String> {
     if let Some(id) = id {
         position(draft, id)?;
     }
     let guard = crate::map_edits::lock();
     let root = Path::new(&draft.project);
-    let source = checkout(&draft.project)?;
-    let path = (map::read_map(root).file).ok_or("The checkout map changed: keep again")?;
+    let found = source_of(&draft.project, on)?;
+    if found.commit.is_some() {
+        return Err("The map is now read from the default branch.".into());
+    }
+    let source = found.text;
+    let path = (found.file).ok_or("The checkout map changed: keep again")?;
     let before = crate::map_edits::checkout_text(&path)?;
     if map::readable(&before)? != source {
         return Err("The checkout map changed: keep again".into());
@@ -1209,7 +1295,7 @@ fn keep_checkout(draft: &mut Draft, id: Option<&str>) -> Result<(), String> {
     let laws = draft
         .laws
         .iter()
-        .filter(|l| id.is_none_or(|id| id == l.id))
+        .filter(|l| id.is_none_or(|id| id == l.id) && draft.map_of(l) == on)
         .cloned()
         .collect::<Vec<_>>();
     let reserved = draft
@@ -1239,40 +1325,38 @@ fn keep_checkout(draft: &mut Draft, id: Option<&str>) -> Result<(), String> {
         temp.persist(path).map_err(|e| e.to_string())?;
     }
     drop(guard);
-    draft.laws.retain(|l| id.is_some_and(|id| id != l.id));
+    draft
+        .laws
+        .retain(|l| !laws.iter().any(|kept| kept.id == l.id));
     Ok(())
 }
 
-fn queue_batch(draft: &mut Draft, id: &str) -> Option<String> {
-    if draft
-        .fills
-        .iter()
-        .any(|f| f.batch.as_deref() == Some(id) && f.run.is_some())
-    {
-        return None;
+/// An older build held a group's laws for the default branch's map back until the last group of its fill ended, to open their PR then.
+/// They wait for a press now. Nor did it mark which map a fill reads.
+fn released(mut draft: Draft) -> Draft {
+    for fill in &mut draft.fills {
+        if fill.commit.is_some() {
+            fill.map = Some(Which::Team);
+        }
+        if fill.run.is_none() && !fill.proposals.is_empty() {
+            let drafted = Drafted {
+                fill: fill.view.id.clone(),
+                map: fill.map,
+            };
+            draft.laws.extend(fill.proposals.drain(..).map(|law| Law {
+                drafted: Some(drafted.clone()),
+                ..law
+            }));
+            settled(fill);
+        }
     }
-    let mut laws = Vec::new();
-    let mut fills = Vec::new();
-    for fill in draft
-        .fills
-        .iter_mut()
-        .filter(|f| f.batch.as_deref() == Some(id) && !matches!(f.view.state, State::Failed { .. }))
-    {
-        laws.append(&mut fill.proposals);
-        fills.push(fill.view.id.clone());
-    }
-    if laws.is_empty() {
-        return None;
-    }
-    let id = fills.first()?.clone();
-    draft.deliveries.push(Delivery {
-        id: id.clone(),
-        laws,
-        fills,
-        attempted: None,
-        failed: false,
-    });
-    Some(id)
+    draft
+}
+
+/// `fill` waits for no run any more.
+fn settled(fill: &mut StoredFill) {
+    fill.run = None;
+    fill.view.state = State::Ready;
 }
 
 fn add_laws<'a>(
@@ -1356,8 +1440,7 @@ fn reviewed(draft: &mut Draft, at: usize, answer: &str) -> Result<(), String> {
         }
         draft.laws.push(law);
     }
-    fill.run = None;
-    fill.view.state = State::Ready;
+    settled(fill);
     Ok(())
 }
 
@@ -1386,7 +1469,49 @@ fn pending_parts(
     Ok(muted)
 }
 
-fn source(main: &str) -> Result<(String, Option<String>), String> {
+/// A map laws are drafted on.
+struct Source {
+    text: String,
+    /// The default branch's, for its map: a law joins that one through a draft PR.
+    commit: Option<String>,
+    /// The file of any other map.
+    file: Option<PathBuf>,
+}
+
+/// Whose map was read.
+fn which(read: &map::MapState) -> Which {
+    if read.personal {
+        Which::Mine
+    } else {
+        Which::Team
+    }
+}
+
+/// What a fill of the map `read` stores as its map ([`StoredFill`]).
+fn mark(root: &Path, read: &map::MapState) -> Option<Which> {
+    let settled = read.personal
+        || read.other_map.is_some()
+        || read.from != Some(ReadFrom::Checkout)
+        || personal_map::tracked(root);
+    settled.then(|| which(read))
+}
+
+/// The map `on` of `main`, on screen or not, and never the other one in its place.
+fn source_of(main: &str, on: Which) -> Result<Source, String> {
+    let read = map::read_which(Path::new(main), on);
+    if read.from.is_some() && which(&read) != on {
+        let whose = match on {
+            Which::Mine => "Your own map",
+            Which::Team => "The team’s map",
+        };
+        return Err(format!(
+            "{whose}, which this law was drafted for, is not there any more."
+        ));
+    }
+    source(main, read)
+}
+
+fn source(main: &str, read: map::MapState) -> Result<Source, String> {
     let waiting =
         "Draft laws waits until First map’s PR merges or its map is saved in the checkout.";
     // Open, or merged and not yet followed: either way its map is about to take over.
@@ -1396,7 +1521,6 @@ fn source(main: &str) -> Result<(String, Option<String>), String> {
     {
         return Err(waiting.into());
     }
-    let read = map::read_map(Path::new(main));
     let commit = match read.from {
         Some(ReadFrom::DefaultBranch) => {
             Some(read.commit.ok_or("The default branch has no commit")?)
@@ -1409,20 +1533,14 @@ fn source(main: &str) -> Result<(String, Option<String>), String> {
                 .unwrap_or_else(|| "There is no map to draft laws for.".into()));
         }
     };
-    Ok((
-        read.source
+    Ok(Source {
+        text: (read.source)
             .ok_or_else(|| read.note.unwrap_or_else(|| "The map does not read".into()))?,
         commit,
-    ))
+        file: read.file,
+    })
 }
 
-fn checkout(main: &str) -> Result<String, String> {
-    let (text, commit) = source(main)?;
-    if commit.is_some() {
-        return Err("The map is now read from the default branch.".into());
-    }
-    Ok(text)
-}
 fn parse(text: &str) -> Result<Value, String> {
     serde_json::from_str(text).map_err(|e| e.to_string())
 }
