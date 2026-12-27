@@ -409,7 +409,7 @@ The one merged PR the tray offers in a project with a map and no story yet, so D
 _Avoid_: Sample PR, demo, suggested PR
 
 **Explain PRs automatically**:
-A project's answer to whether plotkeeper may explain its PRs without asking. **On**: a **PR brief** is written when a PR is **Ready for review**, after its pushes and on opening it, and a **Map text review** follows a brief. **Off**: only when Daniel presses **Explain this PR**. **Not asked**: as off, and the **PR panel** asks, with **Explain PRs automatically** and **Not now**. The switch in **Settings** changes it.
+A project's answer to whether plotkeeper may explain its PRs without asking. **On**: a **PR brief** is written when a PR is **Ready for review**, after its pushes and on opening it, and a **Map text review** follows a brief. **Off**: only when Daniel presses **Explain this PR**. **Not asked**: as off, and the **PR panel** asks, with **Explain PRs automatically** and **Not now**. A yes holds for the providers it named: once another program writes the explanations, the project is as off and is asked again. The switch in **Settings** changes it.
 _Avoid_: Consent, auto mode, opt-in
 
 **PR panel**:

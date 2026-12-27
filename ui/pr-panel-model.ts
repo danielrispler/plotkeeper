@@ -40,10 +40,11 @@ type PrWait = { kind: "writing" | "behind" | "needs-writer" | "none"; line: stri
 
 /**
  * The block of an open PR with no current story (spec #1485, "The question"): its first button, `label`, with what a press uses and
- * sends; `question` adds the heading and the two choices for the project, while it has no answer. `lead` is said above it: a stale brief,
+ * sends; `question` adds the heading and the two choices for the project, while it has no answer, or, with `again`, while its yes was for
+ * another writer. `lead` is said above it: a stale brief,
  * or a write that `failed`.
  */
-type PrAsk = { question: boolean; lead: string | null; failed: boolean; label: string; cost: Cost | null; sent: string } | null;
+type PrAsk = { question: boolean; again: boolean; lead: string | null; failed: boolean; label: string; cost: Cost | null; sent: string } | null;
 
 /**
  * A merged PR's story (#1422): the button, muted with `why` or not, and `note` of gh before the press (null once it has an account or
@@ -151,7 +152,8 @@ function askOf(input: PrPanelInput): PrAsk {
     : stale ? "The brief could not be written for the newest push; the one below is of an older push." : "The brief could not be written.";
   const lead = failed ? why : stale ? "This brief is of an older push." : null;
   const cost = panel.usage ? { figure: panel.usage.estimate, ms: panel.usage.median_ms } : null;
-  return { question: consent === "ask", lead, failed, label: failed ? "Try again" : stale ? "Explain it again" : "Explain this PR", cost, sent: sendsLine(who, PR_TEXT) };
+  const again = consent === "again";
+  return { question: consent === "ask" || again, again, lead, failed, label: failed ? "Try again" : stale ? "Explain it again" : "Explain this PR", cost, sent: sendsLine(who, PR_TEXT) };
 }
 
 function waitOf(input: PrPanelInput): PrWait {

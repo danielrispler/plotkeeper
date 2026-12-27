@@ -6,9 +6,10 @@ const choices = (found) => [
   row("claude", "Claude Code", "Anthropic", "sonnet", "medium", found.includes("claude")),
   row("codex", "Codex", "OpenAI", "gpt-6.2-sol", "medium", found.includes("codex")),
 ];
-/** The answer with `kind` chosen. @returns {any} */
-export function writtenBy(kind, found = ["claude", "codex"]) {
+const CHECKS = { claude: { kind: "claude", name: "Claude Code", provider: "Anthropic" }, codex: { kind: "codex", name: "Codex", provider: "OpenAI" } };
+/** The answer with `kind` chosen; `reviewer`: who checks a map's text by itself, none unless given. @returns {any} */
+export function writtenBy(kind, found = ["claude", "codex"], reviewer = null) {
   const all = choices(found);
   const by = all.find((each) => each.kind === kind) ?? null;
-  return { by, needs: !by ? "another `prBriefs.writer` in settings.json, as this one does not write them." : by.found ? null : `${by.name}, which was not found. Install it, then restart plotkeeper.`, choices: all };
+  return { by, needs: !by ? "another `prBriefs.writer` in settings.json, as this one does not write them." : by.found ? null : `${by.name}, which was not found. Install it, then restart plotkeeper.`, choices: all, reviewer: reviewer && CHECKS[reviewer] };
 }

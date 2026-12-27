@@ -223,7 +223,7 @@ const within = (node, tag) => descend(node).filter((n) => n.tag === tag);
 test("the Switchboard section's select shows the saved editor and saves a pick through set_open_files_in", async () => {
   calls.length = 0;
   const saved = [];
-  const section = switchboardSection({ who: () => null, onWho() {}, openFilesIn: () => "cursor", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
+  const section = switchboardSection({ who: () => null, onWho() {}, named: () => [], openFilesIn: () => "cursor", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
   const [pick] = within(section, "select");
   assert.equal(pick.value, "cursor");
   assert.deepEqual(within(pick, "option").map((o) => o.textContent), ["Automatic", "Zed", "Cursor", "VS Code", "JetBrains IDE"]);
@@ -240,7 +240,7 @@ test("the status-line snippet is shown; its Copy copies it and says Copied or Co
   const written = [];
   const writeText = (words) => (refuse ? Promise.reject(new Error("denied")) : Promise.resolve(void written.push(words)));
   Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText } }, configurable: true });
-  const section = switchboardSection({ who: () => null, onWho() {}, openFilesIn: () => "auto", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: null, keymap: null }), saved: () => {} });
+  const section = switchboardSection({ who: () => null, onWho() {}, named: () => [], openFilesIn: () => "auto", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: null, keymap: null }), saved: () => {} });
   const snippet = '"statusLine": { "type": "command", "command": "plotkeeper statusline" }';
   assert.ok(descend(section).some((n) => n.textContent === snippet), "the snippet is on show");
   assert.match(section.textContent, /Claude Code only\. It replaces a status line you already have; to keep yours, call both from one script\./);
@@ -272,12 +272,13 @@ test("the status-line snippet is shown; its Copy copies it and says Copied or Co
 });
 
 // The automatic-explanations switch over a map state the test moves: the project shown and its answer, `redraw` as each draw of the map.
-function autoSwitch(shown, writers = writtenBy("claude")) {
+function autoSwitch(shown, writers = writtenBy("claude", undefined, "claude")) {
   const draws = [];
   const map = { shown, reloads: 0, saved: [] };
   const section = switchboardSection({
     who: () => writers,
     onWho() {},
+    named: () => ["codex", "claude"],
     openFilesIn: () => "auto",
     answer: () => map.shown,
     onMap: (run) => draws.push(run),
@@ -304,7 +305,7 @@ function autoSwitch(shown, writers = writtenBy("claude")) {
     },
   });
 }
-const shownAs = (folder, consent) => ({ project: `/w/${folder}`, name: folder, consent });
+const shownAs = (folder, consent, reviews = true) => ({ project: `/w/${folder}`, name: folder, consent, reviews });
 const soon = () => new Promise((done) => setImmediate(done));
 
 test("the automatic-explanations switch names the project whose map shows, is on only for \"on\", and follows every draw of the map", () => {
@@ -315,6 +316,10 @@ test("the automatic-explanations switch names the project whose map shows, is on
     // An answer given in the PR panel or another tab.
     [shownAs("app", "on"), "Explain PRs automatically in app", true, false, /^$/],
     [shownAs("app", "off"), "Explain PRs automatically in app", false, false, /^$/],
+    // Its yes was for the writer before this one.
+    [shownAs("app", "again", false), "Explain PRs automatically in app", false, false, /^You changed who writes explanations\. Nothing runs by itself here until you say yes\.$/],
+    // Its yes did not name who checks the map's text.
+    [shownAs("app", "on", false), "Explain PRs automatically in app", true, false, /^Claude Code does not check the map's text by itself here: your yes did not name it\. To ask it too, turn this off and on\.$/],
     // Another project.
     [shownAs("site", "on"), "Explain PRs automatically in site", true, false, /^$/],
     [shownAs("new", null), "Explain PRs automatically in new", false, true, /Reading the map/],
@@ -334,8 +339,12 @@ test("the switch's help says what automatic covers, the read-only copy of the fi
   for (const covered of [/whoever wrote/, /after each push/, /linked issue/, /64 KB of its diff/, /your map/, /It uses your Claude Code login: your plan's limits, or your API credit\. /, /read-only copy of the project's files/])
     assert.match(help.textContent, covered);
   assert.doesNotMatch(help.textContent, /subscription/);
-  const codex = within(autoSwitch(shownAs("app", "ask"), writtenBy("codex")).section, "p").find((n) => n.id === "pr-briefs-auto-help");
+  assert.doesNotMatch(help.textContent, /and it goes to/, "one company, said once");
+  const codex = within(autoSwitch(shownAs("app", "ask"), writtenBy("codex", undefined, "claude")).section, "p").find((n) => n.id === "pr-briefs-auto-help");
   assert.match(codex.textContent, /Sends Codex the PR's description.* They go to OpenAI\. It uses your Codex login and its limits\. /);
+  assert.match(codex.textContent, /Claude Code also gets a read-only copy of the project's files to check it, and it goes to the provider your Claude Code uses, normally Anthropic\. /);
+  const alone = within(autoSwitch(shownAs("app", "ask"), writtenBy("codex", ["codex"])).section, "p").find((n) => n.id === "pr-briefs-auto-help");
+  assert.doesNotMatch(alone.textContent, /read-only copy/, "nobody checks the map's text here");
   assert.ok(descend(help).some((n) => n.href === "https://plotkeeper.dev/privacy.html"));
   assert.ok(map.box.getAttribute("aria-describedby").split(" ").includes(help.id));
 });
@@ -346,7 +355,7 @@ test("a press saves the shown project's own answer, holds it through a project c
   save = () => new Promise((done) => (finish = done));
   const map = autoSwitch(shownAs("app", "ask"));
   map.press(true);
-  assert.deepEqual(calls, [["set_pr_briefs_auto", { project: "/w/app", on: true, expected: "TEXT" }]]);
+  assert.deepEqual(calls, [["set_pr_briefs_auto", { project: "/w/app", on: true, named: ["codex", "claude"], expected: "TEXT" }]]);
   // A second press while saving does nothing.
   map.press(false);
   assert.deepEqual([calls.length, map.box.checked], [1, true]);

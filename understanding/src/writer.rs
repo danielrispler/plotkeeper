@@ -110,6 +110,11 @@ impl WriterKind {
         }
     }
 
+    /// Whether plotkeeper's background runs, such as a Map text review, can start on its program.
+    pub fn runs(self) -> bool {
+        matches!(self, WriterKind::Claude)
+    }
+
     /// The efforts the writer takes, the default ("") first; none for `agy`, whose effort is part of each model id.
     pub fn efforts(self) -> &'static [&'static str] {
         match self {

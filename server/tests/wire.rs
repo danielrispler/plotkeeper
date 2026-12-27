@@ -331,6 +331,7 @@ fn empty(status: Status) -> MapState {
         ci: None,
         ready: Vec::new(),
         pr_consent: PrConsent::Ask,
+        reviews_alone: false,
         ratify: Vec::new(),
         runs: Runs::default(),
         catch_ups: BTreeMap::new(),
@@ -648,6 +649,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
             json(MapState {
                 source: Some("{ \"parts\": [] }".into()),
                 from: Some(ReadFrom::PendingPr),
+                pr_consent: PrConsent::Again,
                 pending: Some(PendingPr {
                     number: 7,
                     closed,
@@ -754,7 +756,7 @@ fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
     use studio_server::{
         WriterTest, Writers,
         plan::Detected,
-        pr_briefs::{BriefWriterRow, BriefWriters},
+        pr_briefs::{BriefWriterRow, BriefWriters, Reviewer},
         run_cost::PlanKind,
         settings::Plan,
     };
@@ -785,6 +787,11 @@ fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
                 by: Some(codex.clone()),
                 needs: Some("Codex, which was not found.".into()),
                 choices: vec![codex.clone()],
+                reviewer: Some(Reviewer {
+                    kind: studio_understanding::WriterKind::Claude,
+                    name: "Claude Code",
+                    provider: "Anthropic",
+                }),
             }),
         ),
         (
@@ -794,6 +801,7 @@ fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
                 by: None,
                 needs: None,
                 choices: vec![],
+                reviewer: None,
             }),
         ),
         (

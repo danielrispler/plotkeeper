@@ -640,9 +640,11 @@ export type MapState = {
   ci: Ci | null;
   // The PRs ready for review (open, not a draft), as last asked (`prs.rs`); the Map view's tray lists them.
   ready: ReadyPr[];
-  // The project's answer to "may its PRs be explained automatically?" (`settings::pr_consent`, #1486): "ask" while it has none. Only
-  // "on" writes a brief without a press.
-  pr_consent: "on" | "off" | "ask";
+  // The project's answer to "may its PRs be explained automatically?" (`settings::pr_consent`, #1486): "ask" while it has none, and "again"
+  // while its yes was not for who writes them now (#1781). Only "on" writes a brief without a press.
+  pr_consent: "on" | "off" | "ask" | "again";
+  // Whether a Map text review may start by itself too: the yes names who checks it.
+  reviews_alone: boolean;
   // The map items the part sheet says are not yet ratified (`ratify.rs`).
   ratify: PendingItem[];
   // The project's background runs and the pause line (`runner.rs`).
@@ -1177,10 +1179,11 @@ type FoundWriter = { kind: WriterKind; name: string; found: boolean; reason?: st
 export type Writers = { writers: FoundWriter[]; summaries_on: boolean; keys: WriterKind[]; base_url: string | null; key_store: string };
 /**
  * Who writes PR explanations and Catch up (`BriefWriters` in `server/src/pr_briefs/queue.rs`, #1774): the one chosen, null when the settings
- * name none that can; what writing them `needs`, a phrase that follows "need", null when they can be written; and every one the page offers.
+ * name none that can; what writing them `needs`, a phrase that follows "need", null when they can be written; every one the page offers; and
+ * `reviewer`, who checks a map's text by itself after an explanation, null when nothing here can.
  */
 export type BriefWriterRow = { kind: WriterKind; name: string; provider: string; model: string; effort: string; found: boolean };
-export type BriefWriters = { by: BriefWriterRow | null; needs: string | null; choices: BriefWriterRow[] };
+export type BriefWriters = { by: BriefWriterRow | null; needs: string | null; choices: BriefWriterRow[]; reviewer: Pick<BriefWriterRow, "kind" | "name" | "provider"> | null };
 type WriterOutcome = "passed" | "not_logged_in" | "quota" | "timeout" | "not_installed" | "empty" | "other";
 export type WriterTest = { outcome: WriterOutcome; line: string; settings: string | null };
 
@@ -1475,10 +1478,11 @@ export interface Commands {
   sessions: { args: None; reply: Session[] };
   set_api_key: { args: { writer: WriterKind; key?: string | null; baseUrl?: string | null } & Expecting; reply: string | null };
   set_explanations: { args: { on: boolean } & Expecting; reply: string };
-  // Saves the project's own answer (`MapState.pr_consent`) and sends `map-landed`.
   brief_writers: { args: None; reply: BriefWriters };
   set_brief_writer: { args: { writer: WriterKind; model: string } & Expecting; reply: string };
-  set_pr_briefs_auto: { args: Project & { on: boolean } & Expecting; reply: string };
+  // Saves the project's own answer (`MapState.pr_consent`) and sends `map-landed`. `named`: who the words of a yes said gets code; the
+  // server saves nothing when it is others by then.
+  set_pr_briefs_auto: { args: Project & { on: boolean; named?: WriterKind[] } & Expecting; reply: string };
   set_open_files_in: { args: { value: OpenFilesIn } & Expecting; reply: string };
   // Change and Confirm (spec #1056, "The plan"): the plan picked, saved confirmed; the reply is the new text, as a save's.
   set_plan: { args: { kind: Plan["kind"] } & Expecting; reply: string };

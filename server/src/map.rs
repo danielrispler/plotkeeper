@@ -104,6 +104,8 @@ pub struct MapState {
     /// The project's answer to "may its PRs be explained automatically?" (spec #1485, "Consent"), the only reading of that setting the
     /// page has.
     pub pr_consent: crate::settings::PrConsent,
+    /// Whether a Map text review may start by itself too (`settings::reviews_alone`).
+    pub reviews_alone: bool,
     /// The items the part sheet says are not yet ratified (`ratify.rs`): the map changes that landed after the first run without a
     /// record, and the ones marked so by hand.
     pub ratify: Vec<crate::ratify::Pending>,
@@ -809,6 +811,7 @@ fn read_from(
         ci: None,
         ready: Vec::new(),
         pr_consent: crate::settings::PrConsent::Ask,
+        reviews_alone: false,
         ratify: Vec::new(),
         runs: crate::runner::Runs::default(),
         catch_ups: BTreeMap::new(),
@@ -1476,6 +1479,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     state.ci = cache.get(&project);
     state.ready = app.prs.ready(&project);
     state.pr_consent = crate::settings::pr_consent(&project);
+    state.reviews_alone = crate::settings::reviews_alone(&project);
     app.briefs.annotate(&project, &mut state.ready);
     let known;
     (state.ratify, known) = pending_ratify(app, &project, &refs);

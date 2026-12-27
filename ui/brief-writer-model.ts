@@ -7,7 +7,7 @@ import type { BriefWriterRow, BriefWriters } from "./types.js";
 /** Whether explanations can be written; until the server said, yes. */
 export const canWrite = (who: BriefWriters | null): boolean => !who || who.needs === null;
 
-const goTo = (by: BriefWriterRow) => (by.kind === "claude" ? "the provider your Claude Code uses, normally Anthropic" : by.provider);
+const goTo = (by: Pick<BriefWriterRow, "kind" | "provider">) => (by.kind === "claude" ? "the provider your Claude Code uses, normally Anthropic" : by.provider);
 
 /** That a press sends `what`, and to whom. */
 export function sentLine(who: BriefWriters | null, what: string): string {
@@ -41,9 +41,27 @@ export function writerOptions(who: BriefWriters): { value: string; label: string
   ];
 }
 
-/** What picking `by` means, said before it is saved: who gets the text, and that projects explained automatically use it too. */
-export const pickedLine = (by: BriefWriterRow): string =>
-  `${by.name} gets the PR's or the commits' text, up to 64 KB of the diff, and your map, and they go to ${goTo(by)}. Projects that explain PRs automatically use it too, from the next one.`;
+/** What picking `by` in place of `now` means, said before it is saved: who gets the text, and that another program is not covered by any project's yes. */
+export const pickedLine = (by: BriefWriterRow, now: BriefWriterRow | null): string =>
+  `${by.name} gets the PR's or the commits' text, up to 64 KB of the diff, and your map, and they go to ${goTo(by)}.${by.kind === now?.kind ? "" : " Projects that explain PRs automatically stop until you say yes again."}`;
+
+/** Why a project that said yes is asked again (`MapState.pr_consent`, "again"). */
+export const AGAIN = "You changed who writes explanations. Nothing runs by itself here until you say yes.";
+
+/** Where the explanations a yes starts go. */
+export const goesLine = (who: BriefWriters | null): string => (who?.by ? `They go to ${goTo(who.by)}. ` : "");
+
+/** Who else a yes sends code to: the program that checks the map's text, with its company unless the explanations' line named it. */
+export const checksLine = (who: BriefWriters | null): string => {
+  const by = who?.reviewer;
+  if (!by) return "";
+  const company = by.kind === who.by?.kind ? "" : `, and it goes to ${goTo(by)}`;
+  return `When your own PR changes the map's text, ${by.name} also gets a read-only copy of the project's files to check it${company}. `;
+};
+
+/** What a project's yes left out: who checks the map's text, not named in it. */
+export const uncheckedLine = (who: BriefWriters | null): string =>
+  who?.reviewer ? `${who.reviewer.name} does not check the map's text by itself here: your yes did not name it. To ask it too, turn this off and on.` : "";
 
 /** The writer to offer in place of the one that is missing: the first that is installed. Never taken by itself. */
 export const insteadOf = (who: BriefWriters | null): BriefWriterRow | null => (canWrite(who) ? null : (who?.choices.find((each) => each.found) ?? null));
