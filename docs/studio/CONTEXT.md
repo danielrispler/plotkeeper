@@ -260,7 +260,7 @@ A First map field edit the map could not take, kept in the browser for its proje
 _Avoid_: Draft (Daniel's unsent prompt), lost edit
 
 **Personal map**:
-The map First map saves inside the repository's Git folder, where no commit, branch or tool meets it (ADR 0006). It shows before a team's map until the user chooses that one. The head says “Kept on this machine”, and later commits can show thin **Fog** on its Core parts. plotkeeper keeps a backup in its data folder for **Restore your map**.
+The map First map saves inside the repository's Git folder, where no commit, branch or tool meets it (ADR 0006). One that an earlier version kept at the root moves there when its project is opened. It shows before a team's map until the user chooses that one. The head says “Kept on this machine”, and later commits can show thin **Fog** on its Core parts. plotkeeper keeps a backup in its data folder for **Restore your map**.
 _Avoid_: Local map, private map, uncommitted map (a map Git sees but no commit holds)
 
 **Not verified**:
