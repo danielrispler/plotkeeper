@@ -3679,3 +3679,35 @@ fn uninstall_finds_saved_diffs_only_named_in_state_a_session_file_a_deletion_and
         before
     );
 }
+
+#[test]
+fn uninstall_names_each_personal_map_that_stays_once_per_repository_and_deletes_none() {
+    use studio_test_support::{git, repo_in};
+
+    let machine = Machine::new(false, false);
+    machine.run("install");
+    let mapped = repo_in(&machine.home, "mapped");
+    let linked = machine.home.join("mapped-linked");
+    git(
+        &mapped,
+        &["worktree", "add", "-q", linked.to_str().unwrap()],
+    );
+    let plain = repo_in(&machine.home, "plain");
+    let map = mapped.join(".git/plotkeeper/system-map.json");
+    fs::create_dir_all(map.parent().unwrap()).unwrap();
+    fs::write(&map, "{}").unwrap();
+    machine.write(
+        &format!("{DATA}/projects.json"),
+        &serde_json::json!({ "projects": [mapped, linked, plain] }).to_string(),
+    );
+    let mut command = machine.command();
+    command.arg("uninstall");
+    let out = uninstall_with_git(&machine, command, "");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{out:?}");
+    let stays = format!("Your map of mapped stays: {}", map.display());
+    assert_eq!(text.matches("Your map of").count(), 1, "{text}");
+    assert!(text.trim_end().ends_with(&stays), "{text}");
+    assert!(!text.contains(plain.to_str().unwrap()), "{text}");
+    assert!(map.exists(), "{text}");
+}

@@ -364,6 +364,18 @@ pub fn check_text(root: &Path, files: Vec<String>, map_text: &str) -> Report {
     )
 }
 
+/// `check` of the map `map_text`, a map kept outside the checkout (#1744), against the tracked files of `root`: the report
+/// `check` gives for that map at `root`'s `system-map.json`.
+pub fn check_map_text(root: &Path, map_text: &str) -> Report {
+    check_with(
+        root,
+        tracked_files(root),
+        None,
+        Some(map_text),
+        &BTreeSet::new(),
+    )
+}
+
 /// `check` of the commit `commit` of the repository at `root`, read from git with nothing checked out (spec #477, "Reading
 /// a commit without checking it out"): its map, its tracked files and their texts are the commit's, and the working tree
 /// is never read. A name that is no commit is the one problem. An untrusted commit, such as the head of a PR by someone else, has
