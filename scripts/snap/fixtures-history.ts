@@ -114,7 +114,7 @@ export const mapPersonalHistory = (): Fixture =>
     app.click();
     await wait(200);
     const history = document.querySelector("#map-sheet .hist");
-    const track = button(history, "Track with Git");
+    const track = button(history, "Share with the team…");
     if (track || !history.textContent.includes("No commits for this part on this page")) return log("snap:fail unexpected empty Personal history");
     history.scrollIntoView({ block: "nearest" });
     }
@@ -133,7 +133,7 @@ function historyFold(entries: HistoryEntry[], stop: HistoryPage["stop"], persona
     await wait(250);
     const strip = document.querySelector("#map-sheet .hist");
     if (!strip || strip.querySelectorAll(".hist-row").length !== ${entries.length}) return log("snap:fail history count");
-    if (strip.textContent.includes("Track with Git")) log("snap:fail tracking in history");
+    if (strip.textContent.includes("Share with the team")) log("snap:fail sharing in history");
     if (${personal} && !strip.textContent.startsWith("Placed by today's parts")) log("snap:fail no Personal line");
     const divider = strip.querySelector(".hist-divider");
     if (${!personal && entries.includes(earlier)} ? divider?.nextElementSibling?.dataset.commit !== "${earlier.commit}" : !!divider) log("snap:fail placement divider");

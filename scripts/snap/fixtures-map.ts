@@ -3182,7 +3182,7 @@ export const mapMenu = (): Fixture =>
     more.click();
     await wait(80);
     const menu = document.querySelector("#map-actions:popover-open");
-    if (!button(menu, "Track with Git") || !button(menu, "Set up your agents") || !button(menu, "Start over")) return log("snap:fail missing map actions");
+    if (!button(menu, "Share with the team…") || !button(menu, "Start over")) return log("snap:fail missing map actions");
     button(menu, "Start over").click();
     await wait(80);
     if (!document.querySelector("#confirm-dialog[open]") || sentOf("map_start_over").length) return log("snap:fail Start over did not ask first");
@@ -3234,41 +3234,68 @@ export const mapRestore = (aside = false): Fixture =>
     }
     log("base ok");`, { map_state: aside ? { ...savedCheckout, user: { tiers: {}, positions: { app: at(-333, 138), cli: at(310, 300), lib: at(19, 320) } } } : mapState({ status: "none", from: null, source: null, backup: "available" }) });
 
-export const mapKeepCurrent = (personal = false): Fixture =>
-  mapBaseOf(`
+/**
+ * Share with the team (spec #1713, #1751) in its three forms: a Personal map, a map found at the root and a Shared one. The keyboard alone
+ * opens it from ⋯, ticks and presses, and gets the focus back on ⋯; a redraw of the map under the open dialog changes neither its ticks
+ * nor its focus.
+ */
+export const mapShare = (form: "personal" | "root" | "shared" = "personal"): Fixture => {
+  const state = { personal: savedCheckout, root: mapState({ from: "checkout" }), shared: mapState() }[form];
+  const hasMap = "This repository has a map already";
+  const setup = { ...base.map_setup, map: { file: "system-map.json", exists: form !== "personal" }, pr_muted: form === "root" ? hasMap : null, tracked: form === "shared" };
+  const command = form === "shared" ? "map_setup_agents" : "map_share";
+  return { ...mapBaseOf(`
     {
     ${draftHarness}
+    const form = ${JSON.stringify(form)};
     const more = document.getElementById("map-more");
-    const setup = document.getElementById("keep-current-button");
-    const box = document.getElementById("map-keep");
-    const personal = ${personal};
-    if (!box.hidden) log("snap:fail the card is open before it is asked for");
-    more.click();
-    await wait(80);
-    if (!personal && document.getElementById("map-start-over").getAttribute("aria-disabled") !== "true") log("snap:fail Start over enabled on default branch");
-    setup.click();
-    await wait(200);
-    if (box.hidden || setup.getAttribute("aria-expanded") !== "true") return log("snap:fail the menu did not open the card");
-    const code = [...box.querySelectorAll("pre")].map((pre) => pre.textContent);
-    if (code.length !== (personal ? 1 : 2) || !code[0].includes("npx -y --fetch-retries=0 plotkeeper map check") || (!personal && !code[1].includes("actions/checkout"))) log("snap:fail the snippets are " + JSON.stringify(code));
-    if ([...box.querySelectorAll('button[aria-label^="Copy"]')].length !== code.length) log("snap:fail each snippet needs Copy");
-    if (box.textContent.includes(".git/info/exclude") || box.textContent.includes("CI can't see a map kept out of Git") !== personal) log("snap:fail wrong CI guidance");
-    frame("with the Keep it current card");
-    checkColours("with the Keep it current card");
-    button(box, "Close").click();
-    if (!box.hidden) log("snap:fail Close did not shut the card");
-    more.click();
-    setup.click();
-    await wait(100);
-    const save = button(box, personal ? "Add agent line" : "Add agent line and workflow");
-    if (!save) return log("snap:fail no combined setup action");
-    if (save.getBoundingClientRect().bottom > box.getBoundingClientRect().bottom) log("snap:fail the setup action is below the card’s visible area");
-    answer("map_setup_agents", ${JSON.stringify({ ...base.map_setup, agent: { ...base.map_setup.agent, present: true }, ci: { ...base.map_setup.ci, present: !personal } })});
-    save.click();
-    await wait(100);
-    if (sentOf("map_setup_agents").length !== 1 || !box.textContent.includes("Already")) log("snap:fail setup did not update the card");
+    const dialog = document.getElementById("share-dialog");
+    const tabTo = async (node) => {
+      for (let i = 0; i < 12 && document.activeElement !== node; i++) await __snapKey("Tab");
+      if (document.activeElement !== node) log("snap:fail Tab does not reach " + (node.id || node.tagName));
+    };
+    more.focus();
+    await __snapKey("Enter");
+    await wait(150);
+    const item = document.getElementById("map-share");
+    const words = form === "shared" ? "Agent instructions and CI…" : "Share with the team…";
+    if (item.textContent !== words || document.activeElement !== item) return log("snap:fail the menu opens on " + document.activeElement?.textContent);
+    if (document.getElementById("map-unshare").hidden === (form === "root")) log("snap:fail Make it Personal again shows wrongly");
+    await __snapKey("Enter");
+    await wait(300);
+    if (!dialog.matches(":modal")) return log("snap:fail no share dialog opened");
+    const boxes = [...dialog.querySelectorAll('input[type="checkbox"]')];
+    if (boxes.length !== 2 || boxes.some((box) => box.checked)) return log("snap:fail the boxes are " + boxes.map((box) => box.checked));
+    const paths = [...dialog.querySelectorAll(".share-path")].map((path) => path.textContent);
+    if (paths.length !== (form === "shared" ? 2 : 3)) log("snap:fail the files are " + paths);
+    const pr = document.getElementById("share-pr");
+    if (pr.checkVisibility() === (form === "shared")) log("snap:fail Open a draft PR shows wrongly");
+    if (form === "root" && (pr.getAttribute("aria-disabled") !== "true" || !dialog.textContent.includes(${JSON.stringify(hasMap)}))) log("snap:fail Open a draft PR is not muted with its reason");
+    for (const id of ["share-write", "share-cancel"]) {
+      const at = document.getElementById(id).getBoundingClientRect();
+      if (at.bottom > dialog.getBoundingClientRect().bottom || at.right > innerWidth) log("snap:fail " + id + " is out of view");
     }
-    log("base ok");`, personal ? { map_state: savedCheckout, map_setup: { ...base.map_setup, tracked: false } } : {});
+    await tabTo(boxes[0]);
+    await __snapKey("Space");
+    window.dispatchEvent(new Event("focus"));
+    await wait(300);
+    if (!boxes[0].checked || !boxes[0].isConnected || document.activeElement !== boxes[0]) log("snap:fail a redraw changed the dialog's ticks or focus");
+    frame("with the share dialog");
+    checkColours("with the share dialog");
+    await tabTo(document.getElementById("share-write"));
+    answer(${JSON.stringify(command)}, ${JSON.stringify(form === "shared" ? setup : null)});
+    await __snapKey("Enter");
+    await wait(300);
+    const pressed = sentOf(${JSON.stringify(command)});
+    if (pressed.length !== 1 || pressed[0].agent !== true || pressed[0].ci !== false) log("snap:fail the press sent " + JSON.stringify(pressed));
+    if (dialog.open || document.activeElement !== more) log("snap:fail the press left the focus on " + document.activeElement?.outerHTML.slice(0, 80));
+    more.click();
+    await wait(100);
+    item.click();
+    await wait(300);
+    }
+    log("share ok");`, { map_state: state, map_setup: setup }), realKeys: true, snapDone: "share ok" };
+};
 
 // Switching projects (#386's review): what one project's map started is not lost or left over on the next. `calls` are the commands the
 // page sends from here on; `open(path)` presses a project's header. Pokedex's folder is gone, and it has a live session, so its header
@@ -4777,7 +4804,7 @@ export const mapPendingSteps = (): Fixture =>
     if (sentOf("map_pending_pr").length) log("snap:fail a muted Open a draft PR reached the server");
     ${confirmFirst(`document.querySelector('#map-pending [data-key="pending discard"]').click()`, "map_pending_discard", "Discard map", ["plotkeeper's copy", "closed PR stays"])}
     await wait(300);
-    // A no to the replace question writes nothing and opens no Keep it current card.
+    // A no to the replace question writes nothing.
     answer("map_pending_write", { kind: "replace", path: "/w/plotkeeper/system-map.json", problem: ${JSON.stringify(brokenFile)}, seen: "00c0ffee00c0ffee" });
     press("pending write").click();
     await wait(300);
@@ -4785,13 +4812,11 @@ export const mapPendingSteps = (): Fixture =>
     if (!dialog.matches(":modal")) return log("snap:fail the closed PR's Write did not ask before replacing the file");
     [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Cancel").click();
     await wait(600);
-    if (!document.getElementById("map-keep").hidden) log("snap:fail a no to the replace question opened Keep it current");
     answer("map_pending_write", { kind: "written", path: "/w/plotkeeper/system-map.json" });
     answer("map_state", ${JSON.stringify(mapState({ from: "checkout" }))});
     press("pending write").click();
     await wait(600);
     if (JSON.stringify(sentOf("map_pending_write")) !== JSON.stringify([{ project: "/w/plotkeeper" }, { project: "/w/plotkeeper" }])) log("snap:fail Write sent " + JSON.stringify(sentOf("map_pending_write")));
-    if (document.getElementById("map-keep").hidden) log("snap:fail the card does not open after the closed PR's Write");
     if (document.getElementById("map-ref").textContent !== "Map not committed yet") log("snap:fail the head says " + document.getElementById("map-ref").textContent);
     if (!document.getElementById("map-pending").hidden) log("snap:fail the ways forward stay once the map is written");
     log("pending steps ok");`, {

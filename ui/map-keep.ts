@@ -1,99 +1,190 @@
-// Keep it current (#1282). Each opening asks for a fresh preview: a person may
-// have committed the map or changed their agent instructions since the last one.
-import { copyButton } from "./copy-button.js";
-import { failure, hint, invoke, messageOf, pressable, text } from "./dom.js";
-import type { MapSetup } from "./types.js";
+// Share with the team (spec #1713, decision 7): the map menu's two items and the dialog they open. The dialog lies outside the map's
+// drawing, so a redraw never changes its ticks or its focus; it takes what it shows from a fresh preview at each opening.
+import { availability, confirmed, failure, invoke, isUnavailable, messageOf, text } from "./dom.js";
+import { element } from "./elements.js";
+import { inHead } from "./map-finish.js";
+import { unsaved } from "./toast.js";
+import type { MapSetup, MapSetupFile, MapState } from "./types.js";
 
-let open: string | null = null;
+// What the dialog opened for: a Personal map, a map found at the root that Git does not track, or a Shared one.
+type Form = "personal" | "root" | "shared";
+// One opening of the dialog. A reply for an opening that is gone fills nothing.
+type Opening = { project: string; personal: boolean; form: Form | null; muted: string | null; agent: HTMLInputElement | null; ci: HTMLInputElement | null };
 
-/** Opens `project`'s card at its next draw: a closed PR's way forward has just put the map in place. */
-export function askKeep(project: string) {
-  open = project;
-}
+let opening: Opening | null = null;
+// The projects with a press on its way, by what its button said; Make it Personal again's too.
+const pressing = new Map<string, string>();
+const unsharing = new Set<string>();
+let done: (project: string) => void = () => {};
 
-/** Wires Set up your agents: a press opens the shown project's card, or shuts it, and draws again. */
-export function startKeep(button: HTMLElement, current: () => string | null, redraw: () => void) {
-  button.addEventListener("click", () => {
+const dialogBox = () => element("share-dialog") as HTMLDialogElement;
+// The opening on screen.
+const onScreen = () => (dialogBox().open ? opening : null);
+
+/**
+ * Wires the menu's two items and the dialog's buttons: `current` is the project shown, and `changed` runs once a press changed its map,
+ * to read it again.
+ */
+export function startShare(current: () => string | null, changed: (project: string) => void) {
+  done = changed;
+  const menu = element("map-actions");
+  element("map-share").addEventListener("click", () => {
     const project = current();
     if (project === null) return;
-    open = open === project ? null : project;
-    redraw();
+    // The menu gives ⋯ its focus back as it shuts, so the dialog does when it closes.
+    menu.hidePopover();
+    openShare(project, element("map-share").dataset.personal === "true");
   });
+  element("map-unshare").addEventListener("click", async () => {
+    const project = current();
+    if (project === null) return;
+    menu.hidePopover();
+    const lost = "system-map.json leaves your project’s files and becomes your Personal map again. The agent file's line and the workflow, if they were written, stay: they are yours to undo.";
+    if (!(await confirmed({ heading: "Make it Personal again?", lost, verb: "Make it Personal" }))) return;
+    if (project !== current() || unsharing.has(project)) return;
+    unsharing.add(project);
+    try {
+      await invoke("map_unshare", { project });
+      done(project);
+    } catch (why) {
+      unsaved("map_unshare", `Could not make it Personal. ${messageOf(why)}`)(why);
+    } finally {
+      unsharing.delete(project);
+    }
+  });
+  element("share-write").addEventListener("click", () => press(false));
+  element("share-pr").addEventListener("click", () => press(true));
 }
 
-function snippet(heading: string, words: string, code: string, label: string): HTMLElement {
-  const section = text("section", "", "map-keep-snippet");
-  const head = text("div", "", "map-keep-head");
-  head.append(text("h3", heading, "map-keep-title"), copyButton(`Copy ${label}`, `Copy ${label} to paste it yourself`, () => code));
-  section.append(head, Object.assign(text("p", words, "map-keep-words"), { translate: false }), Object.assign(text("pre", code, "map-keep-code"), { translate: false }));
-  return section;
-}
-
-function previews(agent: MapSetup["agent"], ci: MapSetup["ci"], personal: boolean, github: boolean) {
-  const sections = [snippet("For your agents", agent.file, agent.preview, "the agent line")];
-  if (ci) sections.push(snippet("For CI", ci.file, ci.preview, "the Actions workflow"));
-  // CI is offered only on GitHub: elsewhere the card says nothing of it.
-  else if (github) {
-    const muted = text("section", "", "map-keep-snippet");
-    muted.append(text("h3", "For CI", "map-keep-title"), text("p", personal ? "CI can't see a map kept out of Git" : "Track the map with Git to add the workflow", "map-keep-words"));
-    sections.push(muted);
-  }
-  return sections;
-}
-
-/** Keep a selection in the snippets through redraws and ignore late replies after closing or switching projects. */
-export function drawKeep(box: HTMLElement, button: HTMLElement, project: string | null, drawn: boolean, personal = false) {
-  const shown = drawn && project !== null && open === project;
-  button.hidden = !drawn;
-  button.setAttribute("aria-expanded", String(shown));
-  box.hidden = !shown;
-  if (!shown) {
-    if (box.dataset.key) box.replaceChildren();
-    delete box.dataset.key;
+/**
+ * The menu's items for the map `loaded`, which is on screen as the live map when `live`. An open dialog whose map is gone, or whose
+ * project is no longer shown, closes.
+ */
+export function drawShare(loaded: MapState | null, live: boolean) {
+  const open = onScreen();
+  if (open && (loaded?.status !== "loaded" || loaded.project !== open.project)) dialogBox().close();
+  const share = element("map-share");
+  const back = element("map-unshare");
+  if (!live || !loaded) {
+    share.hidden = back.hidden = true;
     return;
   }
-  const key = JSON.stringify([project, personal]);
-  if (box.dataset.key === key) return;
-  box.dataset.key = key;
-  const close = pressable(text("button", "Close", "btn quiet small"), null, () => {
-    open = null;
-    drawKeep(box, button, project, drawn);
-    document.getElementById("map-more")?.focus();
-  });
-  hint(close, "Close the agent setup card");
-  const head = text("div", "", "map-keep-head");
-  head.append(text("h2", "Keep it current", "map-keep-heading"), close);
-  const status = text("p", "Reading what to add…", "map-keep-words");
-  status.setAttribute("role", "status");
-  box.replaceChildren(head, status);
+  const { project, personal, from, pending, other_map: other } = loaded;
+  const committed = from === "checkout" ? inHead(project) : undefined;
+  const shared = from !== "checkout" || (!personal && committed === true);
+  // A team's map beside the Personal one is why the server refuses to share it, and there is nothing to set up for a Personal map.
+  share.hidden = personal && other === "team";
+  share.textContent = shared ? "Agent instructions and CI…" : "Share with the team…";
+  share.dataset.personal = String(personal);
+  // What `map_unshare` takes: a map at the root in no commit, or the copy of a closed PR, with no other Personal map beside it.
+  back.hidden = personal || other === "mine" || !(from === "pending-pr" ? pending?.closed : committed === false);
+}
 
-  const show = (found: MapSetup) => {
-    if (box.firstElementChild !== head) return;
-    const agent = found.agent;
-    const ci = !personal && found.tracked ? found.ci : null;
-    const sections = previews(agent, ci, personal, found.github);
-    const files = [agent, ...(ci ? [ci] : [])];
-    const present = files.filter((file) => file.present).map((file) => file.file);
-    status.textContent = present.length ? `Already in place · ${present.join(", ")}` : "";
-    if (files.length === present.length) return box.replaceChildren(head, status, ...sections);
-    const label = agent.present ? "Add workflow" : ci && !ci.present ? "Add agent line and workflow" : "Add agent line";
-    const save = pressable(text("button", label, "btn small primary"), null, async () => {
-      save.disabled = true;
-      status.textContent = "Saving…";
-      try {
-        show(await invoke("map_setup_agents", { project, agent: true, ci: ci !== null }));
-        if (box.firstElementChild === head) close.focus();
-      } catch (why) {
-        failure("map_setup_agents")(why);
-        status.textContent = `Could not finish setup. ${messageOf(why)} Reopen the card to check the files and try again.`;
-        save.disabled = false;
-      }
-    });
-    hint(save, `Write ${files.filter((file) => !file.present).map((file) => file.file).join(" and ")} in your checkout`);
-    box.replaceChildren(head, save, status, ...sections);
-  };
-  invoke("map_setup", { project }).then(show, (why: unknown) => {
-    failure("map_setup")(why);
-    status.textContent = `Could not read the setup files. ${messageOf(why)} Reopen the card to try again.`;
-  });
+/** Opens the dialog for `project`'s map, `personal` when the Personal one is on screen; already open, it stays as it is. */
+export function openShare(project: string, personal: boolean) {
+  const dialog = dialogBox();
+  if (dialog.open) return;
+  const mine: Opening = { project, personal, form: null, muted: null, agent: null, ci: null };
+  opening = mine;
+  element("share-heading").textContent = "Share this map with your team";
+  element("share-files").replaceChildren();
+  element("share-status").textContent = "Reading what would be written…";
+  paint();
+  dialog.showModal();
+  invoke("map_setup", { project }).then(
+    (found) => {
+      if (onScreen() !== mine) return;
+      element("share-status").textContent = "";
+      fill(mine, found);
+    },
+    (why: unknown) => {
+      failure("map_setup")(why);
+      if (onScreen() === mine) element("share-status").textContent = messageOf(why);
+    },
+  );
+}
+
+const path = (file: string) => Object.assign(text("span", file, "share-path"), { translate: false });
+
+// A setup file's row, with its box unless the file has what the box would add.
+function ticked(file: MapSetupFile, name: string): [HTMLElement, HTMLInputElement | null] {
+  const row = text("li", "", "share-file");
+  const written = Object.assign(text("pre", file.preview, "share-written"), { translate: false });
+  if (file.present) {
+    row.append(path(file.file), text("p", "Already there", "share-words"));
+    return [row, null];
+  }
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = false;
+  box.name = name;
+  const label = text("label", "");
+  label.append(box, path(file.file));
+  row.append(label, written);
+  return [row, box];
+}
+
+function fill(mine: Opening, found: MapSetup) {
+  // `pr_muted` is only set for a map not shared yet.
+  mine.form = mine.personal ? "personal" : found.pr_muted === null ? "shared" : "root";
+  mine.muted = found.pr_muted;
+  if (mine.form === "shared") element("share-heading").textContent = "Agent instructions and CI";
+  const rows: HTMLElement[] = [];
+  if (mine.form !== "shared") {
+    const map = text("li", "", "share-file");
+    map.append(path(found.map.file), text("p", mine.form === "root" ? "Your map, in your checkout already" : "Your map, as it is now", "share-words"));
+    rows.push(map);
+  }
+  const [agent, agentBox] = ticked(found.agent, "share-agent");
+  mine.agent = agentBox;
+  rows.push(agent);
+  if (found.ci) {
+    const [ci, ciBox] = ticked(found.ci, "share-ci");
+    mine.ci = ciBox;
+    rows.push(ci);
+  }
+  element("share-files").replaceChildren(...rows);
+  paint();
+}
+
+// The buttons of the dialog as its form and a press on its way leave them.
+function paint() {
+  const mine = opening;
+  if (!mine) return;
+  const busy = pressing.get(mine.project);
+  const write = element("share-write");
+  const pr = element("share-pr");
+  write.hidden = element("share-write-way").hidden = !mine.form || (mine.form === "shared" && !mine.agent && !mine.ci);
+  pr.hidden = element("share-pr-way").hidden = !mine.form || mine.form === "shared";
+  element("share-pr-note").textContent = mine.muted ?? "Pushes a branch";
+  const what = mine.form === "shared" ? "the ticked files" : "the map and the ticked files";
+  availability(write, `Write ${what} into your checkout, uncommitted`, busy ?? null);
+  availability(pr, `Open a draft PR with ${what} on a new branch, leaving your checkout as it is`, busy ?? mine.muted);
+  if (busy) element("share-status").textContent = busy;
+}
+
+// Sends what is ticked by the button pressed, one press at a time in a project.
+async function press(pr: boolean) {
+  const mine = onScreen();
+  const button = element(pr ? "share-pr" : "share-write");
+  if (!mine?.form || isUnavailable(button)) return;
+  const { project, form } = mine;
+  const args = { project, agent: mine.agent?.checked === true, ci: mine.ci?.checked === true };
+  const command = form === "shared" ? "map_setup_agents" : pr ? "map_share_pr" : "map_share";
+  pressing.set(project, pr ? "Opening the draft PR…" : "Writing…");
+  paint();
+  try {
+    await invoke(command, args);
+    pressing.delete(project);
+    if (onScreen()?.project === project) dialogBox().close();
+    done(project);
+  } catch (why) {
+    pressing.delete(project);
+    const now = onScreen();
+    // With the dialog shut, the toast says it.
+    failure(command, now?.project === project ? "warn" : "error")(why);
+    if (now?.project !== project) return;
+    element("share-status").textContent = messageOf(why);
+    paint();
+  }
 }

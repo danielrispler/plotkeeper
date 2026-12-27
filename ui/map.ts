@@ -37,7 +37,7 @@ import { availability, confirmed, element, failure, held, hint, invoke, isUnavai
 import { cameraRig, type CameraRig, type CanvasArea, firstCamera, fitCamera, offsetManualView, panTo, revealPan, zoomAt, zoomBand } from "./map-camera.js";
 import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, plateSize, put, putAll, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
-import { askKeep, drawKeep, startKeep } from "./map-keep.js";
+import { drawShare, startShare } from "./map-keep.js";
 import { type DraftField, drawDraft, finishBuild, keepDraftEditor, startBuildStrip, forgetBar, startBuildBar, openingWords, replaceAsked } from "./map-draft.js";
 import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
 import { BuildEdits, drawUnsaved } from "./map-unsaved.js";
@@ -782,14 +782,13 @@ function drawMenu(state: MapState | null, free: boolean) {
   element("map-more").hidden = kind === null;
   for (const id of ["map-adjust", "map-own-agent"]) element(id).hidden = kind !== "free";
   element("map-restore").hidden = kind !== "free" || state?.backup !== "set-aside";
-  for (const id of ["keep-current-button", "map-start-over"]) element(id).hidden = kind !== "live";
-  element("map-track").hidden = kind !== "live" || !state?.personal || !!state.ignored_by;
+  element("map-start-over").hidden = kind !== "live";
   const ignored = element("map-ignored");
   ignored.hidden = kind !== "live" || !state?.ignored_by;
   ignored.textContent = state?.ignored_by ? `Ignored by ${state.ignored_by}` : "";
   availability(element("map-start-over"), "Remove the checkout map and return to the scan",
     state?.from === "checkout" ? null : state?.from === "default-branch" ? "Your map is in Git: use Update map" : "Only a checkout map can start over");
-  drawKeep(element("map-keep"), element("keep-current-button"), state?.project ?? project, kind === "live", state?.personal);
+  drawShare(state, kind === "live");
 }
 
 // The check's problems over a checkout map (#753): the count, the first three and a copy of them all. A draw with the same problems keeps the
@@ -876,11 +875,8 @@ function pressPending(asked: string, busy: NonNullable<PendingPress["busy"]>, ru
   pendingPress = press;
   draw();
   void run().then(
-    (done) => {
+    () => {
       press.busy = null;
-      // A closed PR's Write or new draft PR puts the map in place as Accept does (#766); Discard does not, nor a Write whose replace
-      // question got a no (`writeFile` says false).
-      if (busy !== "discard" && done !== false) askKeep(asked);
     },
     (why: unknown) => {
       failure(`map_pending_${busy}`)(why);
@@ -1192,14 +1188,13 @@ function draftActs(asked: Scanned) {
 }
 
 // A closed PR can still write its map after confirming replacement of an unreadable file.
-async function writeFile(project: string): Promise<boolean> {
+async function writeFile(project: string): Promise<void> {
   const send = (replace?: string) => invoke("map_pending_write", { project, ...(replace ? { replace } : {}) });
   let reply = await send();
   while (reply.kind === "replace") {
-    if (!(await replaceAsked(reply.problem))) return false;
+    if (!(await replaceAsked(reply.problem))) return;
     reply = await send(reply.seen);
   }
-  return true;
 }
 
 // Where `plotkeeper install` is explained.
@@ -2523,27 +2518,13 @@ async function restoreMap() {
   }
 }
 
-async function trackMap(path: string) {
-  try {
-    await invoke("map_track", { project: path });
-    if (path === project) await reloadMap();
-  } catch (why) {
-    unsaved("map_track", `Could not track the map. ${messageOf(why)}`)(why);
-  }
-}
-
 function startMapMenu() {
   const more = element("map-more");
   const menu = element("map-actions");
   hint(more, "Map actions");
-  hint(element("map-track"), "Let Git see system-map.json so you can commit it", "end");
   if (!("commandForElement" in more)) more.setAttribute("popovertarget", menu.id);
   menu.addEventListener("toggle", () => {
     if (menu.matches(":popover-open")) menu.querySelector<HTMLElement>("button:not([hidden])")?.focus();
-  });
-  element("map-track").addEventListener("click", () => {
-    menu.hidePopover();
-    if (project) void trackMap(project);
   });
   // The drawer opens for the ⋯ button, which has the focus back once it closes.
   for (const [id, drawer, tip] of [
@@ -2577,11 +2558,11 @@ function startMapMenu() {
       unsaved("map_start_over", `Could not start over. ${messageOf(why)}`)(why);
     }
   });
-  const setup = element("keep-current-button");
-  hint(setup, "Review the agent instructions and map check");
-  setup.addEventListener("click", () => menu.hidePopover());
-  startKeep(setup, () => project, draw);
-  setup.addEventListener("click", () => element("map-keep").querySelector("button")?.focus());
+  hint(element("map-share"), "See the files that sharing writes, before anything is written", "end");
+  hint(element("map-unshare"), "Take the map out of your project’s files, back to your Personal map", "end");
+  startShare(() => project, (changed) => {
+    if (changed === project) reloadMap().catch(failure("map"));
+  });
 }
 
 /** Wires the view: the project menu, the window's focus and a merge the server saw. */
