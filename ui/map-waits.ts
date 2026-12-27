@@ -2,7 +2,7 @@
 // own agent, whose copy makes the folder that agent writes its map in (`map_import_start`).
 import { copyButton } from "./copy-button.js";
 import { availability, failure, invoke, isUnavailable, messageOf, patch, pressable, text } from "./dom.js";
-import { agentMapFile, checkAgentMap } from "./map-model.js";
+import { agentMapFile, checkAgentMap, takenIn } from "./map-model.js";
 import { openShare } from "./map-keep.js";
 import type { MapState } from "./types.js";
 
@@ -63,19 +63,24 @@ function barOf(state: MapState): Bar | null {
       ],
     };
   }
-  if (state.import?.state === "waiting") return { kind: "waiting", words: "Waiting for your agent's map", presses: [] };
-  if (state.import) return { kind: "problems", words: "Your agent's map doesn't pass the check yet", presses: [], problems: state.import.problems };
-  if (!state.other_map) return null;
-  const show = (words: string, hover: string, which: "mine" | "team") => [sends(which, words, hover, "map_show", () => invoke("map_show", { project, which }))];
-  return state.other_map === "team"
-    ? { kind: "team", words: "Your team added a map", presses: show("Show it", "Show your team's map; yours is kept", "team") }
-    : { kind: "mine", words: "This is your team's map", presses: show("Show mine", "Show your Personal map again", "mine") };
+  // The switch of the two maps, on a bar of its own and on an agent's, which can wait for long. There the line is not about the team's map,
+  // so the button names it.
+  const which = state.other_map;
+  const switching = (kind: string, team: string) => which
+    ? [sends(kind, which === "team" ? team : "Show mine", which === "team" ? "Show your team's map; yours is kept" : "Show your Personal map again", "map_show", () => invoke("map_show", { project, which }))]
+    : [];
+  const showTeams = "Show your team's map";
+  if (state.import?.state === "waiting") return { kind: "waiting", words: "Waiting for your agent's map", presses: switching("waiting", showTeams) };
+  if (state.import) return { kind: "problems", words: "Your agent's map isn't in yet", presses: switching("problems", showTeams), problems: state.import.problems };
+  if (!which) return null;
+  return { kind: which, words: which === "team" ? "Your team added a map" : "This is your team's map", presses: switching(which, "Show it") };
 }
 
-// What Copy gives the agent about a map that was not taken in.
+// What Copy gives the agent about a map that was not taken in: what the check found, or what else keeps it out, such as an edit of the map
+// here meanwhile.
 const problemsPrompt = (main: string, problems: string[]) =>
   `plotkeeper has not taken in the map at \`${agentMapFile}\` in \`${main}\`:\n${problems.map((each) => `- ${each}`).join("\n")}\n` +
-  `Fix these, keeping every law and link, then ${checkAgentMap}.`;
+  `Put these right, keeping every law and link, and tell the user what you can't. Then ${checkAgentMap} ${takenIn}`;
 
 /**
  * Draws into `box` the one bar `state` asks for, or hides it, and says its line in `said`, which stays in the page so it is read out. `done`
@@ -89,7 +94,7 @@ export function drawWaits(box: HTMLElement, said: HTMLElement, state: MapState |
   const mine = press?.key === key ? press : null;
   const words = bar ? [bar.words, ...(mine?.note ? [mine.note] : [])].join(" ") : "";
   if (said.textContent !== words) said.textContent = words;
-  const drawn = JSON.stringify([key, bar?.problems, mine, state?.main]);
+  const drawn = JSON.stringify([key, bar?.presses.map((each) => each.words), bar?.problems, mine, state?.main]);
   if (box.dataset.key === drawn) return;
   box.dataset.key = drawn;
   box.hidden = !bar;
@@ -101,11 +106,12 @@ export function drawWaits(box: HTMLElement, said: HTMLElement, state: MapState |
   line.dataset.key = "wait line";
   const actions = text("div", "", "map-pending-actions");
   actions.dataset.key = "wait actions";
-  actions.append(...bar.presses.map((each) => {
+  actions.append(...bar.presses.map((each, i) => {
     const button = pressable(text("button", each.words, "btn small"), null, () => {
-      if (!isUnavailable(button)) each.run();
+      if (!isUnavailable(button) && last?.state) barOf(last.state)?.presses[i]?.run();
     });
-    button.dataset.key = `wait ${key} ${each.words}`;
+    // By its place, and it runs what the bar has there now: the switch keeps the focus as it turns from one map to the other.
+    button.dataset.key = `wait ${key} ${i}`;
     availability(button, each.hover, each.sends && mine?.busy ? "Your answer is on its way" : null);
     return button;
   }));
@@ -128,12 +134,13 @@ export function drawWaits(box: HTMLElement, said: HTMLElement, state: MapState |
   patch(box, shown);
 }
 
-// Why the folder for the agent's map was not made, by project, until the next press.
+// Why the folder for the agent's map was not made, by the prompt whose Copy asked for it, until the next press on any prompt's.
 const starts = new Map<string, string>();
 
 /**
  * A prompt for the person's own agent with its copy icon. With `update`, true for a copy of the Personal map to update and false for a new
- * map, the press also makes the folder the agent writes in; why it did not shows under the prompt. The copy never waits for that.
+ * map, the press also makes the folder the agent writes in; why it did not shows under the prompt. The copy never waits for that. With
+ * null the prompt is for a map in the project's own files, so its press makes no folder.
  */
 export function agentPrompt(project: string, prompt: string, update: boolean | null): HTMLElement {
   const key = `${project} ${update}`;
@@ -144,21 +151,18 @@ export function agentPrompt(project: string, prompt: string, update: boolean | n
   const pre = text("pre", prompt, "map-draft");
   // The prompt is for an agent: a page translator leaves it as it is.
   pre.setAttribute("translate", "no");
-  const why = text("p", starts.get(project) ?? "", "map-scan-why");
+  const why = text("p", starts.get(key) ?? "", "map-scan-why");
   why.dataset.key = `prompt why ${key}`;
   why.setAttribute("aria-live", "polite");
-  const say = (words: string) => {
-    if (words) starts.set(project, words);
-    else starts.delete(project);
-    why.textContent = words;
-  };
   // The copy reads the prompt as drawn, so a block kept across a redraw copies the newest.
   const copy = copyButton("Copy the prompt", "Copy this prompt, to paste into your own agent in the project", () => {
+    starts.clear();
+    why.textContent = "";
     if (update !== null) {
-      say("");
       invoke("map_import_start", { project, update }).catch((e: unknown) => {
         failure("map_import_start")(e);
-        say(messageOf(e));
+        starts.set(key, messageOf(e));
+        why.textContent = messageOf(e);
       });
     }
     return pre.textContent ?? prompt;

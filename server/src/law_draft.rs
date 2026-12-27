@@ -1331,10 +1331,10 @@ fn keep_checkout(draft: &mut Draft, on: Which, id: Option<&str>) -> Result<(), S
         return Err("The map is now read from the default branch.".into());
     }
     let source = found.text;
-    let path = (found.file).ok_or("The checkout map changed: keep again")?;
+    let path = (found.file).ok_or("The map changed: keep again")?;
     let before = crate::map_edits::checkout_text(&path)?;
     if map::readable(&before)? != source {
-        return Err("The checkout map changed: keep again".into());
+        return Err("The map changed: keep again".into());
     }
     let mut map = parse(&source)?;
     let laws = draft
@@ -1365,7 +1365,7 @@ fn keep_checkout(draft: &mut Draft, on: Which, id: Option<&str>) -> Result<(), S
             .and_then(|()| temp.as_file().sync_all())
             .map_err(|e| e.to_string())?;
         if crate::map_edits::checkout_text(&path)? != before {
-            return Err("The checkout map changed: keep again".into());
+            return Err("The map changed: keep again".into());
         }
         personal_map::follow_answer(root, &path, &text);
         temp.persist(path).map_err(|e| e.to_string())?;
@@ -1549,8 +1549,7 @@ fn source_of(main: &str, on: Which) -> Result<Source, String> {
 }
 
 fn source(main: &str, read: map::MapState) -> Result<Source, String> {
-    let waiting =
-        "Draft laws waits until First map’s PR merges or its map is saved in the checkout.";
+    let waiting = "Draft laws waits until First map’s PR merges or its map is saved.";
     // Open, or merged and not yet followed: either way its map is about to take over.
     if map::pending_file(main)
         .and_then(|file| map::read_pending(&file))

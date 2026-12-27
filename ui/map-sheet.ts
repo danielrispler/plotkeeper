@@ -16,7 +16,7 @@
 import { logStop, markMap } from "./stop-rules.js";
 import { age, availability, closeButton, cut, element, failure, hint, invoke, isUnavailable, keepsFold, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
 import { checkLanded, currentMap, lawMark, nameIn, onBuildRead, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
-import { lawMap, partLawDraft } from "./law-draft.js";
+import { lawMap, lawsOf, partLawDraft } from "./law-draft.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openUpdateEstimate } from "./map-update.js";
 import { editable, partEditActions, setMapTier } from "./map-edits.js";
@@ -231,7 +231,7 @@ function appendLawDraft(card: HTMLElement, view: MapView, part: Part, focused: E
       if (draft.project === view.project && draft.map === map && draft.part === part.id) lawDraft = draft;
       if (draft === lawDraft || !draft.busy()) pressingLaws.delete(draft);
     }
-    lawDraft ??= partLawDraft(view.state, part.id);
+    lawDraft ??= partLawDraft(lawsOf(view.state), part.id);
     void lawDraft.refresh();
   }
   const targets = view.state.from === "checkout" || view.state.from === "default-branch"

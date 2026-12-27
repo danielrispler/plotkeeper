@@ -708,6 +708,10 @@ fn start_over_removes_only_the_shown_map_and_sets_its_backup_aside() {
         }
         let result = b.drafts.start_over(&b.main, &shown);
         assert_eq!(result.is_ok(), done, "{case}: {result:?}");
+        if case == "changed" {
+            let why = "Your map changed. Open it again before starting over.";
+            assert_eq!(result, Err(why.into()));
+        }
         assert_eq!(fs::read_to_string(scan).unwrap(), "my choices");
         assert_eq!(path.exists(), !done, "{case}");
         let state = studio_server::map::read_shown(root);

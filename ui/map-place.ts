@@ -113,7 +113,7 @@ function panelNodes(state: MapState, rows: PlacedRow[]): HTMLElement[] {
     if (!isUnavailable(go)) placeThem();
   });
   go.dataset.key = "place go";
-  availability(go, "Put each folder where its row says: a map on the default branch keeps them as pending edits, a checkout map's file is rewritten", busy ? "The folders are being placed" : null);
+  availability(go, "Put each folder where its row says: a map on the default branch keeps them as pending edits, any other map is changed at once", busy ? "The folders are being placed" : null);
   const later = pressable(text("button", "Not now", "btn small quiet"), null, () => {
     if (!placing || placing.busy) return;
     placing.open = false;

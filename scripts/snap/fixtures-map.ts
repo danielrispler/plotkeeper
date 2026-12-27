@@ -3186,6 +3186,7 @@ export const mapMenu = (): Fixture =>
     button(menu, "Start over").click();
     await wait(80);
     if (!document.querySelector("#confirm-dialog[open]") || sentOf("map_start_over").length) return log("snap:fail Start over did not ask first");
+    if (!document.getElementById("confirm-lost").textContent.includes("removes your Personal map and returns to the scan")) log("snap:fail Start over says " + document.getElementById("confirm-lost").textContent);
     document.getElementById("confirm-dialog-cancel").click();
     await wait(80);
     if (sentOf("map_start_over").length) return log("snap:fail cancelled Start over removed the map");
@@ -3308,7 +3309,10 @@ export const mapWaits = (): Fixture => {
     ["There is a system-map.json in your project that Git doesn't track.", { personal: false, root_map: "found" }, ["Keep it Personal", "Share it"]],
     ["Your project's system-map.json differs from your Personal map.", { root_map: "differs" }, ["Use that one", "Keep mine"]],
     ["Waiting for your agent's map", { import: { state: "waiting", problems: [] } }, []],
-    ["Your agent's map doesn't pass the check yet", { import: { state: "problems", problems } }, []],
+    ["Waiting for your agent's map", { import: { state: "waiting", problems: [] }, other_map: "team" }, ["Show your team's map"]],
+    ["Waiting for your agent's map", { personal: false, import: { state: "waiting", problems: [] }, other_map: "mine" }, ["Show mine"]],
+    ["Your agent's map isn't in yet", { import: { state: "problems", problems } }, []],
+    ["Your agent's map isn't in yet", { import: { state: "problems", problems }, other_map: "team" }, ["Show your team's map"]],
     ["Your team added a map", { other_map: "team" }, ["Show it"]],
     ["This is your team's map", { personal: false, other_map: "mine" }, ["Show mine"]],
   ];
@@ -4749,7 +4753,7 @@ export const mapNewFilesPlaced = (): Fixture =>
     [...place.querySelectorAll("button")].find((b) => b.textContent === "Place them").click();
     await wait(500);
     const edits = sentOf("map_edit");
-    const placed = [{ project: "/w/plotkeeper", edit: { kind: "off-files", files: ["notes.txt"] } }, { project: "/w/plotkeeper", edit: { kind: "home", files: ["relay/main.rs", "relay/net.rs"], part: null } }];
+    const placed = [{ project: "/w/plotkeeper", which: "team", edit: { kind: "off-files", files: ["notes.txt"] } }, { project: "/w/plotkeeper", which: "team", edit: { kind: "home", files: ["relay/main.rs", "relay/net.rs"], part: null } }];
     if (JSON.stringify(edits) !== JSON.stringify(placed)) log("snap:fail Place them sent " + JSON.stringify(edits));
     if (sentOf("map_state").length === 0) log("snap:fail the map was not read again after Place them");
     if (!document.getElementById("map-new-files").hidden || !place.hidden) log("snap:fail the chip or the rows stay once the files are placed");
@@ -4781,7 +4785,7 @@ export const mapPartEdits = (): Fixture =>
     field.value = "Engine";
     field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await wait(300);
-    if (JSON.stringify(sentOf("map_edit")) !== JSON.stringify([{ project: "/w/plotkeeper", edit: { kind: "rename", part: "core", name: "Engine" } }])) log("snap:fail Rename sent " + JSON.stringify(sentOf("map_edit")));
+    if (JSON.stringify(sentOf("map_edit")) !== JSON.stringify([{ project: "/w/plotkeeper", which: "team", edit: { kind: "rename", part: "core", name: "Engine" } }])) log("snap:fail Rename sent " + JSON.stringify(sentOf("map_edit")));
     const toast = document.getElementById("edit-toast");
     if (toast.hidden || !toast.textContent.startsWith("Renamed ")) return log("snap:fail the edit toast says " + JSON.stringify(toast.textContent) + (toast.hidden ? " (hidden)" : ""));
     if (sentOf("map_state").length === 0) log("snap:fail the map was not read again after the edit");

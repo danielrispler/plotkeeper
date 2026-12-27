@@ -427,6 +427,7 @@ const scanUnavailable = (reason: string, scan: Partial<MapScan> = {}): Fixture =
     const own = head.querySelector("button");
     if (head.querySelectorAll("button").length !== 1 || own.textContent !== "Use your own agent" || !own.checkVisibility()) return log("snap:fail the head holds " + head.textContent);
     if (head.querySelector(".map-scan-why")?.textContent !== ${JSON.stringify(reason)}) log("snap:fail the head gives no reason: " + head.textContent);
+    if (!head.querySelector(".map-scan-alone")?.checkVisibility()) log("snap:fail the head does not say where the map goes: " + head.textContent);
     if (!!document.querySelector("#map .map-scan-box") !== ${"map" in scan}) log("snap:fail the box: " + document.querySelector("#map .map-scan-box")?.textContent);
     own.click();
     await wait(100);

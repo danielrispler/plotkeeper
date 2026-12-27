@@ -690,7 +690,7 @@ impl MapDrafts {
         let shown = crate::map::read_map(root);
         let path = (shown.file)
             .filter(|path| shown.source.as_deref() == Some(source) && !path.is_symlink())
-            .ok_or("The checkout map changed. Open it again before starting over.")?;
+            .ok_or("Your map changed. Open it again before starting over.")?;
         if self.has_draft(&main) {
             return Err("Stop the current run first".into());
         }

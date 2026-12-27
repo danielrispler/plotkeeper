@@ -56,7 +56,7 @@ const moved = "Your map moved into this repository's .git folder, out of your pr
 const found = "There is a system-map.json in your project that Git doesn't track.";
 const differs = "Your project's system-map.json differs from your Personal map.";
 const waiting = "Waiting for your agent's map";
-const problems = "Your agent's map doesn't pass the check yet";
+const problems = "Your agent's map isn't in yet";
 const added = "Your team added a map";
 const teams = "This is your team's map";
 const gone = { state: "problems", problems: ["a part has no path", "app owns no file"] };
@@ -77,7 +77,10 @@ const rows = [
   // One bar at a time, in this order.
   ["moved before a root map", { moved: true, root_map: "differs", import: gone, other_map: "team" }, [moved, "Dismiss"]],
   ["a root map before an agent's", { root_map: "differs", import: gone, other_map: "team" }, [differs, "Use that one", "Keep mine"]],
-  ["an agent's before the other map", { import: { state: "waiting", problems: [] }, other_map: "team" }, [waiting]],
+  // An agent's map can wait for long, so its bar has the switch of the two maps too.
+  ["an agent's before the team's map", { import: { state: "waiting", problems: [] }, other_map: "team" }, [waiting, "Show your team's map"], "Show your team's map", ["map_show", { which: "team" }]],
+  ["an agent's before mine", { personal: false, import: { state: "waiting", problems: [] }, other_map: "mine" }, [waiting, "Show mine"], "Show mine", ["map_show", { which: "mine" }]],
+  ["one with problems before the team's map", { import: gone, other_map: "team" }, [problems, "Show your team's map"], "Show your team's map", ["map_show", { which: "team" }]],
 ];
 
 test("one bar says what waits, and its press sends the answer and reads the map again", async () => {
@@ -110,8 +113,22 @@ test("the problems show under their line, and Copy puts them on the clipboard wi
   draw(state({ main: "/w/main", import: gone }));
   assert.deepEqual(all(box).filter((node) => node.tag === "li").map((node) => node.textContent), gone.problems);
   buttons()[0].click();
+  assert.ok(clipboard[0].endsWith("takes the map in by itself once your turn ends."), clipboard[0]);
   for (const words of ["/w/main", ".plotkeeper/system-map.json", "- a part has no path", "- app owns no file", "plotkeeper map check --map .plotkeeper/system-map.json"]) assert.ok(clipboard[0].includes(words), words);
   assert.deepEqual(sent(), [], "nothing is started again");
+});
+
+test("the switch on an agent's bar keeps the focus as the maps change places, and shows the map it now names", async () => {
+  const at = state({ project: "/w/switched", import: { state: "waiting", problems: [] }, other_map: "team" });
+  draw(at);
+  const shown = button("Show your team's map");
+  shown.focus();
+  draw({ ...at, personal: false, other_map: "mine" });
+  assert.equal(button("Show mine"), shown);
+  assert.equal(document.activeElement, shown);
+  shown.click();
+  await settle();
+  assert.deepEqual(sent(), [["map_show", { project: "/w/switched", which: "mine" }]]);
 });
 
 test("a bar on screen follows its answer: given here, given in another window, gone by itself, or refused", async () => {
@@ -190,6 +207,12 @@ test("Copy writes the prompt at once, then makes the folder the agent writes in;
     assert.ok(host.textContent.includes(failure), name);
     assert.ok(agentPrompt(path, "drawn again", update).textContent.includes(failure), `${name}: a redraw keeps it`);
     answers.map_import_start = null;
+    // It is of this prompt alone: the others of the project, one that makes no folder too, say nothing of it.
+    const others = [true, false, null].filter((other) => other !== update).map((other) => agentPrompt(path, "another prompt", other));
+    for (const other of others) assert.ok(!other.textContent.includes(failure), `${name}: under another prompt`);
+    all(others.at(-1)).find((node) => node.tag === "button").click();
+    await settle();
+    assert.ok(!agentPrompt(path, "drawn again", update).textContent.includes(failure), `${name}: a press on another prompt clears it`);
     all(host).find((node) => node.tag === "button").click();
     await settle();
     assert.ok(!host.textContent.includes(failure), `${name}: the next press clears it`);

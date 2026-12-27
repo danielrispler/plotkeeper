@@ -349,7 +349,7 @@ export const checkAgentMap = checkWith(`map check --map ${agentMapFile}`);
 // The file is in the main checkout alone, so a prompt gives its path: an agent can be at work in a linked worktree.
 const agentPlace = (main: string) =>
   `\`${agentMapFile}\` in this repository's main checkout, \`${main}\`. Work in that folder, also when your session is in a linked worktree: every path here starts there.`;
-const takenIn = "plotkeeper takes the map in by itself once your turn ends.";
+export const takenIn = "plotkeeper takes the map in by itself once your turn ends.";
 
 /** The first prompt of "Draft a map", for a project with no `system-map.json` on its default branch, whose main checkout is `main`. */
 export const draftPrompt = (main: string) =>

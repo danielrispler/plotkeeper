@@ -389,6 +389,9 @@ export function plateCanvas(body: HTMLElement, doc: Doc, previous: HTMLElement |
 const drawCanvas = (body: HTMLElement, doc: Doc, scan: MapScan, acts: ScanActs, previous: HTMLElement | null = null): HTMLElement =>
   plateCanvas(body, doc, previous, (part) => plateOf(part, own(scan.files, part.id) ?? 0, acts), frameHead);
 
+// Where the map goes, whoever writes it.
+const savedAlone = () => keyed(text("p", "Saved for you alone, outside your project's files.", "map-scan-alone"), "scan alone");
+
 // Explain my map, quiet in the head with what it uses beside it, or muted with `why`; it starts the drafting run (#762) with the skeleton (#763).
 export function draftBlock(
   scan: Pick<MapScan, "ms_per_part" | "estimate" | "ignore_candidates">,
@@ -411,9 +414,7 @@ export function draftBlock(
     const usage = text("p", line, "run-cost map-scan-time");
     usage.dataset.key = "scan usage";
     if (warning) usage.append(text("span", " " + warning, "map-scan-share"));
-    const alone = text("p", "Saved for you alone, outside your project's files.", "map-scan-alone");
-    alone.dataset.key = "scan alone";
-    block.append(withHover(usage, share), alone);
+    block.append(withHover(usage, share), savedAlone());
   } else block.append(text("p", why, "map-scan-why"));
   return block;
 }
@@ -583,6 +584,7 @@ function headOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTMLE
   block.append(
     opener(drawerId(state, "own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Explain my map", "btn small"),
     text("p", scan.run_unavailable, "map-scan-why"),
+    savedAlone(),
   );
   return block;
 }
@@ -598,7 +600,7 @@ function boxOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTMLEl
   if (restoring) {
     const restore = pressable(text("button", "Restore your map", "btn primary map-scan-own"), null, acts.restore);
     restore.dataset.key = "restore backup";
-    hint(restore, "Put the last saved copy of system-map.json back in this checkout");
+    hint(restore, "Put the last saved copy of system-map.json back as your Personal map");
     nodes.push(title("Your map is missing"), proposed("Bring back the last saved copy, or explain this map.", "empty", "scan lead"), restore);
   }
   if (!doc.parts.length) {

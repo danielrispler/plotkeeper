@@ -34,7 +34,7 @@ const at = (id) => {
 globalThis.document = fakeDocument({ body: connect(new Live("body")), getElementById: at }, Live);
 at("confirm-dialog").append(new Live("form"));
 
-const { drawShare, openShare, startShare } = await import("../../dist/map-keep.js");
+const { drawShare, openShare, startOverWords, startShare } = await import("../../dist/map-keep.js");
 const { askGit } = await import("../../dist/map-finish.js");
 
 let shown = "/w/app";
@@ -283,8 +283,13 @@ test("Make it Personal again asks first, says what stays, and sends one unshare"
     await settle();
   };
   await ask(no);
-  assert.match(at("confirm-lost").textContent, /agent file.*workflow.*yours to undo/);
+  assert.match(at("confirm-lost").textContent, /leaves your project’s files.*agent file.*workflow.*yours to undo/);
   assert.deepEqual(sent(), []);
+  // The map of a closed PR is plotkeeper's copy: no file of the project goes.
+  drawShare(state({ personal: false, from: "pending-pr", pending: { closed: true } }), true);
+  await ask(no);
+  assert.match(at("confirm-lost").textContent, /closed PR.*No file of your project changes/);
+  drawShare(state({ personal: false }), true);
   const back = later();
   answers.map_unshare = back.answer;
   await ask(yes);
@@ -299,6 +304,22 @@ test("Make it Personal again asks first, says what stays, and sends one unshare"
   yes();
   await settle();
   assert.deepEqual(sent(), [], "the question was about another project's map");
+});
+
+test("Start over names the map it removes and what shows after it", () => {
+  // (the map on screen, the other one, what is removed, what then shows)
+  /** @type {[boolean, "mine" | "team" | null, string, string][]} */
+  const rows = [
+    [true, null, "your Personal map", "returns to the scan"],
+    [true, "team", "your Personal map", "shows your team's map"],
+    [false, null, "system-map.json from your checkout", "returns to the scan"],
+    [false, "mine", "system-map.json from your checkout", "shows your Personal map"],
+  ];
+  for (const [personal, other_map, map, then] of rows) {
+    const { hover, lost } = startOverWords({ personal, other_map });
+    assert.ok(lost.startsWith(`This removes ${map} and ${then}. `), lost);
+    assert.equal(hover, `Remove ${map} and ${then.replace("returns", "return").replace("shows", "show")}`);
+  }
 });
 
 test("the page holds no card of the agent files and no Track with Git, so a Personal map is offered the agent line in the dialog alone", () => {
