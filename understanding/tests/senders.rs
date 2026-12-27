@@ -605,17 +605,21 @@ fn a_key_across_a_cut_leaves_no_part_in_the_request() {
         w.part_lines(&setup(), &one_part(head(MOST, lead + HEADER.len())))
             .ok();
     });
-    add("a PR's body", "=== DIFF ===", &|w| {
-        write_brief(w, &pull_request(&repeated(80 << 10)));
-    });
-    add("a PR's spec", "=== DIFF ===", &|w| {
-        let mut source = pull_request("Closes #1.");
-        source.meta.spec = Some(brief::Spec {
-            body: format!("## What to build\n{}", repeated(80 << 10)),
-            ..brief::Spec::default()
+    // Unix only: the facts are an argument, and Windows starts no program with over 32,767 characters of them.
+    #[cfg(unix)]
+    {
+        add("a PR's body", "=== DIFF ===", &|w| {
+            write_brief(w, &pull_request(&repeated(80 << 10)));
         });
-        write_brief(w, &source);
-    });
+        add("a PR's spec", "=== DIFF ===", &|w| {
+            let mut source = pull_request("Closes #1.");
+            source.meta.spec = Some(brief::Spec {
+                body: format!("## What to build\n{}", repeated(80 << 10)),
+                ..brief::Spec::default()
+            });
+            write_brief(w, &source);
+        });
+    }
     add("a tagged test's name", "alpha/t.rs", &|w| {
         let mut source = pull_request("Alpha.");
         source.tagged = vec![brief::TaggedTest {

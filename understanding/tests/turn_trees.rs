@@ -679,8 +679,10 @@ fn a_turns_hunks_ask_git_once_what_its_files_are() {
         git(path, &["commit", "-qam", "more keys"]);
         write("third");
         let end = tree(&root);
+        let ask = ask_of(&root, &start, &end);
         let file = |n| studio_core::TurnFile {
-            root: root.clone(),
+            // As the turn spells it: on Windows not as `canonicalize` does.
+            root: ask.trees[0].root.clone(),
             path: format!("tests/{n}.pem"),
             from: None,
             added: Some(1),
@@ -700,7 +702,7 @@ fn a_turns_hunks_ask_git_once_what_its_files_are() {
         fs::create_dir(&folder).unwrap();
         // SAFETY: nextest runs each test in its own process, and no other thread runs.
         unsafe { std::env::set_var("GIT_TRACE2_EVENT", &folder) };
-        add_hunks(&ask_of(&root, &start, &end), &mut facts);
+        add_hunks(&ask, &mut facts);
         // SAFETY: as above.
         unsafe { std::env::remove_var("GIT_TRACE2_EVENT") };
         for (n, fact) in facts.files.iter().enumerate() {
