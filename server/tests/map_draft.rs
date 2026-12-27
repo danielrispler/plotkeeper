@@ -3189,44 +3189,44 @@ impl Bench {
 fn setup_adds_the_line_to_claude_md_when_claude_code_is_wired_or_claude_md_exists_else_to_agents_md_reading_only_installs_record()
  {
     /// A case: its name, the agent files the checkout holds and their texts, whether install's record says Claude Code is wired,
-    /// and the file chosen, whether it exists and whether the line is there.
+    /// and the file chosen and whether the line is there.
     type Case = (
         &'static str,
         &'static [(&'static str, &'static str)],
         bool,
-        (&'static str, bool, bool),
+        (&'static str, bool),
     );
     let cases: [Case; 7] = [
         (
             "CLAUDE.md only",
             &[("CLAUDE.md", "# Rules\n")],
             false,
-            ("CLAUDE.md", true, false),
+            ("CLAUDE.md", false),
         ),
         (
             "AGENTS.md only",
             &[("AGENTS.md", "# Rules\n")],
             false,
-            ("AGENTS.md", true, false),
+            ("AGENTS.md", false),
         ),
         (
             "both",
             &[("CLAUDE.md", "# Claude\n"), ("AGENTS.md", "# Agents\n")],
             false,
-            ("CLAUDE.md", true, false),
+            ("CLAUDE.md", false),
         ),
-        ("neither", &[], false, ("AGENTS.md", false, false)),
+        ("neither", &[], false, ("AGENTS.md", false)),
         (
             "neither, with Claude Code wired",
             &[],
             true,
-            ("CLAUDE.md", false, false),
+            ("CLAUDE.md", false),
         ),
         (
             "Claude Code wired",
             &[("AGENTS.md", "# Rules\n")],
             true,
-            ("CLAUDE.md", false, false),
+            ("CLAUDE.md", false),
         ),
         (
             "the line there already",
@@ -3235,10 +3235,10 @@ fn setup_adds_the_line_to_claude_md_when_claude_code_is_wired_or_claude_md_exist
                 "# Rules\nRun `npx -y plotkeeper map check` before you hand off.\n",
             )],
             false,
-            ("AGENTS.md", true, true),
+            ("AGENTS.md", true),
         ),
     ];
-    for (name, files, wired, (file, exists, present)) in cases {
+    for (name, files, wired, (file, present)) in cases {
         let bench = bench();
         // Claude Code's own settings name plotkeeper's plugin: plotkeeper never reads them, so they change nothing.
         let home = std::env::home_dir().unwrap();
@@ -3255,17 +3255,13 @@ fn setup_adds_the_line_to_claude_md_when_claude_code_is_wired_or_claude_md_exist
         }
         let setup = bench.drafts.setup(&bench.project()).unwrap();
         assert_eq!(
-            (
-                setup.agent.file.as_str(),
-                setup.agent.exists,
-                setup.agent.present
-            ),
-            (file, exists, present),
+            (setup.agent.file.as_str(), setup.agent.present),
+            (file, present),
             "{name}"
         );
         assert_eq!(setup.agent.preview.trim(), AGENT_LINE, "{name}");
         // No origin, so no GitHub and no CI box.
-        assert_eq!((setup.github, setup.ci.is_none()), (false, true), "{name}");
+        assert!(setup.ci.is_none(), "{name}");
     }
 }
 
@@ -4162,7 +4158,12 @@ fn a_part_of_a_first_map_drifts_once_its_file_changes_and_update_maps_keep_clear
 #[test]
 fn an_update_map_run_writes_only_to_the_map_it_began_on() {
     use studio_server::personal_map::{Which, map_show};
-    for on in [Which::Mine, Which::Team] {
+    // Whether version 0.13.0 began the run: it showed the default branch's map and kept no word of which.
+    for (on, older) in [
+        (Which::Mine, false),
+        (Which::Team, false),
+        (Which::Team, true),
+    ] {
         let other = if on == Which::Mine {
             Which::Team
         } else {
@@ -4199,6 +4200,17 @@ fn an_update_map_run_writes_only_to_the_map_it_began_on() {
         bench.answer("reviewer-b", &judged(&[("b", "supported")]));
         bench.hold("check-b");
         bench.drafts.update_start(&bench.project()).unwrap();
+        if older {
+            let file = bench.file().with_extension("update.json");
+            let mut run: serde_json::Value =
+                serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            run["update"]
+                .as_object_mut()
+                .unwrap()
+                .remove("map")
+                .unwrap();
+            fs::write(file, run.to_string()).unwrap();
+        }
         show(other);
         bench.release("check-b");
         bench.until(|view| view.ready && view.proposals.len() == 1);
@@ -4215,6 +4227,32 @@ fn an_update_map_run_writes_only_to_the_map_it_began_on() {
         let text = studio_server::map::read_shown(&bench.work).source.unwrap();
         assert!(!text.contains("again."), "{on:?}: the other map's text");
     }
+}
+
+#[test]
+fn the_frozen_update_map_run_reads_and_stays_on_its_map() {
+    use studio_server::personal_map::{Which, map_show};
+    let bench = bench();
+    bench.ready();
+    fs::copy(bench.map_file(), bench.root_map()).unwrap();
+    git(&bench.work, &["add", "system-map.json"]);
+    git(&bench.work, &["commit", "-qm", "map"]);
+    let frozen =
+        include_str!("../../understanding/tests/fixtures/stored/map-update-v1/update.json");
+    let mut run: serde_json::Value = serde_json::from_str(frozen).unwrap();
+    run["project"] = bench.project().into();
+    let file = bench.file().with_extension("update.json");
+    fs::write(&file, run.to_string()).unwrap();
+    // Its rewrite waits to be kept, on the team's map, while the Personal one shows.
+    let refused = bench.drafts.update_keep(&bench.project(), "b");
+    let refused = refused.unwrap_err();
+    assert!(refused.contains("for the other map"), "{refused}");
+    // Written again, it keeps every other field as it was.
+    map_show(&bench.project(), Which::Team).unwrap();
+    bench.drafts.update_undo(&bench.project(), "b").unwrap();
+    run["update"]["resolved"] = serde_json::json!(["a", "b"]);
+    let now: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(now, run);
 }
 
 #[test]

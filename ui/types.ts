@@ -801,7 +801,7 @@ export type StoredCatchUp = {
  */
 export type CatchUpDraft = { started: number; stage: CatchUpStage; fixing: number[]; catch_up: StoredCatchUp };
 /** How the write that started at `started` ended: the catch-up it stored, or none (`catch-up-ended`). */
-export type CatchUpEnded = { project: string; part: string; fog: string[]; started: number; stored: StoredCatchUp | null };
+export type CatchUpEnded = { project: string; which: WhichMap; part: string; fog: string[]; started: number; stored: StoredCatchUp | null };
 /** What `part_catch_up` answers: the catch-up, or that its write runs, with what can be read of it so far. */
 export type CatchUpOpened = StoredCatchUp | { writing: true; fog: string[]; draft?: CatchUpDraft };
 /**
@@ -1148,16 +1148,16 @@ export type MapEdit = ScanEdit | { kind: "set-text"; part: string; name?: string
  */
 export type MapEdited = { map: string; from: "checkout" | "default-branch"; created: string[]; reshaped: string[]; pending: number };
 /**
- * One file the agent setup card writes (`SetupFile` in `server/src/map_setup.rs`, #1098): its path from the checkout's root, whether it is
- * there, whether what the box adds is there already (the agent line, or the workflow file), so it writes nothing, and the text it writes.
+ * One file the agent setup card writes (`SetupFile` in `server/src/map_setup.rs`, #1098): its path from the checkout's root,
+ * whether what the box adds is there already (the agent line, or the workflow file), so it writes nothing, and the text it writes.
  */
-export type MapSetupFile = { file: string; exists: boolean; present: boolean; preview: string };
+export type MapSetupFile = { file: string; present: boolean; preview: string };
 /**
- * What sharing the map and setting up its agents would write (`Setup` in `server/src/map_setup.rs`, #1098, #1749): the map's own file, and
- * whether one is there; why a map not shared yet cannot go by a draft PR, null when it can or when it is shared; the agent file, CLAUDE.md when Claude Code is wired (by plotkeeper install's
+ * What sharing the map and setting up its agents would write (`Setup` in `server/src/map_setup.rs`, #1098, #1749): the map's own file;
+ * why a map not shared yet cannot go by a draft PR, null when it can or when it is shared; the agent file, CLAUDE.md when Claude Code is wired (by plotkeeper install's
  * record) or CLAUDE.md exists, else AGENTS.md, to be made when it is not there; the CI workflow, null when `origin` is not on GitHub.
  */
-export type MapSetup = { map: { file: string; exists: boolean }; pr_muted: string | null; agent: MapSetupFile; ci: MapSetupFile | null; github: boolean; tracked: boolean };
+export type MapSetup = { map: string; pr_muted: string | null; agent: MapSetupFile; ci: MapSetupFile | null };
 /** The setup files ticked (`Ticked` in `server/src/map_setup.rs`). */
 export type MapTicked = { agent: boolean; ci: boolean };
 /**
@@ -1212,6 +1212,10 @@ export type Wired = { wired: boolean; blocked: string | null; agents: ConnectedA
 type None = Record<string, never>;
 type Project = { project: string };
 type InPart = { project: string; part: string };
+/** Whose map: the person's own, or their team's. */
+export type WhichMap = "mine" | "team";
+// A command about the map on screen names the one the page shows, and is refused once the project shows the other one.
+type OnMap = { which: WhichMap };
 type InPr = { project: string; number: number };
 type PrTarget = InPr & { landed?: string };
 type Expecting = { expected?: string | null };
@@ -1343,9 +1347,9 @@ export interface Commands {
   map_set_tier: { args: InPart & { tier?: string | null }; reply: UserMap };
   map_set_open: { args: Project & { zone: string; open: boolean }; reply: UserMap };
   map_save_inside: { args: Project & { inside: Record<string, Record<string, [number, number]>> }; reply: UserMap };
-  map_keep_text: { args: InPart; reply: void };
+  map_keep_text: { args: InPart & OnMap; reply: void };
   // `commits`: the ones the part's card listed; only they are cleared.
-  map_know: { args: InPart & { commits: string[] }; reply: UserMap };
+  map_know: { args: InPart & OnMap & { commits: string[] }; reply: UserMap };
   map_refresher: { args: InPart; reply: UserMap };
   map_history: { args: InPart & { cursor?: number | null }; reply: HistoryPage };
   map_at: { args: Project & { commit: string }; reply: HistoricalMap };
@@ -1369,9 +1373,9 @@ export interface Commands {
   map_scan_save: { args: Project & { choices: ScanChoices }; reply: void };
   map_scan_edit: { args: Project & { map: string; edit: ScanEdit }; reply: MapScan };
   law_draft: { args: Project; reply: LawDraft };
-  law_draft_start: { args: InPart; reply: void };
+  law_draft_start: { args: InPart & OnMap; reply: void };
   law_draft_keep: { args: Project & { law: string }; reply: MapPrOpened | null };
-  law_draft_keep_all: { args: Project; reply: MapPrOpened | null };
+  law_draft_keep_all: { args: Project & OnMap; reply: MapPrOpened | null };
   law_draft_edit: { args: Project & { law: string; sentence: string }; reply: void };
   law_draft_drop: { args: Project & { law: string }; reply: void };
   map_draft: { args: Project; reply: MapDraft | null };
@@ -1384,7 +1388,7 @@ export interface Commands {
   map_draft_discard: { args: Project; reply: void };
   map_draft_retry_save: { args: Project; reply: MapDraft };
   // Which map shows for a project with a Personal map and its team's, kept per project.
-  map_show: { args: Project & { which: "mine" | "team" }; reply: void };
+  map_show: { args: Project & { which: WhichMap }; reply: void };
   // The page said that the Personal map moved (`MapState.moved`).
   map_moved_seen: { args: Project; reply: void };
   // Share with the team, by the checkout or by a draft PR, with the setup files ticked; Make it Personal again; and what the user says of a
@@ -1408,15 +1412,15 @@ export interface Commands {
   map_pending_pr: { args: Project; reply: MapPrOpened };
   map_pending_discard: { args: Project; reply: void };
   // Map edits on the shown map (#1099): a checkout map's file rewritten, or a pending edit over the default branch's map.
-  map_edit: { args: Project & { edit: MapEdit }; reply: MapEdited };
-  map_edits_undo: { args: Project; reply: MapEdited };
-  map_edits_discard: { args: Project; reply: void };
-  map_edits_write: { args: Project; reply: MapAccepted };
-  map_edits_pr: { args: Project; reply: MapPrOpened };
+  map_edit: { args: Project & OnMap & { edit: MapEdit }; reply: MapEdited };
+  map_edits_undo: { args: Project & OnMap; reply: MapEdited };
+  map_edits_discard: { args: Project & OnMap; reply: void };
+  map_edits_write: { args: Project & OnMap; reply: MapAccepted };
+  map_edits_pr: { args: Project & OnMap; reply: MapPrOpened };
   // Update map (#1105): its scope, which starts nothing; its run, kept as the Map draft (`map_draft`); Keep, a set text edit through
   // `map_edit`; and Undo, which leaves the map as it is.
   map_update_scope: { args: Project; reply: MapUpdateScope };
-  map_update_start: { args: Project; reply: MapDraft };
+  map_update_start: { args: Project & OnMap; reply: MapDraft };
   map_update_keep: { args: InPart; reply: MapEdited };
   map_update_undo: { args: InPart; reply: void };
   // `press`: the person pressed a button that says what is sent (#1486). Without it, and with `pr_consent` not "on", the reply is the
@@ -1430,14 +1434,15 @@ export interface Commands {
   write_past_story: { args: InPr & { landed: string }; reply: PastStart };
   pr_panel: { args: PrTarget; reply: PrPanel };
   // `older` (#638): "Read the one you have", the stored catch-up of an earlier fog list while it still holds.
-  part_catch_up: { args: InPart & { older?: boolean | null }; reply: CatchUpOpened | null };
-  part_catch_up_done: { args: InPart & { fog: string[] }; reply: void };
+  part_catch_up: { args: InPart & OnMap & { older?: boolean | null }; reply: CatchUpOpened | null };
+  part_catch_up_done: { args: InPart & OnMap & { fog: string[] }; reply: void };
   pr_diff: { args: PrDiffArgs; reply: CommitFiles };
   pre_flight_issues: { args: Project; reply: OpenIssue[] };
-  pre_flight_predict: { args: Project & { issue?: number | null; text?: string | null }; reply: PreFlight };
+  pre_flight_predict: { args: Project & OnMap & { issue?: number | null; text?: string | null }; reply: PreFlight };
   pre_flight_pick: { args: Project & { parts: string[] }; reply: PreFlight };
   pre_flight_clear: { args: Project; reply: null };
-  micro_world_explore: { args: Project & { subject: { kind: "flow"; id: string } | { kind: "figure"; pr: number; chapter: number; step: number } }; reply: Explored };
+  // `which` for a flow; a figure is about the team's map.
+  micro_world_explore: { args: Project & Partial<OnMap> & { subject: { kind: "flow"; id: string } | { kind: "figure"; pr: number; chapter: number; step: number } }; reply: Explored };
   micro_world_page: { args: Project & { key: string }; reply: string };
   brief_chapter_done: { args: PrTarget & { chapter: number; head: string; writtenAt: number }; reply: void };
   brief_since_done: { args: InPr & { head: string }; reply: void };
@@ -1483,7 +1488,8 @@ export interface Commands {
   remove_api_key: { args: { writer: WriterKind } & Expecting; reply: string | null };
   rename: { args: { id: string; name: string }; reply: void };
   run_cancel: { args: { id: string }; reply: void };
-  back_a_law: { args: Project & { law: string; guards?: number | null }; reply: BackLawStarted };
+  // `which` with no `guards`; a PR's law is on the team's map.
+  back_a_law: { args: Project & Partial<OnMap> & { law: string; guards?: number | null }; reply: BackLawStarted };
   law_patch_discard: { args: Project & { id: string }; reply: void };
   law_patch_open: { args: Project & { id: string }; reply: LawPatchOpened };
   new_law: { args: Project & { law: NewLaw; guards?: number | null }; reply: BackLawStarted };

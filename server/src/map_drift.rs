@@ -9,7 +9,7 @@
 //!   check reads (`map_review::still_true_of`), so a change in the checkout drifts nothing until it lands. A part with neither point,
 //!   such as one only in a checkout map, drifts only by an edit or a flag.
 //! - **A Personal map's baseline** (ADR 0006) is the recorded pass alone: no commit holds its text, and a team's part may have the same
-//!   id. Saving a new map records one for each part ([`record_new_map`]); a part read with none gets one by its file's date
+//!   id. Saving a new map records one for each part ([`start_new`]); a part read with none gets one by its file's date
 //!   ([`date_parts`]).
 //! - **Kept** in the data folder, `map-drift/<project>.json`, and for a Personal map `map-drift/<project>.personal.json`: each part's
 //!   last pass, with the paths it checked, and whether an edit marked it since; the flags, each with the text a check supported after it; the supports given before a first flag; and the merged
@@ -123,11 +123,11 @@ static WRITING: Mutex<()> = Mutex::new(());
 
 /// Which map the project that holds `folder` shows, so whose marks are meant.
 pub(crate) fn whose(folder: &str) -> Which {
-    let folder = Path::new(folder);
-    // The team's may be chosen with no team's map there: then the Personal map shows.
-    let mine = crate::personal_map::on_screen(folder)
-        || (crate::personal_map::held(folder).is_some() && crate::map::read_map(folder).personal);
-    if mine { Which::Mine } else { Which::Team }
+    if crate::personal_map::on_screen(Path::new(folder)) {
+        Which::Mine
+    } else {
+        Which::Team
+    }
 }
 
 /// Where the marks of the map `which` of the project that holds `folder` are kept: `map-drift/<main>.json` in the data folder, or
@@ -544,16 +544,8 @@ pub(crate) fn record_passes_of(
     })
 }
 
-/// `map` was just written for `project` as its Personal map: every part's baseline is the default branch's tip, by the pass Update map
-/// records. None without a default branch.
-pub(crate) fn record_new_map(project: &str, map: &str) -> Result<(), String> {
-    let Some(tip) = crate::map::default_commit(Path::new(project)) else {
-        return Ok(());
-    };
-    record_passes(project, &tip, map, &part_ids(map)?)
-}
-
-/// `map`, which no one has worked with yet, takes the place of `project`'s Personal map: its marks start anew, as [`record_new_map`]'s.
+/// `map`, which no one has worked with yet, is `project`'s Personal map now: its marks start anew, and every part's baseline is the default
+/// branch's tip, by the pass Update map records. None without a default branch.
 pub(crate) fn start_new(project: &str, map: &str) -> Result<(), String> {
     update_of(project, Which::Mine, |stored| *stored = Stored::default())?;
     pass_undated(project, map)

@@ -68,7 +68,7 @@ test("the bar's presses act on the project and edits it shows now, and dropped e
   drawEdits(box, stateOf("/w/one", { count: 1 }), () => {});
   drawEdits(box, stateOf("/w/two", { count: 2 }), () => {});
   all(box).find((node) => node.text === "Write to checkout").click();
-  assert.deepEqual(calls.at(-1), ["map_edits_write", { project: "/w/two" }]);
+  assert.deepEqual(calls.at(-1), ["map_edits_write", { project: "/w/two", which: "team" }]);
   // Every edit dropped as the default branch moved: the notes still show, with Discard to clear them.
   const dropped = stateOf("/w/three", { count: 0, notes: ["Renaming core to Engine no longer applies: no part core"] });
   drawEdits(box, dropped, () => {});
@@ -100,7 +100,7 @@ test("Discard deletes the edits of the project the bar showed when it was presse
     drawEdits(box, stateOf("/w/two"), () => {});
     form.onsubmit({ submitter: { value: "confirm" } });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.deepEqual(calls.at(-1), ["map_edits_discard", { project: "/w/one" }]);
+    assert.deepEqual(calls.at(-1), ["map_edits_discard", { project: "/w/one", which: "team" }]);
   } finally {
     document.getElementById = was;
   }

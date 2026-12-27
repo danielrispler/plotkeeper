@@ -16,7 +16,7 @@
 // reader (`catch-up-draft`) that never moves on by itself, each with a mark of where its check stands, and `Stream` holds what he has read.
 
 import { failure, hint, invoke, keyed, listen, messageOf, pressable, sayAction, svg, text, watchConnection } from "./dom.js";
-import { currentMap, nameIn, onDraw, registerLayer, setBrief, type MapView } from "./map.js";
+import { currentMap, nameIn, onDraw, registerLayer, setBrief, shownWhich, type MapView } from "./map.js";
 import { saysWriting } from "./pr-panel-model.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
 import { unsaved } from "./toast.js";
@@ -34,8 +34,8 @@ import { copyButton, type Prompt } from "./copy-button.js";
 import { type Bar, explainsBack, storyBar } from "./story-bar.js";
 import { agentPrompt, alsoAt, diffArgs, type AlsoRow, awaitedWrite, citeDrawer, figureMax, figureShapes, figureSize, latestReplies, latestRequest, partialFactsLines, prTarget, RATIFY_ALONE, riskLine, storySteps, type Shape, stepCode, unconfirmed, unconfirmedReasons } from "./map-brief-model.js";
 import { awaitedCatchUp, endWords, finishStream, fogListLines, growStream, markWords, sawStep, stageLabel, streamLine, streamOf, type Stream, takeBetter } from "./map-catch-up.js";
-import { effectiveTier, commitDrawer, own } from "./map-model.js";
-import type { BriefFigure, BriefStep, BriefView, CatchUpDraft, CatchUpEnded, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase, StoredCatchUp } from "./types.js";
+import { effectiveTier, commitDrawer, own, whichMap } from "./map-model.js";
+import type { BriefFigure, BriefStep, BriefView, CatchUpDraft, CatchUpEnded, CatchUpOffer, CommitFiles, MapDiff, MapReview, PrBrief, RatifyRow, ReadyPr, StaleBase, StoredCatchUp, WhichMap } from "./types.js";
 import { BRIEF, explained, explainLine, explanationsOn, explainToggle, onExplanations, pressToggle, RATIFY, stepLine } from "./explanations.js";
 import { briefOpen, catchUpId, clearPlaying, decidedStillTrue, endCounts, mapReview, nextToCome, panel, player, playingBrief, playingCatchUp, prOf, ratifyRows, readingRatify, setPlaying, setReview, steps, stopWatching, streamNow, streams, watchLast } from "./map-brief-player.js";
 import { aim, light, reduced, stopLight, unlight } from "./map-brief-light.js";
@@ -155,7 +155,7 @@ function stepPrompt(view: MapView, step: BriefStep, pr: number): Prompt {
 // when it lands (`map-landed` draws the map again), unless another open or a close came since.
 const latest = latestRequest();
 let awaiting: { project: string; number: number; chapter: number; full: boolean; wanted: () => boolean } | null = null;
-let awaitingCatchUp: { project: string; part: string; fog: string[]; wanted: () => boolean } | null = null;
+let awaitingCatchUp: { project: string; which: WhichMap; part: string; fog: string[]; wanted: () => boolean } | null = null;
 
 // The open sequence a brief and a part catch-up share: this open supersedes any waiting one, an answer that takes a moment shows the
 // waiting card (`slowly`), and a failure is reported only while this open is still wanted. Null: a later open, or a close, came since.
@@ -280,9 +280,11 @@ async function playBrief(view: MapView, project: string, number: number, chapter
 export async function openCatchUpOf(project: string, part: string, older = false) {
   // The card says which call of the write runs (#450), as the map's last state has it.
   const writing = () => stageOf(own(currentMap()?.state.catch_ups, part));
+  // The part is of the map on screen now, whichever shows once the answer comes.
+  const which = shownWhich();
   hearDrafts();
   const asked = await ask(
-    () => invoke("part_catch_up", older ? { project, part, older } : { project, part }),
+    () => invoke("part_catch_up", { project, which, part, ...(older ? { older } : {}) }),
     // A catch-up has no tray row for the wait to mark.
     () => showWriting(null, writing(), CATCH_UP_WAIT),
     (e) => unsaved("part_catch_up", `Catch up did not open: ${messageOf(e)}`)(e),
@@ -290,28 +292,28 @@ export async function openCatchUpOf(project: string, part: string, older = false
   if (!asked) return;
   const { got, wanted } = asked;
   if (got && "writing" in got) {
-    if (got.draft) return openDraft(project, got.draft);
-    awaitingCatchUp = { project, part, fog: got.fog, wanted };
+    if (got.draft) return openDraft(project, which, got.draft);
+    awaitingCatchUp = { project, which, part, fog: got.fog, wanted };
     showWriting(null, writing(), CATCH_UP_WAIT);
     return;
   }
   if (!briefOpen()) hideWriting();
   if (!got) return;
-  const id = catchUpId(project, part, got.fog);
+  const id = catchUpId(project, which, part, got.fog);
   const stream = streams.get(id);
   if (stream?.state === "writing") finishStream(stream, got);
   // The write he read stopped: this is another's story, read from its start.
   else if (stream?.state === "stopped") forgetStream(project, id);
-  playCatchUp(project, got);
+  playCatchUp(project, which, got);
 }
 
 // Plays a catch-up, stored or still being written. One he began to read while it was written goes on with the words he read.
-function playCatchUp(project: string, got: StoredCatchUp) {
+function playCatchUp(project: string, which: WhichMap, got: StoredCatchUp) {
   const { part } = got;
   const view = currentMap();
   if (!view || view.project !== project) return;
   // A catch-up rewritten for a new fog list is another story, with a number of its own, so it starts at its first step.
-  const id = catchUpId(project, part, got.fog);
+  const id = catchUpId(project, which, part, got.fog);
   const stream = streams.get(id);
   if (stream) got = { ...got, brief: withSteps(got.brief, stream) };
   // The reader plays it as a single story; there is nothing to ratify.
@@ -320,7 +322,7 @@ function playCatchUp(project: string, got: StoredCatchUp) {
     logStop("catch-up-opened", project);
     if (own(view.state.stale, part)) logStop("stale-entered", project);
   };
-  play(view, [brief, { part, fog: got.fog, summary: got.summary }, []], opened, { project, pr: id, chapter: 0 });
+  play(view, [brief, { which, part, fog: got.fog, summary: got.summary }, []], opened, { project, pr: id, chapter: 0 });
 }
 // The stream's own list, so a step that comes is in what plays.
 const withSteps = (brief: PrBrief, stream: Stream): PrBrief => ({ ...brief, chapters: brief.chapters.map((chapter) => ({ ...chapter, steps: stream.steps })) });
@@ -330,16 +332,16 @@ const forgetStream = (project: string, id: number) => {
   streams.delete(id);
   player.forget(project, id);
 };
-function openDraft(project: string, draft: CatchUpDraft) {
+function openDraft(project: string, which: WhichMap, draft: CatchUpDraft) {
   const { part, fog } = draft.catch_up;
-  const id = catchUpId(project, part, fog);
+  const id = catchUpId(project, which, part, fog);
   const kept = streams.get(id);
   if (kept?.started !== draft.started) {
     forgetStream(project, id);
     streams.set(id, streamOf(draft));
   } else if (kept.state !== "complete") growStream(kept, draft);
   if (!briefOpen()) hideWriting();
-  playCatchUp(project, draft.catch_up);
+  playCatchUp(project, which, draft.catch_up);
   // The write may have ended while the answer to the press was on its way.
   const end = ends.get(id);
   if (end) endStream(end);
@@ -350,9 +352,9 @@ let hearingDrafts = false;
 function hearDrafts() {
   if (hearingDrafts) return;
   hearingDrafts = true;
-  listen<{ project: string; draft: CatchUpDraft }>("catch-up-draft", ({ project, draft }) => {
+  listen<{ project: string; which: WhichMap; draft: CatchUpDraft }>("catch-up-draft", ({ project, which, draft }) => {
     const { part, fog } = draft.catch_up;
-    const id = catchUpId(project, part, fog);
+    const id = catchUpId(project, which, part, fog);
     const stream = streams.get(id);
     if (stream?.started === draft.started) {
       const waited = nextToCome();
@@ -362,13 +364,13 @@ function hearDrafts() {
     }
     // Another write of the same list runs, so the one he read has ended.
     if (stream?.state === "writing") stopStream(stream);
-    if (awaitingCatchUp?.project === project && awaitingCatchUp.part === part && awaitingCatchUp.fog.join() === fog.join() && awaitingCatchUp.wanted()) {
+    if (awaitingCatchUp?.project === project && awaitingCatchUp.which === which && awaitingCatchUp.part === part && awaitingCatchUp.fog.join() === fog.join() && awaitingCatchUp.wanted()) {
       awaitingCatchUp = null;
-      openDraft(project, draft);
+      openDraft(project, which, draft);
     }
   });
   listen<CatchUpEnded>("catch-up-ended", (end) => {
-    ends.set(catchUpId(end.project, end.part, end.fog), end);
+    ends.set(catchUpId(end.project, end.which, end.part, end.fog), end);
     endStream(end);
   });
   // An end sent while the connection was down is never heard. The write's next draft goes on with the story; "Try again" opens the stored one.
@@ -379,8 +381,8 @@ function hearDrafts() {
 }
 /** How the last write of each fog list ended. */
 const ends = new Map<number, CatchUpEnded>();
-function endStream({ project, part, fog, started, stored }: CatchUpEnded) {
-  const id = catchUpId(project, part, fog);
+function endStream({ project, which, part, fog, started, stored }: CatchUpEnded) {
+  const id = catchUpId(project, which, part, fog);
   const stream = streams.get(id);
   if (stream?.started !== started || stream.state === "complete") return;
   if (!stored) return stopStream(stream);
@@ -401,7 +403,7 @@ onDraw(() => {
 });
 onDraw((view) => {
   if (!awaitingCatchUp || view.scrub) return;
-  if (!awaitingCatchUp.wanted() || view.project !== awaitingCatchUp.project) {
+  if (!awaitingCatchUp.wanted() || view.project !== awaitingCatchUp.project || whichMap(view.state) !== awaitingCatchUp.which) {
     awaitingCatchUp = null;
     if (!briefOpen()) hideWriting();
     return;

@@ -318,10 +318,13 @@ struct Update {
 }
 
 impl Draft {
-    /// The map an Update map run is about.
+    /// The map an Update map run is about. Version 0.13.0 kept no word of it, and ran on the default branch's map whenever there was one.
     fn on(&self) -> Which {
-        let mark = self.update.as_ref().and_then(|update| update.map);
-        crate::personal_map::marked(Path::new(&self.project), mark)
+        let root = Path::new(&self.project);
+        let teams = |update: &Update| crate::history::map_text(root, &update.tip).is_some();
+        let mark = (self.update.as_ref())
+            .and_then(|update| (update.map).or_else(|| teams(update).then_some(Which::Team)));
+        crate::personal_map::marked(root, mark)
     }
 }
 
@@ -687,13 +690,17 @@ impl MapDrafts {
         let shown = crate::map::read_map(root);
         let path = (shown.file)
             .filter(|path| shown.source.as_deref() == Some(source) && !path.is_symlink())
-            .ok_or("The checkout map changed. Open it again before starting over.")?;
+            .ok_or("Your map changed. Open it again before starting over.")?;
         if self.has_draft(&main) {
             return Err("Stop the current run first".into());
         }
         if crate::personal_map::backs_up(root, &path) {
-            crate::personal_map::set_aside(&crate::personal_map::backup_file(&self.file(&main)))?;
+            // The backup may be of the map this one replaced.
+            let map = crate::map_edits::checkout_text(&path)?;
+            let backup = crate::personal_map::backup_file(&self.file(&main));
+            crate::personal_map::set_aside(&backup, &map)?;
         }
+        crate::personal_map::keep_left(root, &path)?;
         fs::remove_file(path).map_err(|e| format!("Could not remove system-map.json: {e}"))?;
         self.saved
             .lock()
@@ -744,7 +751,8 @@ impl MapDrafts {
         let root = Path::new(&main);
         let mut found = crate::map_setup::setup(root, &self.config.install)?;
         let shown = crate::map::read_map(root);
-        if shown.personal || shown.from == Some(crate::map::ReadFrom::Checkout) && !found.tracked {
+        let on_disk = shown.from == Some(crate::map::ReadFrom::Checkout);
+        if shown.personal || on_disk && !crate::personal_map::tracked(root) {
             found.pr_muted = self.pr_muted(&main, Instead::Share);
         }
         Ok(found)
@@ -2019,8 +2027,9 @@ impl MapDrafts {
             }
         }
         crate::personal_map::backup(&crate::personal_map::backup_file(&self.file(main)), &map)?;
+        // What an earlier map left goes, as for one taken in.
+        crate::map_drift::start_new(main, &map)?;
         crate::map_drift::record_build(main, build_marks(draft, &view))?;
-        crate::map_drift::record_new_map(main, &map)?;
         // Ready may finish with no page open. Publish both levels together,
         // only after the checkout is verified and before retiring the draft.
         if let Some(layout) = &draft.layout {
@@ -2299,13 +2308,21 @@ impl MapDrafts {
             let _checkout = crate::map_edits::lock();
             // plotkeeper wrote it, so it is no map to ask about.
             crate::personal_map::answer(&main, found.map.as_bytes())?;
-            write_checkout(
+            let mut revealed = None;
+            let accepted = write_checkout(
                 &crate::personal_map::team_file(Path::new(&main)),
                 &found.map,
                 replace,
                 &Disk,
-                || Ok(()),
-            )?
+                || {
+                    revealed = Some(crate::personal_map::unhide(Path::new(&main))?);
+                    Ok(())
+                },
+            )?;
+            if let Some(revealed) = revealed {
+                revealed.stays();
+            }
+            accepted
         };
         if matches!(accepted, Accepted::Replace { .. }) {
             return Ok(accepted);
@@ -3388,6 +3405,7 @@ fn write_checkout(
     }
     // A rename: what is at the path is replaced, never written through.
     let temp = temp()?;
+    before_publish()?;
     temp.persist(path)
         .map_err(|e| format!("system-map.json could not be written: {}", e.error))?;
     Ok(written())

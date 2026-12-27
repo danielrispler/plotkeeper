@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft, MapScan, Runs } from "./types.js";
+import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft, MapScan, Runs, WhichMap } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -349,7 +349,7 @@ export const checkAgentMap = checkWith(`map check --map ${agentMapFile}`);
 // The file is in the main checkout alone, so a prompt gives its path: an agent can be at work in a linked worktree.
 const agentPlace = (main: string) =>
   `\`${agentMapFile}\` in this repository's main checkout, \`${main}\`. Work in that folder, also when your session is in a linked worktree: every path here starts there.`;
-const takenIn = "plotkeeper takes the map in by itself once your turn ends.";
+export const takenIn = "plotkeeper takes the map in by itself once your turn ends.";
 
 /** The first prompt of "Draft a map", for a project with no `system-map.json` on its default branch, whose main checkout is `main`. */
 export const draftPrompt = (main: string) =>
@@ -602,6 +602,9 @@ export function ciLine(ci: Ci | null): string {
     default: return "CI on main has not been read";
   }
 }
+
+/** Which of a project's maps `state` holds, as a command about the map on screen names it. */
+export const whichMap = (state: Pick<MapState, "personal"> | null): WhichMap => (state?.personal ? "mine" : "team");
 
 /** The parts a broken law marks: only when the run failed in a test that backs a law. */
 export const brokenParts = (ci: Ci | null): Set<string> => new Set(ci?.status === "broken" ? ci.parts : []);

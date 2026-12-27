@@ -212,8 +212,8 @@ fn start(home: &std::path::Path, windows: bool) -> ExitCode {
     }
 }
 
-/// `map check`'s arguments with the repository's Personal map as `--map` when there is one (#1744), so the check reads the map
-/// `personal_map::file` names from any worktree. `--commit`, `--base` and `--map` keep their own map: commits and a file given.
+/// `map check`'s arguments with the repository's Personal map as `--map` when that is the one the user sees (#1744), or the only one in the checkout, so the check reads it
+/// from any worktree, and says so. `--commit`, `--base` and `--map` keep their own map: commits and a file given.
 fn checked_map(mut args: Vec<String>) -> Vec<String> {
     if args
         .iter()
@@ -227,7 +227,14 @@ fn checked_map(mut args: Vec<String>) -> Vec<String> {
         .and_then(|i| args.get(i + 1))
         .map_or(".", String::as_str);
     let root = Path::new(root);
-    if let Some(file) = personal_map_of(root) {
+    // A checkout without the team's map has no other one to check.
+    if (personal_map::on_screen(root) || !root.join(system_map::MAP_FILE).exists())
+        && let Some(file) = personal_map_of(root)
+    {
+        eprintln!(
+            "plotkeeper map: checked your Personal map, {}",
+            file.display()
+        );
         args.extend(["--map".into(), file.to_string_lossy().into_owned()]);
     }
     args
@@ -328,8 +335,6 @@ fn disconnect(home: &Path, names: &[&str]) -> Result<(), String> {
         let failed = uninstall_diffs(home, &mut maps);
         // Last, so the maps that stay are what uninstall ends with (#1744).
         for (file, project) in maps {
-            // Git names its folder with `/` on Windows too.
-            let file: std::path::PathBuf = file.components().collect();
             println!("Your map of {project} stays: {}", file.display());
         }
         failed

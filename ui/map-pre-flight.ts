@@ -6,7 +6,7 @@
 // A brief of a PR that closes the pre-flighted issue, or a ticket under it, carries `expectedLine` (`map-brief.ts`).
 
 import { drawWithStatus, element, failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
-import { currentMap, onDraw, onPlate, onZone, registerLayer, reloadMap, shownProject, type LoadedMap } from "./map.js";
+import { currentMap, onDraw, onPlate, onZone, registerLayer, reloadMap, shownProject, shownWhich, type LoadedMap } from "./map.js";
 import { own } from "./map-model.js";
 import { staleWords } from "./refresher.js";
 import { logStop } from "./stop-rules.js";
@@ -239,7 +239,7 @@ const acts: PreFlightActs = {
     const project = shownProject();
     if (project === null) return;
     show({ kind: "predicting" });
-    void settle(invoke("pre_flight_predict", { project, issue, text: issue === null ? words : null }).then((pre) => framed(pre, project))).then((next) => {
+    void settle(invoke("pre_flight_predict", { project, which: shownWhich(), issue, text: issue === null ? words : null }).then((pre) => framed(pre, project))).then((next) => {
       if (phase?.kind === "predicting" && shownProject() === project) show(next);
     });
   },

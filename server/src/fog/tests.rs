@@ -378,7 +378,7 @@ fn card(rig: &Rig, part: &str) -> Vec<String> {
 /// Mark as caught up on `part` with the commits its card listed.
 fn know(rig: &Rig, part: &str, listed: &[String]) {
     let listed = listed.iter().cloned().collect();
-    clear_commits(&rig.file(), &rig.main, &listed, &rig.set(&[part])).unwrap();
+    clear_commits(&rig.file(), &rig.main, None, &listed, &rig.set(&[part])).unwrap();
 }
 
 #[test]
@@ -628,7 +628,14 @@ fn clearing_a_set_of_commits_from_a_set_of_parts_leaves_the_rest() {
     rig.commit(&[("a/x", "3"), ("b/x", "3")]);
     rig.fog();
     let commits: HashSet<String> = [first.clone()].into();
-    clear_commits(&rig.file(), &rig.main, &commits, &rig.set(&["a", "c"])).unwrap();
+    clear_commits(
+        &rig.file(),
+        &rig.main,
+        None,
+        &commits,
+        &rig.set(&["a", "c"]),
+    )
+    .unwrap();
     let raw = rig.raw();
     assert_eq!(raw.parts["a"].len(), 1, "only that commit left a");
     assert_ne!(raw.parts["a"][0].commit, first);
@@ -936,8 +943,14 @@ fn catching_up_clears_only_the_paths_the_part_owns_in_what_it_covered() {
     rig.commit(&[("a/x", "3")]);
     let later = rig.head();
     rig.fog_on(BASE);
-    crate::part_catch_ups::complete(&rig.file(), &rig.main, "a", std::slice::from_ref(&covered))
-        .unwrap();
+    crate::part_catch_ups::complete(
+        &rig.file(),
+        &rig.main,
+        None,
+        "a",
+        std::slice::from_ref(&covered),
+    )
+    .unwrap();
     let unread = unread(&read_user(&rig.file(), &rig.main), BASE);
     let commits = |part: &str| -> Vec<String> {
         unread[part]

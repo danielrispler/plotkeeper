@@ -1,6 +1,6 @@
 import { availability, failure, held, hint, invoke, isUnavailable, keyed, messageOf, newest, patch, pressable, text } from "./dom.js";
 import { openingWords } from "./map-draft.js";
-import { counted, type MapDoc } from "./map-model.js";
+import { counted, whichMap, type MapDoc } from "./map-model.js";
 import { showOpenedPr } from "./toast.js";
 import { estimateLine } from "./run-cost.js";
 import type { DraftedLaw, LawDraft, LawFill, MapState } from "./types.js";
@@ -21,6 +21,10 @@ const keepWords = (opensPr: boolean): Record<"one" | "all" | "keeping", [label: 
 
 /** Which map a page's Law draft is of: another one has laws of its own, and keeping one there can do something else. */
 export const lawMap = ({ from, personal }: Pick<MapState, "from" | "personal">) => `${from} ${personal}`;
+
+/** The map on screen, as its laws' surfaces keep it: its project, its `lawMap`, and which one a command names. */
+export const lawsOf = (state: Pick<MapState, "project" | "from" | "personal">) => ({ project: state.project, map: lawMap(state), which: whichMap(state) });
+type LawsOf = ReturnType<typeof lawsOf>;
 
 function liveNote(tag: "p" | "span" | "div", className: string) {
   const note = text(tag, "", className);
@@ -67,7 +71,7 @@ function updateRows(
   return rows.values();
 }
 
-export function partLawDraft(project: string, map: string, part: string) {
+export function partLawDraft({ project, map, which }: LawsOf, part: string) {
   const node = text("div", "", "sheet-law-draft");
   const actions = text("div", "", "law-draft-actions");
   const [unchecked, laws] = lawList("drafted-laws");
@@ -85,7 +89,7 @@ export function partLawDraft(project: string, map: string, part: string) {
     busy = true;
     refusalNote.replaceChildren();
     draw();
-    void invoke("law_draft_start", { project, part }).then(refresh, (error) => {
+    void invoke("law_draft_start", { project, which, part }).then(refresh, (error) => {
       refusalNote.textContent = messageOf(error);
     }).finally(() => {
       busy = false;
@@ -189,7 +193,14 @@ function paintKeepAll(button: HTMLElement, opensPr: boolean, keeping: boolean) {
   availability(button, all[1], keeping ? during[1] : null);
 }
 
-export function mapLawDraft(panel: HTMLElement, project: string, map: string, doc: LoadedDoc) {
+// After a draw the focus stays in the panel, on what replaced its button, or goes to the map once the panel is empty.
+function keepLawFocus(panel: HTMLElement, groups: HTMLElement, keep: HTMLElement, focused: Element | null) {
+  if (!panel.hidden && panel.contains(focused) && !(keep.hidden && keep.contains(focused))) return;
+  const next = (!panel.hidden && groups.querySelector<HTMLElement>("button")) || document.getElementById("fit-map-button");
+  next?.focus();
+}
+
+function mapLawDraft(panel: HTMLElement, { project, map, which }: LawsOf, doc: LoadedDoc) {
   const title = text("h2", "Law draft", "map-update-title");
   title.id = "map-law-draft-title";
   const progress = text("progress", "", "law-draft-progress");
@@ -203,7 +214,7 @@ export function mapLawDraft(panel: HTMLElement, project: string, map: string, do
     keeping = true;
     note.replaceChildren();
     draw();
-    void invoke("law_draft_keep_all", { project }).then(showOpenedPr).then(refresh, (error) => {
+    void invoke("law_draft_keep_all", { project, which }).then(showOpenedPr).then(refresh, (error) => {
       note.textContent = messageOf(error);
     }).finally(() => {
       keeping = false;
@@ -225,10 +236,7 @@ export function mapLawDraft(panel: HTMLElement, project: string, map: string, do
     paintKeepAll(keep.button, !!draft?.opens_pr, keeping);
     updateRows(rows, unchecked, laws, !!draft?.opens_pr, project, refresh);
     patch(groups, lawDraftGroups(doc, laws, rows, names));
-    if (focusInside && (panel.hidden || !panel.contains(focused) || keep.node.hidden && keep.node.contains(focused))) {
-      const next = (!panel.hidden && groups.querySelector<HTMLElement>("button")) || document.getElementById("fit-map-button");
-      next?.focus();
-    }
+    if (focusInside) keepLawFocus(panel, groups, keep.node, focused);
   }
 
   async function refresh() {
@@ -238,15 +246,45 @@ export function mapLawDraft(panel: HTMLElement, project: string, map: string, do
     draw();
   }
 
-  panel.replaceChildren(title, progress, count, status, unchecked, groups, keep.node);
-  void refresh();
   return {
     project, map, refresh,
+    busy: () => keeping || [...rows.values()].some((row) => row.busy()),
+    open() {
+      panel.replaceChildren(title, progress, count, status, unchecked, groups, keep.node);
+      void refresh();
+    },
     show(next: typeof doc) {
       doc = next;
       draw();
     },
   };
+}
+
+// The Law draft of the map on screen, and those left with a press on its way: why it was refused shows once their map is back.
+let onMap: ReturnType<typeof mapLawDraft> | null = null;
+const leftPressing = new Set<ReturnType<typeof mapLawDraft>>();
+
+/** Draws the Law draft of `state`'s map into `panel`, or empties it with none. */
+export function drawMapLaws(panel: HTMLElement, state: MapState | null, doc: LoadedDoc | null) {
+  const of = state && lawsOf(state);
+  if (onMap && (onMap.project !== of?.project || onMap.map !== of.map)) {
+    if (onMap.busy()) leftPressing.add(onMap);
+    onMap = null;
+    panel.hidden = true;
+    panel.replaceChildren();
+  }
+  if (!of || !doc) return;
+  if (!onMap) {
+    onMap = [...leftPressing].find((left) => left.project === of.project && left.map === of.map) ?? mapLawDraft(panel, of, doc);
+    leftPressing.delete(onMap);
+    onMap.open();
+  }
+  onMap.show(doc);
+}
+
+/** Reads the open Law draft again once `project`'s map or laws changed. */
+export function refreshMapLaws(project: string) {
+  if (onMap?.project === project) void onMap.refresh();
 }
 
 function lawEvidence(law: DraftedLaw): HTMLElement[] {

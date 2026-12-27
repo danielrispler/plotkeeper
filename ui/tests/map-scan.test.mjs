@@ -54,7 +54,7 @@ const failed = ["A change did not apply. Open Adjust parts to see why.", "button
 /** @type {[string, Parameters<typeof draw>[0], string[], string[] | null][]} */
 const cases = [
   ["the free map", {}, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s", alone], null],
-  ["without Claude Code", { scan: { run_unavailable: noClaude } }, ["button: Use your own agent", noClaude], null],
+  ["without Claude Code", { scan: { run_unavailable: noClaude } }, ["button: Use your own agent", noClaude, alone], null],
   ["a map set aside by Start over", { state: { backup: "set-aside" } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s", alone], null],
   ["a zone the last edit took away, which Adjust parts says", { scan: { dissolved: [{ name: "Lib", left: 1 }] } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s", alone], null],
   ["a lost map with a copy", { state: { backup: "available" } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s", alone],
@@ -62,7 +62,7 @@ const cases = [
   ["no part, and folders it did not know", { scan: { ...none, unrecognised: [{ folder: "lib/", extension: "xyz", count: 2 }] } }, ["button: Explain my map", "No parts yet"],
     ["No map yet", "The scan found no code it recognises: lib/ holds 2 .xyz files", "button: Make parts from these folders"]],
   ["no part and nothing seen", { scan: none }, ["button: Explain my map", "No parts yet"], ["No map yet", "The scan found no code to propose parts from"]],
-  ["no part, without Claude Code", { scan: { ...none, run_unavailable: noClaude } }, ["button: Use your own agent", noClaude], ["No map yet", "The scan found no code to propose parts from"]],
+  ["no part, without Claude Code", { scan: { ...none, run_unavailable: noClaude } }, ["button: Use your own agent", noClaude, alone], ["No map yet", "The scan found no code to propose parts from"]],
   ["a change that failed", { acts: { note: "tests/ has no part" } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s", alone], failed],
   ["a start that failed", { acts: { refused: refusal } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s", alone], [`It did not start: ${refusal}`]],
   ["all of it at once", { state: { backup: "available" }, scan: none, acts: { refused: refusal, note: "tests/ has no part" } }, ["button: Explain my map", "No parts yet"],

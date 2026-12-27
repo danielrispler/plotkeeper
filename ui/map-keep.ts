@@ -39,7 +39,9 @@ export function startShare(current: () => string | null, changed: (project: stri
     const project = current();
     if (project === null) return;
     menu.hidePopover();
-    const lost = "system-map.json leaves your project’s files and becomes your Personal map again. The agent file's line and the workflow, if they were written, stay: they are yours to undo.";
+    const lost = element("map-unshare").dataset.closed === "true"
+      ? "The map of your closed PR becomes your Personal map again. No file of your project changes."
+      : "system-map.json leaves your project’s files and becomes your Personal map again. The agent file's line and the workflow, if they were written, stay: they are yours to undo.";
     if (!(await confirmed({ heading: "Make it Personal again?", lost, verb: "Make it Personal" }))) return;
     if (project !== current() || unsharing.has(project)) return;
     unsharing.add(project);
@@ -54,6 +56,16 @@ export function startShare(current: () => string | null, changed: (project: stri
   });
   element("share-write").addEventListener("click", () => press(false));
   element("share-pr").addEventListener("click", () => press(true));
+}
+
+/** What Start over says it does to the map on screen: which one goes, and what shows after it. */
+export function startOverWords({ personal, other_map: other }: Pick<MapState, "personal" | "other_map">) {
+  const map = personal ? "your Personal map" : "system-map.json from your checkout";
+  const [verb, then] = other === "team" ? ["show", "your team's map"] : other === "mine" ? ["show", "your Personal map"] : ["return", "to the scan"];
+  return {
+    hover: `Remove ${map} and ${verb} ${then}`,
+    lost: `This removes ${map} and ${verb}s ${then}. ${personal ? "Your scan choices and a copy of the map are kept." : "Your scan choices and any backup are kept."}`,
+  };
 }
 
 /**
@@ -77,6 +89,7 @@ export function drawShare(loaded: MapState | null, live: boolean) {
   share.textContent = shared ? "Agent instructions and CI…" : "Share with the team…";
   share.dataset.personal = String(personal);
   // What `map_unshare` takes: a map at the root in no commit, or the copy of a closed PR, with no other Personal map beside it.
+  back.dataset.closed = String(from === "pending-pr");
   back.hidden = personal || other === "mine" || !(from === "pending-pr" ? pending?.closed : committed === false);
 }
 
@@ -132,7 +145,7 @@ function fill(mine: Opening, found: MapSetup) {
   const rows: HTMLElement[] = [];
   if (mine.form !== "shared") {
     const map = text("li", "", "share-file");
-    map.append(path(found.map.file), text("p", mine.form === "root" ? "Your map, in your checkout already" : "Your map, as it is now", "share-words"));
+    map.append(path(found.map), text("p", mine.form === "root" ? "Your map, in your checkout already" : "Your map, as it is now", "share-words"));
     rows.push(map);
   }
   const [agent, agentBox] = ticked(found.agent, "share-agent");

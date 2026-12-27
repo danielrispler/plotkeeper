@@ -1,58 +1,27 @@
 //! The map the user's own agent writes becomes their Personal map (spec #1713, decision 5), through the page's commands and a session's
 //! turn end, on a real temporary repository.
 mod broken_checkout;
+mod common;
 mod isolated_home;
 use broken_checkout::Broken;
+use common::{NoPage, Told, map_named, open_app, write};
 use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 use studio_server::{
-    App, Sink,
+    App,
     api::{self, Failure},
     map_draft::{Config, MapDrafts},
 };
 use studio_test_support::git;
-use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
-
-struct NoEffects;
-
-impl Effects for NoEffects {
-    fn list(&self) {}
-    fn name(&self, _: &str, _: &str) {}
-    fn log(&self, _: String) {}
-}
-
-struct NoPage;
-
-impl api::Page for NoPage {
-    fn focus(&self, _: bool) {}
-}
-
-/// How often the page was told to read the map again.
-#[derive(Default)]
-struct Told(Mutex<usize>);
-
-impl Sink for Told {
-    fn emit(&self, name: &str, _: Value) {
-        if name == "map-landed" {
-            *self.0.lock().unwrap() += 1;
-        }
-    }
-    fn focused(&self) -> bool {
-        false
-    }
-    fn replayed(&self) {}
-}
 
 /// A map whose one part, which owns `app/`, is named `name`. It passes the check.
 fn named(name: &str) -> String {
-    json!({"version":2,"actors":[],"links":[],"flows":[],"laws":[],"ignored":[".gitignore"],
-        "parts":[{"id":"app","name":name,"caption":"App","purpose":"Runs.","paths":["app/"],"tier":"core","holds":[]}]})
-    .to_string()
+    map_named(name, &json!({"ignored": [".gitignore"]})).to_string()
 }
 
 struct Bench {
@@ -88,23 +57,13 @@ fn bench() -> Bench {
 
 /// plotkeeper as a start over the data folder `data` makes it; `broken`: its writes of a map break there.
 fn open(data: &Path, broken: Option<Broken>) -> (Arc<App>, Arc<Told>) {
-    let log = data.join("events.jsonl");
-    let cards = Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap()));
-    let notes = Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap()));
-    let writer = Arc::new(FakeWriter);
-    let mut app = App::open_with(&log, cards, notes, writer, Arc::new(NoEffects)).unwrap();
+    let mut app = open_app(data);
     let told = Arc::new(Told::default());
     app.events.set(told.clone());
     if let Some(broken) = broken {
         app.drafts = MapDrafts::with_checkout(Config::in_data(data), &app.runner, Box::new(broken));
     }
     (Arc::new(app), told)
-}
-
-/// `text` in the file at `path`, its folder made.
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }
 
 /// `path` was last written a minute ago, so nobody is writing it.
@@ -471,7 +430,7 @@ fn a_folder_that_is_not_plotkeepers_alone_is_neither_written_nor_removed() {
         assert_eq!(state["source"], named("Mine"), "{what}");
         // The user sees why a map their agent wrote waits; another program's folder is no business of the page.
         let problems = &state["import"]["problems"];
-        if *what == "a third file" {
+        if ["a third file", "tracked"].contains(what) {
             assert!(
                 problems[0].as_str().unwrap().contains(says),
                 "{what}: {problems}"
@@ -481,7 +440,178 @@ fn a_folder_that_is_not_plotkeepers_alone_is_neither_written_nor_removed() {
         }
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(files(b.root()), before, "{what}");
+        if *what == "tracked" {
+            // What the line says to run lets it in.
+            let line = problems[0].as_str().unwrap();
+            let unstage = quoted(line)[0].strip_prefix("git ").unwrap();
+            git(b.root(), &unstage.split(' ').collect::<Vec<_>>());
+            assert_eq!(b.state()["source"], named("Agent"), "{what}");
+            assert_eq!(git(b.root(), &["status", "--porcelain"]), "", "{what}");
+        }
     }
+}
+
+#[test]
+fn a_map_changed_after_its_copy_was_made_is_not_replaced_until_the_agent_brings_that_in() {
+    let named_by_hand = |b: &Bench, name: &str| {
+        let edit = json!({ "edit": { "kind": "rename", "part": "app", "name": name } });
+        b.call("map_edit", edit).unwrap();
+    };
+    // What a kept law does: it writes the file, beside the page's edits.
+    let law_kept = |b: &Bench| {
+        let mut map: Value = serde_json::from_slice(&fs::read(b.place()).unwrap()).unwrap();
+        map["laws"] = json!([{"id":"once","on":"app","text":"Runs once.","backing":"trust"}]);
+        write(&b.place(), &map.to_string());
+    };
+    for changed in ["an edit", "a kept law", "an edit after another agent's map"] {
+        let b = bench();
+        write(&b.place(), &named("Mine"));
+        b.start(true).unwrap();
+        if changed.contains("after") {
+            b.agent_writes(&named("First"));
+            assert_eq!(b.state()["source"], named("First"), "{changed}");
+            fs::create_dir_all(b.folder()).unwrap();
+        }
+        if changed == "a kept law" {
+            law_kept(&b);
+        } else {
+            named_by_hand(&b, "By hand");
+        }
+        let mut live = fs::read_to_string(b.place()).unwrap();
+        // The agent's text is of the map before that. Then another one, after the map changed again.
+        for round in 1..3 {
+            let agents = named(&format!("Agent {round}"));
+            b.agent_writes(&agents);
+            for by in ["a turn's end", "a read", "a read"] {
+                if by == "a read" {
+                    let import = &b.state()["import"];
+                    assert_eq!(import["state"], "problems", "{changed}, {round}");
+                    let problems = import["problems"].as_array().unwrap();
+                    let said = problems[0].as_str().unwrap();
+                    assert_eq!(problems.len(), 1, "{changed}: {said}");
+                    let place: PathBuf = b.place().components().collect();
+                    let place = place.display().to_string();
+                    // What `canonicalize` puts before a Windows path.
+                    let place = place.strip_prefix(r"\\?\").unwrap_or(&place);
+                    assert!(said.contains(place), "{changed}: {said}");
+                    assert!(said.contains("changed in plotkeeper"), "{changed}: {said}");
+                } else {
+                    let before = b.told();
+                    b.turn_ends_in(b.root());
+                    b.hears(before, 1);
+                }
+                assert_eq!(b.state()["source"], live, "{changed}, {round}");
+                assert_eq!(fs::read_to_string(b.place()).unwrap(), live);
+                assert_eq!(fs::read_to_string(b.file()).unwrap(), agents);
+            }
+            if round == 1 {
+                named_by_hand(&b, "By hand again");
+                live = fs::read_to_string(b.place()).unwrap();
+                // The same refused text is no answer to the second change either.
+                assert_eq!(b.state()["import"]["state"], "problems", "{changed}");
+            }
+        }
+        let merged = named("By hand again, and the agent's");
+        b.agent_writes(&merged);
+        assert_eq!(b.state()["source"], merged, "{changed}");
+        b.has_taken(&merged, changed);
+        assert_eq!(b.backup(), live, "{changed}");
+    }
+    // The user takes the edit back: the agent's text is of this very map again.
+    let b = bench();
+    write(&b.place(), &named("Mine"));
+    b.start(true).unwrap();
+    named_by_hand(&b, "By hand");
+    b.agent_writes(&named("Agent"));
+    assert_eq!(b.state()["import"]["state"], "problems");
+    b.call("map_edits_undo", json!({})).unwrap();
+    assert_eq!(b.state()["source"], named("Agent"));
+    assert_eq!(b.backup(), named("Mine"));
+}
+
+#[test]
+fn an_updated_map_is_never_taken_in_once_the_map_it_updates_has_left() {
+    // (how the Personal map leaves, whether the agent's text was refused before that)
+    for (by, refused) in [
+        ("Start over", true),
+        ("Start over", false),
+        ("a share", true),
+        ("a share", false),
+    ] {
+        let row = format!("{by}, refused before {refused}");
+        let b = bench();
+        write(&b.place(), &named("Mine"));
+        b.start(true).unwrap();
+        if refused {
+            let edit = json!({ "edit": { "kind": "rename", "part": "app", "name": "By hand" } });
+            b.call("map_edit", edit).unwrap();
+            b.agent_writes(&named("Agent"));
+            assert_eq!(b.state()["import"]["state"], "problems", "{row}");
+        }
+        let mine = fs::read_to_string(b.place()).unwrap();
+        if by == "a share" {
+            let ticks = json!({ "agent": false, "ci": false });
+            b.call("map_share", ticks).unwrap();
+        } else {
+            b.call("map_start_over", json!({ "source": mine })).unwrap();
+        }
+        let left = if refused {
+            // The very text that was refused is still there.
+            vec![named("Agent"), named("Agent again")]
+        } else {
+            vec![named("Agent")]
+        };
+        for text in left {
+            b.agent_writes(&text);
+            for _ in 0..2 {
+                let before = b.told();
+                b.turn_ends_in(b.root());
+                b.hears(before, 1);
+                let import = &b.state()["import"];
+                assert_eq!(import["state"], "problems", "{row}");
+                let problems = import["problems"].as_array().unwrap();
+                let said = problems[0].as_str().unwrap();
+                assert_eq!(problems.len(), 1, "{row}: {said}");
+                assert!(said.contains("not your Personal map any more"), "{said}");
+                assert!(said.contains("delete"), "{row}: {said}");
+                assert!(said.contains(&b.file().display().to_string()), "{said}");
+                assert!(!b.place().exists(), "{row}");
+                assert_eq!(b.backup(), mine, "{row}");
+                assert_eq!(fs::read_to_string(b.file()).unwrap(), text, "{row}");
+            }
+        }
+        // A new map is asked for beside it: that text stays out, and the new map comes in.
+        b.start(false).unwrap();
+        assert_eq!(b.state()["import"]["state"], "problems", "{row}");
+        assert!(!b.place().exists(), "{row}");
+        b.agent_writes(&named("New"));
+        assert_eq!(b.state()["import"], Value::Null, "{row}");
+        assert_eq!(
+            fs::read_to_string(b.place()).unwrap(),
+            named("New"),
+            "{row}"
+        );
+    }
+    // Deleting the file ends the wait.
+    let b = bench();
+    write(&b.place(), &named("Mine"));
+    b.start(true).unwrap();
+    b.call("map_start_over", json!({ "source": named("Mine") }))
+        .unwrap();
+    fs::remove_file(b.file()).unwrap();
+    assert_eq!(b.state()["import"], Value::Null);
+    assert!(!b.folder().exists());
+    // A copy no agent has written in does not make the new map an update.
+    let b = bench();
+    write(&b.place(), &named("Mine"));
+    b.start(true).unwrap();
+    b.call("map_start_over", json!({ "source": named("Mine") }))
+        .unwrap();
+    assert_eq!(b.state()["import"]["state"], "problems");
+    b.start(false).unwrap();
+    assert_eq!(b.state()["import"]["state"], "waiting");
+    b.agent_writes(&named("New"));
+    assert_eq!(b.state()["source"], named("New"));
 }
 
 /// Each file outside Git's own under `root`, through no link, with its text; and the Personal map.

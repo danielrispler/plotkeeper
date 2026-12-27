@@ -1181,8 +1181,8 @@ const streamPage = (script: string, done: string): Fixture => {
         asked.push(command);
         return command in replies ? { ok: true, status: 200, json: async () => structuredClone(replies[command]) } : served(url, init);
       };
-      const draft = async (n) => { __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, draft: drafts[n] }); await wait(50); };
-      const ended = async (stored, started = 1) => { __snapEmit("catch-up-ended", { project: ${JSON.stringify(mapState().project)}, part: "understanding", fog: drafts[0].catch_up.fog, started, stored }); await wait(250); };
+      const draft = async (n) => { __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, which: "team", draft: drafts[n] }); await wait(50); };
+      const ended = async (stored, started = 1) => { __snapEmit("catch-up-ended", { project: ${JSON.stringify(mapState().project)}, which: "team", part: "understanding", fog: drafts[0].catch_up.fog, started, stored }); await wait(250); };
       const landed = async () => { __snapEmit("map-landed", ${JSON.stringify(mapState().project)}); await wait(400); };
       const panel = document.getElementById("map-brief");
       const said = (selector) => panel.querySelector(selector)?.textContent ?? null;
@@ -1197,9 +1197,12 @@ const streamPage = (script: string, done: string): Fixture => {
       document.querySelector(".sheet .sheet-catch-up").click();
       await wait(100);
       want("the card before the first pages", said(".brief-writing-stage"), "Writing…");
-      __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, draft: { ...drafts[0], catch_up: { ...drafts[0].catch_up, fog: ["older"] } } });
+      __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, which: "team", draft: { ...drafts[0], catch_up: { ...drafts[0].catch_up, fog: ["older"] } } });
       await wait(50);
       want("an older list's draft is not what he waits for", said(".brief-writing-stage"), "Writing…");
+      __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, which: "mine", draft: drafts[0] });
+      await wait(50);
+      want("nor is one of the other map's part of that id", said(".brief-writing-stage"), "Writing…");
       await draft(0);
       await wait(400);
       want("the story opens at", said(".brief-title"), "8 changes landed here");
@@ -1237,6 +1240,9 @@ export const mapCatchUpStream = (): Fixture => ({ ...streamPage(`
       replies.map_state = states.ready;
       await landed();
       want("the map alone ends nothing", said(".stream-mark"), "Correcting a claim…");
+      __snapEmit("catch-up-ended", { project: ${JSON.stringify(mapState().project)}, which: "mine", part: "understanding", fog: drafts[0].catch_up.fog, started: 1, stored: null });
+      await wait(50);
+      want("nor does an end on the other map", said(".stream-said"), "Correcting a claim…");
       await ended(null, 7);
       want("nor does another write's end", said(".stream-said"), "Correcting a claim…");
       await ended(${JSON.stringify(streamStory())});
@@ -1293,7 +1299,7 @@ export const mapCatchUpOtherWrite = (): Fixture => ({ ...streamPage(`
       await next();
       await ended(null);
       // Another write of the list, a second window's: what he read is not mixed with it.
-      __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, draft: { ...drafts[2], started: 2 } });
+      __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, which: "team", draft: { ...drafts[2], started: 2 } });
       await ended(${JSON.stringify(streamStory())}, 2);
       want("another write's end", said(".brief-title") + said(".stream-said"), "Opening a brief waited for its writerThe writing stopped · Try again");
       replies.part_catch_up = { writing: true, fog: drafts[0].catch_up.fog, draft: { ...drafts[0], started: 3 } };
@@ -1310,7 +1316,7 @@ export const mapCatchUpOtherWrite = (): Fixture => ({ ...streamPage(`
       for (const state of ["open", "error", "open"]) __snapStream(state);
       await wait(100);
       want("a connection that came back", said(".stream-said"), "The writing stopped · Try again");
-      __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, draft: { ...drafts[2], started: 4 } });
+      __snapEmit("catch-up-draft", { project: ${JSON.stringify(mapState().project)}, which: "team", draft: { ...drafts[2], started: 4 } });
       await wait(100);
       want("its next draft goes on", said(".stream-said"), "Writing the story…");
       // A write's end is heard before the answer to the press that opens its draft.

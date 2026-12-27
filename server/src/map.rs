@@ -745,7 +745,7 @@ fn read_checked(
     {
         let root = Path::new(&main);
         if !state.personal {
-            (state.personal, state.ignored_by) = crate::personal_map::visibility(root);
+            state.ignored_by = crate::personal_map::visibility(root).1;
         }
         // The file as it is, not `source`: the check also says what an older version's map needs.
         let text = std::fs::read_to_string(file).map_err(|e| e.to_string());
@@ -952,8 +952,13 @@ fn read_from(
     };
     let mine = crate::personal_map::held(repo)
         .and_then(|file| Some((ReadFrom::Checkout, text_in(&file)?, Some(file))));
-    // Beside a Personal map, a map at the root that Git does not track is no team's (`MapState::root_map`).
-    let at_root = at_root.filter(|_| mine.is_none() || crate::personal_map::tracked(root));
+    // Beside a Personal map, a map at the root that Git does not track is no team's (`MapState::root_map`). Nor is an older hidden one,
+    // once the user started over.
+    let at_root = at_root.filter(|text| match (&mine, text) {
+        (Some(_), _) => crate::personal_map::tracked(root),
+        (None, Ok(text)) => !crate::personal_map::left_hidden(root, text),
+        (None, Err(_)) => true,
+    });
     let (team, waiting) = team_source(&main, committed, at_root, pending);
     let (from, text, file) = match (mine, team) {
         (Some(mine), None) => {
@@ -965,6 +970,9 @@ fn read_from(
             mine
         }
         (mine, Some(team)) => {
+            // One that an earlier version hid at the root, and that could not move from there.
+            state.personal =
+                mine.is_none() && team.2.is_some() && crate::personal_map::hidden(root);
             state.other_map = mine.map(|_| Which::Mine);
             state.pending = waiting;
             team
@@ -1503,6 +1511,14 @@ pub(crate) fn default_commit(repo: &Path) -> Option<String> {
     Refs::read(repo).default?.commit
 }
 
+/// Takes the marks of a failed law off `ci`: CI runs the team's laws, so what failed there marks no part of a Personal map.
+fn unmark(ci: Option<&mut crate::ci_laws::Ci>) {
+    if let Some(ci) = ci {
+        ci.parts.clear();
+        ci.laws.clear();
+    }
+}
+
 /// The Map view's payload for `project`. `fetch` asks for `origin` first: when the view opens and when the window gains
 /// focus while it is open, never on a timer; the cooldown and the in-flight lock decide whether it runs. The same triggers
 /// read CI on the default branch in the background (`ci_laws::refresh_later`), which tells the window when it has an answer.
@@ -1589,12 +1605,20 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     let measured = state.measured().map(str::to_string);
     if let Some(source) = &measured {
         measure_fog(&mut state, &file, &project, source);
-        let born = crate::staleness::births(&app.births, repo, refs.commit(), source);
+        // The default branch's history says when a part of the team's map came, not one of the Personal map.
+        let born = if state.personal {
+            BTreeMap::new()
+        } else {
+            crate::staleness::births(&app.births, repo, refs.commit(), source)
+        };
         let now = crate::ratify::now();
         state.stale = crate::staleness::bands(&state.user, source, &born, now);
         state.stale_why = crate::staleness::lines(&state.user, source, &born, now);
     }
     state.ci = cache.get(&project);
+    if state.personal {
+        unmark(state.ci.as_mut());
+    }
     state.ready = app.prs.ready(&project);
     state.pr_consent = crate::settings::pr_consent(&project);
     app.briefs.annotate(&project, &mut state.ready);
@@ -1603,8 +1627,9 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     // The record of runs and the plan, read once for every cost figure the state carries.
     let costs = app.runner.costs();
     state.runs = app.runner.runs_with(&project, &costs);
+    let catch_ups = app.catch_ups.of(state.personal);
     state.catch_ups =
-        crate::part_catch_ups::offers(&app.catch_ups, app.briefs.writes(), &project, &state.unread);
+        crate::part_catch_ups::offers(catch_ups, app.briefs.writes(), &project, &state.unread);
     state.pre_flight = crate::pre_flight::current(&project);
     state.micro_worlds = app.worlds.state(&project, state.commit.as_deref(), &costs);
     state.law_patches = app.laws.patches(&project, &costs);
@@ -1658,7 +1683,7 @@ fn measure_fog(state: &mut MapState, file: &Path, project: &str, source: &str) {
 /// staleness activity: dismissing is not learning (#1372).
 pub fn map_know(project: String, part: String, commits: Vec<String>) -> Result<UserState, String> {
     let commits = commits.into_iter().collect();
-    crate::fog::clear_commits(&state_file()?, &project, &commits, &[part].into())
+    crate::fog::clear_commits(&state_file()?, &project, None, &commits, &[part].into())
 }
 
 /// The refresher of `part` was seen to its last row (#1381): an activity on the part, which clears its staleness band.

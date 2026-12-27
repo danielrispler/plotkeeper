@@ -1,15 +1,17 @@
 //! A Personal map in the repository's Git folder (ADR 0006): its save, which map shows, and what Git sees of it.
 //! A restart with the last review already in the draft needs no agent.
 mod broken_checkout;
+mod common;
 mod isolated_home;
 use broken_checkout::Broken;
+use common::{NoPage, Told, map_named, open_app, write};
 use serde_json::{Value, json};
 use std::{
     fmt::Write as _,
     fs, io,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -20,36 +22,6 @@ use studio_server::{
     runner::{self, Runner},
 };
 use studio_test_support::git;
-use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
-
-struct NoEffects;
-
-impl Effects for NoEffects {
-    fn list(&self) {}
-    fn name(&self, _: &str, _: &str) {}
-    fn log(&self, _: String) {}
-}
-
-struct NoPage;
-
-impl api::Page for NoPage {
-    fn focus(&self, _: bool) {}
-}
-
-/// plotkeeper's state over the event log in `dir`, as a start makes it.
-fn open_app(dir: &Path) -> Arc<App> {
-    let log = dir.join("events.jsonl");
-    let cards = Arc::new(Mutex::new(CardStore::open_beside(&log).unwrap()));
-    let notes = Arc::new(Mutex::new(RiskNotes::open_beside(&log).unwrap()));
-    let app = App::open_with(
-        &log,
-        cards,
-        notes,
-        Arc::new(FakeWriter),
-        Arc::new(NoEffects),
-    );
-    Arc::new(app.unwrap())
-}
 
 /// Where a Personal map is in the repository at `root`.
 fn place(root: &Path) -> PathBuf {
@@ -58,15 +30,7 @@ fn place(root: &Path) -> PathBuf {
 
 /// A map whose one part, which owns `app/`, is named `name`.
 fn named(name: &str) -> String {
-    json!({"version":2,"actors":[],"links":[],"ignored":[],"laws":[],
-        "parts":[{"id":"app","name":name,"caption":"App","purpose":"Runs.","paths":["app/"],"tier":"core","holds":[]}]})
-    .to_string()
-}
-
-/// `text` in the file at `path`, its folder made.
-fn write(path: &Path, text: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
+    map_named(name, &json!({})).to_string()
 }
 
 #[test]
@@ -106,7 +70,7 @@ fn a_personal_map_shows_until_the_teams_is_chosen_in_every_worktree() {
             write(&place(&o.main), &named("mine"));
         }
         let data = tempfile::tempdir().unwrap();
-        let app = open_app(data.path());
+        let app = Arc::new(open_app(data.path()));
         // No choice yet, then the team's, then back.
         for chosen in [None, Some("team"), Some("mine")] {
             if let Some(which) = chosen {
@@ -551,6 +515,13 @@ fn the_marked_pairs_alone_are_removed_and_other_ignores_reported() {
         saved_by_an_earlier_version(&b);
         let root = Path::new(&b.main);
         let path = exclude_file(root);
+        // With no map anywhere they hide nothing, but would hide a file that comes later.
+        let away = b.data.join("away.json");
+        fs::rename(root.join("system-map.json"), &away).unwrap();
+        fs::write(&path, &before).unwrap();
+        studio_server::personal_map::move_in(root, &*Fault::new("", &b.file)).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), after, "{before}");
+        fs::rename(&away, root.join("system-map.json")).unwrap();
         fs::write(&path, &before).unwrap();
         let shown = studio_server::map::read_shown(root);
         // Before, as after: another rule is named only when it, not a pair, is what Git reads.
@@ -644,6 +615,7 @@ fn start_over_removes_only_the_shown_map_and_sets_its_backup_aside() {
     // (the case, whether Start over takes the map on screen away)
     for (case, done) in [
         ("personal", true),
+        ("its backup is of the map before it", true),
         ("saved by an earlier version", true),
         ("the team's checkout map, chosen", true),
         ("the team's committed map", false),
@@ -673,12 +645,21 @@ fn start_over_removes_only_the_shown_map_and_sets_its_backup_aside() {
             }
             _ => mine.clone(),
         };
+        if case == "its backup is of the map before it" {
+            // As a map taken in over another leaves it.
+            let older = json!({"map": named("Older"), "at": 1}).to_string();
+            fs::write(b.file.with_extension("backup.json"), older).unwrap();
+        }
         let shown = studio_server::map::read_shown(root).source.unwrap();
         if case == "changed" {
             fs::write(&path, shown.replace("Runs.", "Changed.")).unwrap();
         }
         let result = b.drafts.start_over(&b.main, &shown);
         assert_eq!(result.is_ok(), done, "{case}: {result:?}");
+        if case == "changed" {
+            let why = "Your map changed. Open it again before starting over.";
+            assert_eq!(result, Err(why.into()));
+        }
         assert_eq!(fs::read_to_string(scan).unwrap(), "my choices");
         assert_eq!(path.exists(), !done, "{case}");
         let state = studio_server::map::read_shown(root);
@@ -871,7 +852,7 @@ fn an_earlier_versions_map_moves_whole_whatever_stopped_the_move_before() {
             fs::remove_dir(&backup).unwrap();
         }
         let data = tempfile::tempdir().unwrap();
-        let app = open_app(data.path());
+        let app = Arc::new(open_app(data.path()));
         for seen in [false, false, true] {
             if seen {
                 api::call(&app, &NoPage, "map_moved_seen", json!({"project": b.main})).unwrap();
@@ -972,7 +953,7 @@ fn a_map_at_the_root_that_is_not_plotkeepers_to_move_stays_and_is_asked_about() 
         let files = || [&path, &place(root), &exclude_file(root)].map(|file| fs::read(file).ok());
         let before = files();
         let data = tempfile::tempdir().unwrap();
-        let app = open_app(data.path());
+        let app = Arc::new(open_app(data.path()));
         for _ in 0..2 {
             let state = map_state(&app, root);
             assert_eq!(state["root_map"], asked, "{row}");
@@ -1006,6 +987,17 @@ fn a_map_at_the_root_the_user_answered_for_is_asked_about_again_once_it_changes(
     show(&b, Which::Team);
     studio_server::personal_map::map_moved_seen(b.main.clone()).unwrap();
     assert_eq!(asked()["root_map"], Value::Null);
+    // The frozen file reads with its answer and that the map moved, and keeps every other field when it is written again.
+    let frozen = include_str!("../../understanding/tests/fixtures/stored/map-shown-v1/shown.json");
+    write(&answers, frozen);
+    assert_eq!(asked()["root_map"], Value::Null);
+    write(&place(root), map);
+    let mut kept: Value = serde_json::from_str(frozen).unwrap();
+    assert_eq!(asked()["moved"], kept["moved"]);
+    studio_server::personal_map::map_moved_seen(b.main.clone()).unwrap();
+    kept["moved"] = json!(false);
+    let now: Value = serde_json::from_slice(&fs::read(&answers).unwrap()).unwrap();
+    assert_eq!(now, kept);
 }
 
 #[test]
@@ -1020,7 +1012,7 @@ fn reads_that_meet_at_the_move_all_show_the_map() {
     git(&root, &["worktree", "add", "-q", "--detach", &folder]);
     let hidden = fs::read(exclude_file(&root)).unwrap();
     let data = tempfile::tempdir().unwrap();
-    let app = open_app(data.path());
+    let app = Arc::new(open_app(data.path()));
     let (old, new) = (root.join("system-map.json"), place(&root));
     // An open from the linked worktree alone moves the main checkout's.
     assert_eq!(map_state(&app, &linked)["moved"], true);
@@ -1054,4 +1046,381 @@ fn reads_that_meet_at_the_move_all_show_the_map() {
         assert!(!old.exists());
         assert_eq!(fs::read(exclude_file(&root)).unwrap(), exclude);
     }
+}
+
+/// The backup that Restore your map reads.
+fn kept(b: &Ready) -> String {
+    let file = fs::read(b.file.with_extension("backup.json")).unwrap();
+    let backup: Value = serde_json::from_slice(&file).unwrap();
+    backup["map"].as_str().unwrap().into()
+}
+
+/// The map Start over removed, once another backup took its place.
+fn set_aside(b: &Ready) -> Option<String> {
+    let file = fs::read(b.file.with_extension("set-aside.json")).ok()?;
+    let copy: Value = serde_json::from_slice(&file).unwrap();
+    Some(copy["map"].as_str().unwrap().into())
+}
+
+#[test]
+fn start_over_beside_an_older_hidden_map_keeps_both_and_asks() {
+    for answered in [false, true] {
+        let row = format!("answered before {answered}");
+        let b = ready();
+        b.drafts.pick_up();
+        rename(&b, "Mine");
+        let root = Path::new(&b.main);
+        let old = root.join("system-map.json");
+        write(&old, &named("Old"));
+        write(&exclude_file(root), ENTRY);
+        // Over the folder that holds the backup, as plotkeeper is.
+        let app = Arc::new(open_app(&b.data));
+        let answer = |answer: &str| {
+            let args = json!({"project": b.main, "answer": answer});
+            api::call(&app, &NoPage, "map_root_answer", args).unwrap();
+        };
+        assert_eq!(map_state(&app, root)["root_map"], "differs", "{row}");
+        if answered {
+            answer("leave");
+        }
+        let mine = fs::read_to_string(place(root)).unwrap();
+        for _ in 0..2 {
+            b.drafts.start_over(&b.main, &mine).unwrap();
+            for _ in 0..3 {
+                let state = map_state(&app, root);
+                assert_eq!(state["source"], Value::Null, "{row}");
+                assert_eq!(state["backup"], "set-aside", "{row}");
+                assert_eq!(state["moved"], false, "{row}");
+                let asked = (!answered).then_some("found");
+                assert_eq!(state["root_map"], json!(asked), "{row}");
+                assert_eq!(kept(&b), mine, "{row}");
+                assert_eq!(fs::read_to_string(&old).unwrap(), named("Old"), "{row}");
+                assert_eq!(git(root, &["status", "--porcelain"]), "", "{row}");
+            }
+            b.drafts.restore_map(&b.main).unwrap();
+            assert_eq!(map_state(&app, root)["source"], mine, "{row}");
+            assert_eq!(fs::read_to_string(&old).unwrap(), named("Old"), "{row}");
+        }
+        b.drafts.start_over(&b.main, &mine).unwrap();
+        answer("take");
+        let state = map_state(&app, root);
+        assert_eq!(
+            (&state["source"], &state["personal"]),
+            (&json!(named("Old")), &json!(true)),
+            "{row}"
+        );
+        assert!(!old.exists(), "{row}");
+        assert_eq!(kept(&b), named("Old"), "{row}");
+        assert_eq!(set_aside(&b), Some(mine), "{row}");
+    }
+}
+
+#[test]
+fn a_map_start_over_removed_is_kept_when_another_backup_takes_its_place() {
+    let b = ready();
+    b.drafts.pick_up();
+    let root = Path::new(&b.main);
+    let new_map = |name: &str| write(&place(root), &named(name));
+    let start_over = |name: &str| b.drafts.start_over(&b.main, &named(name)).unwrap();
+    new_map("First");
+    start_over("First");
+    assert_eq!((kept(&b), set_aside(&b)), (named("First"), None));
+    // The same text again is no other map.
+    b.drafts.restore_map(&b.main).unwrap();
+    assert_eq!(set_aside(&b), None);
+    start_over("First");
+    // A new map, then an edit of it.
+    new_map("Second");
+    rename(&b, "Third");
+    assert_eq!(set_aside(&b), Some(named("First")));
+    rename(&b, "Fourth");
+    assert_eq!(set_aside(&b), Some(named("First")));
+    // The newest one wins, also when Start over follows Start over.
+    let fourth = fs::read_to_string(place(root)).unwrap();
+    b.drafts.start_over(&b.main, &fourth).unwrap();
+    new_map("Fifth");
+    start_over("Fifth");
+    assert_eq!((kept(&b), set_aside(&b)), (named("Fifth"), Some(fourth)));
+}
+
+#[test]
+fn a_map_written_at_the_root_after_start_over_is_no_leftover() {
+    // Whether the backup says so by 0.13.0, which kept no word of what it left, or by this build, which left another map there.
+    for by_this_build in [false, true] {
+        let b = ready();
+        b.drafts.pick_up();
+        let root = Path::new(&b.main);
+        let old = root.join("system-map.json");
+        write(&place(root), &named("Mine"));
+        if by_this_build {
+            write(&old, &named("Old"));
+            write(&exclude_file(root), ENTRY);
+        }
+        b.drafts.start_over(&b.main, &named("Mine")).unwrap();
+        // By an agent, where the two lines still hide it.
+        write(&old, &named("Agent"));
+        write(&exclude_file(root), ENTRY);
+        let app = Arc::new(open_app(&b.data));
+        let state = map_state(&app, root);
+        assert_eq!(
+            (&state["source"], &state["personal"], &state["moved"]),
+            (&json!(named("Agent")), &json!(true), &json!(true)),
+            "{by_this_build}"
+        );
+        assert!(!old.exists(), "{by_this_build}");
+        assert_eq!(kept(&b), named("Agent"), "{by_this_build}");
+        assert_eq!(set_aside(&b), Some(named("Mine")), "{by_this_build}");
+    }
+}
+
+#[test]
+fn a_hidden_map_that_cannot_move_is_the_personal_one_to_every_command() {
+    let b = ready();
+    let root = Path::new(&b.main);
+    hidden_at_the_root(&b, &named("Hidden"));
+    // Its folder cannot be made.
+    write(&root.join(".git/plotkeeper"), "");
+    let app = Arc::new(open_app(&b.data));
+    let state = map_state(&app, root);
+    assert_eq!(
+        (&state["source"], &state["personal"]),
+        (&json!(named("Hidden")), &json!(true))
+    );
+    assert!(studio_server::personal_map::on_screen(root));
+    let edit = |which: &str| {
+        let edit = json!({ "kind": "rename", "part": "app", "name": "New" });
+        let args = json!({ "project": b.main, "which": which, "edit": edit });
+        api::call(&app, &NoPage, "map_edit", args)
+    };
+    edit("team").unwrap_err();
+    edit("mine").unwrap();
+    assert!(
+        map_state(&app, root)["source"]
+            .as_str()
+            .unwrap()
+            .contains("New")
+    );
+    // Shared where it is, it keeps what belongs to it.
+    let (item, why) = ("part:app/purpose", "It is not so.");
+    studio_server::map_drift::keep_flag(&b.main, item, "a text", why, None, 1).unwrap();
+    let ticks = json!({ "project": b.main, "agent": false, "ci": false });
+    api::call(&app, &NoPage, "map_share", ticks).unwrap();
+    let state = map_state(&app, root);
+    assert_eq!(state["personal"], false);
+    assert_eq!(state["drift_flags"].as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn a_team_map_plotkeeper_writes_to_the_root_is_neither_hidden_nor_moved() {
+    for by in ["Write to checkout", "a closed PR's map"] {
+        let b = ready();
+        fs::remove_file(&b.file).unwrap();
+        let root = Path::new(&b.main);
+        let team = root.join("system-map.json");
+        write(&root.join("app/main.rs"), "fn main() {}\n");
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "code"]);
+        git(root, &["checkout", "-qb", "feature"]);
+        if by == "Write to checkout" {
+            git(root, &["checkout", "-q", "-"]);
+            write(&team, &named("Team"));
+            git(root, &["add", "system-map.json"]);
+            git(root, &["commit", "-qm", "map"]);
+            git(root, &["checkout", "-q", "feature"]);
+        } else {
+            let waits = json!({"number": 7, "branch": "map", "closed": true, "map": named("Team")});
+            fs::write(b.file.with_extension("pending.json"), waits.to_string()).unwrap();
+        }
+        // The lines of a map an earlier version hid here, which is gone.
+        write(&exclude_file(root), ENTRY);
+        if by == "Write to checkout" {
+            rename(&b, "Edited");
+            studio_server::map_edits::map_edits_write(b.main.clone()).unwrap();
+        } else {
+            b.drafts.pending_write(&b.main, None).unwrap();
+        }
+        let status = || git(root, &["status", "--porcelain"]);
+        assert_eq!(status(), "?? system-map.json", "{by}");
+        let data = tempfile::tempdir().unwrap();
+        let app = Arc::new(open_app(data.path()));
+        for _ in 0..2 {
+            let state = map_state(&app, root);
+            assert_eq!(state["personal"], false, "{by}");
+            assert_eq!(state["moved"], false, "{by}");
+            assert_eq!(status(), "?? system-map.json", "{by}");
+            assert!(!place(root).exists(), "{by}");
+        }
+    }
+}
+
+/// Unix only: Windows has no folder mode that keeps a file from being written.
+#[cfg(unix)]
+#[test]
+fn a_write_to_checkout_that_fails_leaves_a_hidden_map_hidden() {
+    use std::os::unix::fs::PermissionsExt;
+    let b = ready();
+    fs::remove_file(&b.file).unwrap();
+    let root = Path::new(&b.main);
+    let team = root.join("system-map.json");
+    git(root, &["checkout", "-qb", "feature"]);
+    git(root, &["checkout", "-q", "-"]);
+    write(&team, &named("Team"));
+    git(root, &["add", "system-map.json"]);
+    git(root, &["commit", "-qm", "map"]);
+    git(root, &["checkout", "-q", "feature"]);
+    write(&team, &named("Hidden"));
+    write(&exclude_file(root), ENTRY);
+    rename(&b, "Edited");
+    let mode = |mode| fs::set_permissions(root, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o555);
+    let written = studio_server::map_edits::map_edits_write(b.main.clone());
+    mode(0o755);
+    let why = written.unwrap_err();
+    assert!(why.contains("could not be written"), "{why}");
+    assert_eq!(fs::read_to_string(&team).unwrap(), named("Hidden"));
+    assert_eq!(fs::read_to_string(exclude_file(root)).unwrap(), ENTRY);
+    assert_eq!(git(root, &["status", "--porcelain"]), "");
+}
+
+/// A checkout where another program writes `1` into the file `0` once the move's copy is read back.
+struct WrittenMeanwhile(PathBuf, String);
+
+impl CheckoutIo for WrittenMeanwhile {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let back = fs::read(path)?;
+        fs::write(&self.0, &self.1)?;
+        Ok(back)
+    }
+}
+
+#[test]
+fn a_map_written_while_it_moves_is_not_removed() {
+    let b = ready();
+    let root = Path::new(&b.main);
+    hidden_at_the_root(&b, &named("Moved"));
+    let old = root.join("system-map.json");
+    let meanwhile = WrittenMeanwhile(old.clone(), named("Meanwhile"));
+    let why = studio_server::personal_map::move_in(root, &meanwhile).unwrap_err();
+    assert!(why.contains("changed meanwhile"), "{why}");
+    assert_eq!(fs::read_to_string(&old).unwrap(), named("Meanwhile"));
+}
+
+/// Unix only: making a link on Windows needs a right the test may not have.
+#[cfg(unix)]
+#[test]
+fn a_map_reached_through_a_linked_folder_is_no_personal_map() {
+    let b = ready();
+    fs::remove_file(&b.file).unwrap();
+    let root = Path::new(&b.main);
+    write(&b.data.join("elsewhere/system-map.json"), &named("Theirs"));
+    std::os::unix::fs::symlink(b.data.join("elsewhere"), root.join(".git/plotkeeper")).unwrap();
+    let state = studio_server::map::read_shown(root);
+    assert_eq!((state.source, state.personal), (None, false));
+}
+
+/// Every file under `folder`, with what it holds.
+fn files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            let holds = fs::read(&path).unwrap();
+            found.push((path, holds));
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn a_command_of_a_page_that_shows_the_other_map_is_refused_and_every_page_hears_of_a_switch() {
+    let b = ready();
+    b.drafts.pick_up();
+    let root = Path::new(&b.main);
+    fs::write(root.join("system-map.json"), named("Theirs")).unwrap();
+    git(root, &["add", "system-map.json"]);
+    git(root, &["commit", "-qm", "team map"]);
+    let data = tempfile::tempdir().unwrap();
+    let app = Arc::new(open_app(data.path()));
+    let told = Arc::new(Told::default());
+    app.events.set(told.clone());
+    let call = |name: &str, args: &Value, which: &str| {
+        let mut args = args.clone();
+        args["project"] = b.main.clone().into();
+        args["which"] = which.into();
+        api::call(&app, &NoPage, name, args)
+    };
+    let edit = json!({ "kind": "rename", "part": "app", "name": "New" });
+    for (shown, page) in [("mine", "team"), ("team", "mine")] {
+        let before = *told.0.lock().unwrap();
+        call("map_show", &json!({}), shown).unwrap();
+        assert_eq!(*told.0.lock().unwrap(), before + 1, "{shown}");
+        let held = || (files(root), files(data.path()), files(&b.data));
+        let before = held();
+        for (name, args) in [
+            ("map_edit", json!({ "edit": edit })),
+            ("map_edits_undo", json!({})),
+            ("map_edits_discard", json!({})),
+            ("map_edits_write", json!({})),
+            ("map_edits_pr", json!({})),
+            ("map_keep_text", json!({ "part": "app" })),
+            ("map_know", json!({ "part": "app", "commits": ["c"] })),
+            ("map_update_start", json!({})),
+            ("law_draft_start", json!({ "part": "app" })),
+            ("law_draft_keep_all", json!({})),
+            ("back_a_law", json!({ "law": "app-l" })),
+            ("pre_flight_predict", json!({ "text": "Change the app" })),
+            ("part_catch_up", json!({ "part": "app" })),
+            (
+                "micro_world_explore",
+                json!({ "subject": { "kind": "flow", "id": "f" } }),
+            ),
+        ] {
+            let refused = call(name, &args, page);
+            assert!(
+                matches!(&refused, Err(api::Failure::Failed(why)) if why == "This project shows another map now, so nothing was changed. Look at that map and try again."),
+                "{name} on {page}: {refused:?}"
+            );
+        }
+        assert_eq!(held(), before, "{shown}");
+    }
+    // The page that shows the map on screen is heard.
+    call("map_edit", &json!({ "edit": edit }), "team").unwrap();
+    call("map_edits_undo", &json!({}), "team").unwrap();
+}
+
+#[test]
+fn a_first_map_after_start_over_carries_no_flag_of_the_map_before_it() {
+    let b = ready();
+    let draft = fs::read_to_string(&b.file).unwrap();
+    b.drafts.pick_up();
+    let root = Path::new(&b.main);
+    studio_server::map_drift::keep_flag(
+        &b.main,
+        "part:app/purpose",
+        "a text",
+        "It is not so.",
+        None,
+        1,
+    )
+    .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let app = Arc::new(open_app(data.path()));
+    let flags = || map_state(&app, root)["drift_flags"].clone();
+    assert_eq!(flags().as_array().map(Vec::len), Some(1));
+    let shown = studio_server::map::read_shown(root).source.unwrap();
+    b.drafts.start_over(&b.main, &shown).unwrap();
+    // The new one's own doubt stays.
+    let mut draft: Value = serde_json::from_str(&draft).unwrap();
+    draft["groups"][0]["text"] = json!({ "app": { "purpose": "Runs it." } });
+    fs::write(&b.file, draft.to_string()).unwrap();
+    b.drafts.pick_up();
+    assert!(place(root).exists());
+    assert_eq!(flags(), Value::Null);
+    assert_eq!(
+        map_state(&app, root)["not_verified"],
+        json!({ "app": "Its check did not finish" })
+    );
 }

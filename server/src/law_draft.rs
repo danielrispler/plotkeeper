@@ -398,14 +398,23 @@ impl LawDrafts {
     pub fn start(self: &Arc<Self>, project: &str, part: &str) -> Result<(), String> {
         self.runner.require_sandbox(Kind::LawDraft)?;
         let main = studio_workbench::main_checkout(Path::new(project))?;
+        // Asked before the lock, since `gh` can take its time.
+        let read = map::read_map(Path::new(&main));
+        let asked = which(&read);
+        self.open_source(&main, read)?;
+        // The map can change places until then. Beside another one, it was the user who changed maps.
+        let guard = self.lock();
         let read = map::read_map(Path::new(&main));
         let on = which(&read);
+        if on != asked && read.other_map.is_some() {
+            return Err(personal_map::SWITCHED.into());
+        }
         let mark = personal_map::mark(Path::new(&main), &read);
         let Source {
             text: source,
             commit,
             ..
-        } = self.open_source(&main, read)?;
+        } = source(&main, read)?;
         let map = parse(&source)?;
         if !exists(&map, "parts", part) {
             if let Some(reason) = pending_parts(&main, &source, commit.as_deref())?.remove(part) {
@@ -413,7 +422,6 @@ impl LawDrafts {
             }
             return Err(format!("The map has no part {part}"));
         }
-        let guard = self.lock();
         let mut draft = self.read(&main)?;
         if let Some(delivery) = draft.deliveries.iter().find(|d| {
             draft
@@ -1323,10 +1331,10 @@ fn keep_checkout(draft: &mut Draft, on: Which, id: Option<&str>) -> Result<(), S
         return Err("The map is now read from the default branch.".into());
     }
     let source = found.text;
-    let path = (found.file).ok_or("The checkout map changed: keep again")?;
+    let path = (found.file).ok_or("The map changed: keep again")?;
     let before = crate::map_edits::checkout_text(&path)?;
     if map::readable(&before)? != source {
-        return Err("The checkout map changed: keep again".into());
+        return Err("The map changed: keep again".into());
     }
     let mut map = parse(&source)?;
     let laws = draft
@@ -1357,7 +1365,7 @@ fn keep_checkout(draft: &mut Draft, on: Which, id: Option<&str>) -> Result<(), S
             .and_then(|()| temp.as_file().sync_all())
             .map_err(|e| e.to_string())?;
         if crate::map_edits::checkout_text(&path)? != before {
-            return Err("The checkout map changed: keep again".into());
+            return Err("The map changed: keep again".into());
         }
         personal_map::follow_answer(root, &path, &text);
         temp.persist(path).map_err(|e| e.to_string())?;
@@ -1541,8 +1549,7 @@ fn source_of(main: &str, on: Which) -> Result<Source, String> {
 }
 
 fn source(main: &str, read: map::MapState) -> Result<Source, String> {
-    let waiting =
-        "Draft laws waits until First map’s PR merges or its map is saved in the checkout.";
+    let waiting = "Draft laws waits until First map’s PR merges or its map is saved.";
     // Open, or merged and not yet followed: either way its map is about to take over.
     if map::pending_file(main)
         .and_then(|file| map::read_pending(&file))

@@ -777,6 +777,80 @@ fn laws_go_with_their_map_through_a_share_and_back() {
     assert!(!root.exists());
 }
 
+/// A checkout whose move waits, before it removes the original, until the test lets it go on.
+struct Halting {
+    reached: std::sync::mpsc::Sender<()>,
+    go_on: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl studio_server::map_draft::CheckoutIo for Halting {
+    fn remove(&self, path: &Path) -> std::io::Result<()> {
+        self.reached.send(()).unwrap();
+        self.go_on.lock().unwrap().recv().unwrap();
+        fs::remove_file(path)
+    }
+}
+
+#[test]
+fn a_draft_laws_pressed_during_a_share_is_the_shared_maps() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.personal();
+    fs::remove_file(Path::new(&b.main).join("system-map.json")).unwrap();
+    let mut config = studio_server::map_draft::Config::in_data(b.dir.path());
+    config.gh = Some(b.dir.path().join("gh"));
+    let (reached, at_removal) = std::sync::mpsc::channel();
+    let (go_on, wait) = std::sync::mpsc::channel();
+    let halting = Halting {
+        reached,
+        go_on: wait.into(),
+    };
+    let maps = MapDrafts::with_checkout(config, &b.runner, Box::new(halting));
+    b.drafts = maps.law_drafts.clone();
+    std::thread::scope(|threads| {
+        let shared = threads.spawn(|| maps.share(&b.main, Ticked::default()));
+        at_removal.recv().unwrap();
+        let started = threads.spawn(|| b.drafts.start(&b.main, "db"));
+        // Long enough for the press to read what it reads without waiting.
+        std::thread::sleep(Duration::from_millis(500));
+        go_on.send(()).unwrap();
+        shared.join().unwrap().unwrap();
+        started.join().unwrap().unwrap();
+    });
+    assert_eq!(b.view()["fills"].as_array().unwrap().len(), 1);
+    b.wait(|v| ids(v) == ["db-skips"]);
+}
+
+#[test]
+fn a_switch_of_maps_while_draft_laws_asks_gh_drafts_for_neither() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.personal();
+    b.commit_map();
+    studio_server::personal_map::map_show(&b.main, Which::Team).unwrap();
+    let held = b.dir.path().join("held");
+    fs::write(&held, "").unwrap();
+    let asks = Behaviour {
+        record: true,
+        hold_while: Some(held.clone()),
+        ..Default::default()
+    };
+    let gh = fake(b.dir.path(), "gh", &asks);
+    std::thread::scope(|threads| {
+        let started = threads.spawn(|| b.drafts.start(&b.main, "app"));
+        let end = Instant::now() + Duration::from_secs(40);
+        while calls(&gh).is_empty() {
+            assert!(Instant::now() < end, "gh was not asked");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        studio_server::personal_map::map_show(&b.main, Which::Mine).unwrap();
+        fs::remove_file(&held).unwrap();
+        let refused = started.join().unwrap();
+        assert!(refused.is_err(), "{refused:?}");
+    });
+    assert_eq!(b.view()["fills"], json!([]));
+}
+
 /// Rewrites the stored draft as version 0.13.0 does: without what it doesn't know.
 fn rewritten_by_an_older_build(b: &Bench) {
     let file = b.stored();
@@ -827,6 +901,45 @@ fn unmarked_laws_follow_their_map_out_of_the_root() {
         let root = Path::new(&b.main).join("system-map.json");
         assert_eq!(laws_in(&root), [""; 0], "{row}");
     }
+}
+
+#[test]
+fn the_frozen_law_draft_reads_with_the_map_of_each_law_and_fill() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.personal();
+    b.commit_map();
+    b.drafts.start(&b.main, "app").unwrap();
+    b.wait(|v| v["fills"][0]["state"] == "ready");
+    let frozen =
+        include_str!("../../understanding/tests/fixtures/stored/law-draft-v1/law-draft.json");
+    let mut kept: Value = serde_json::from_str(frozen).unwrap();
+    kept["project"] = b.main.clone().into();
+    fs::write(b.stored(), kept.to_string()).unwrap();
+    for (which, laws, fill) in [
+        // A failed delivery's laws are undecided again.
+        (
+            Which::Team,
+            vec!["app-writes-once", "app-reads-twice"],
+            json!("ready"),
+        ),
+        // One with no mark is of the Personal map.
+        (
+            Which::Mine,
+            vec!["db-skips", "db-unmarked"],
+            json!("failed"),
+        ),
+    ] {
+        map_show(&b.main, which).unwrap();
+        let view = b.view();
+        assert_eq!(ids(&view), laws, "{which:?}");
+        assert_eq!(view["fills"][0]["state"], fill, "{which:?}: {view}");
+    }
+    // Written again, it keeps every other field as it was.
+    b.drafts.drop_law(&b.main, "db-skips").unwrap();
+    kept["laws"].as_array_mut().unwrap().remove(2);
+    let now: Value = serde_json::from_slice(&fs::read(b.stored()).unwrap()).unwrap();
+    assert_eq!(now, kept);
 }
 
 #[test]

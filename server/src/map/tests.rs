@@ -2176,3 +2176,34 @@ fn a_failed_checks_words_name_what_happened_and_what_to_do() {
         assert_eq!(words, (why.to_string(), fix, command.map(String::from)));
     }
 }
+
+#[test]
+fn a_personal_map_takes_no_mark_of_the_teams_by_a_part_id_they_share() {
+    use crate::personal_map::{Which, map_show};
+    use crate::staleness::{Activity, record, start};
+    crate::isolated_home::set();
+    let (dir, main) = repo();
+    let map = r#"{"version":2,"parts":[{"id":"a","name":"A","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["a/"]}],
+      "actors":[],"links":[],"ignored":[],"laws":[]}"#;
+    commit_file(dir.path(), "system-map.json", map);
+    let mine = dir.path().join(".git/plotkeeper/system-map.json");
+    std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+    std::fs::write(mine, map).unwrap();
+    // The user was on the part before the team's map had one of that id.
+    let (file, engaged) = (state_file().unwrap(), crate::ratify::now() - 40_000_000);
+    start(&file, &main, engaged).unwrap();
+    record(&file, &main, "a", Activity::Refresher, engaged).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let app = app(data.path());
+    let ci = serde_json::json!({ "status": "broken", "parts": ["a"], "laws": ["l"] });
+    app.ci.put(&main, serde_json::from_value(ci).unwrap());
+    for (which, failed, stale) in [
+        (Which::Mine, vec![], Some(&3)),
+        (Which::Team, vec!["a".to_string()], None),
+    ] {
+        map_show(&main, which).unwrap();
+        let state = map_state(main.clone(), false, &app).unwrap();
+        assert_eq!(state.ci.unwrap().parts, failed, "{which:?}");
+        assert_eq!(state.stale.get("a"), stale, "{which:?}");
+    }
+}

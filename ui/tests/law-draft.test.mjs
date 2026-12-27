@@ -25,7 +25,7 @@ const source = JSON.stringify({
   links: [{ id: "core-hook", from: "core", to: "hook", kind: "import" }],
 });
 let state = {
-  project: "/p", status: "loaded", source, from: "checkout", pending: null, problems: [], reference: null, commit: null, note: null,
+  project: "/p", status: "loaded", source, from: "checkout", personal: false, other_map: null, pending: null, problems: [], reference: null, commit: null, note: null,
   user: { tiers: {}, positions: { core: [300, 200], hook: [700, 200] } }, fog: {}, ci: null, ready: [], ratify: [],
   runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {},
 };
@@ -37,14 +37,19 @@ const calls = [];
 let refuse;
 /** @type {import("../../dist/types.js").MapPrOpened | null} */
 let opened = null;
+let holdKeepAll = false;
+// What `map_show` changes: the next read of the map gives the other one.
+let onShow = () => {};
 tauri(calls, (command) => {
   if (command === "map_state") return state;
-  if (command === "law_draft") return draft;
+  if (command === "map_show") return onShow();
+  // A copy, as over the wire: a change of the draft shows only once it is read again.
+  if (command === "law_draft") return structuredClone(draft);
   if (opened && ["law_draft_keep", "law_draft_keep_all"].includes(command)) {
     draft.laws = [];
     return opened;
   }
-  if (["law_draft_start", "law_draft_keep", "law_draft_edit"].includes(command)) {
+  if (["law_draft_start", "law_draft_keep", "law_draft_edit"].includes(command) || (holdKeepAll && command === "law_draft_keep_all")) {
     return new Promise((_resolve, reject) => { refuse = reject; });
   }
   return null;
@@ -66,6 +71,17 @@ const sheet = get("map-sheet");
 const button = (label) => sheet.querySelectorAll("button").find((b) => b.textContent === label);
 async function landed() {
   for (const run of heard.get("map-landed") ?? []) run({ payload: "/p" });
+  await settle();
+}
+
+// The press on the bar that shows the other map: no `map-landed` comes with it here, only a read of the map.
+async function showOther(words, change) {
+  onShow = () => {
+    state = { ...state, ...change };
+    return null;
+  };
+  get("map-waits").querySelectorAll("button").find((b) => b.textContent === words).listeners.click();
+  await settle();
   await settle();
 }
 
@@ -181,17 +197,33 @@ test("Keep says that it opens a draft PR on a Shared map, and the laws are read 
   ];
   assert.deepEqual(shown(), kept, "on a Personal or checkout map");
   draft.opens_pr = true;
+  state = { ...state, from: "default-branch", personal: false, other_map: "mine" };
   await landed();
   assert.deepEqual(shown(), opens, "on a map of the default branch");
-  // The user switches to the other map: no `map-landed` comes, only the map's own state.
   draft.opens_pr = false;
-  state = { ...state, personal: true };
-  openMap("/p");
-  await settle();
-  await settle();
-  openPart("core");
-  await settle();
+  await showOther("Show mine", { from: "checkout", personal: true, other_map: "team" });
   assert.deepEqual(shown(), kept, "on the Personal map beside it");
+});
+
+test("a Keep all refused while the other map shows says why once its map is back", async () => {
+  const why = "The map changed: keep again";
+  await showCore([{ ...ownLaw, id: "law-left" }]);
+  const keepAll = () => panel.querySelectorAll("button").at(-1);
+  holdKeepAll = true;
+  keepAll().listeners.click();
+  assert.equal(keepAll().textContent, "Keeping laws…");
+  await showOther("Show it", { from: "default-branch", personal: false, other_map: "mine" });
+  assert.equal(keepAll().textContent, "Keep all", "the team's map has no press on its way");
+  refuse?.(new Error(why));
+  await settle();
+  assert.ok(!panel.textContent.includes(why), "it is of the Personal map's laws");
+  await showOther("Show mine", { from: "checkout", personal: true, other_map: "team" });
+  assert.ok(panel.textContent.includes(why), panel.textContent);
+  assert.equal(keepAll().textContent, "Keep all");
+  assert.equal(keepAll().getAttribute("aria-disabled"), null);
+  holdKeepAll = false;
+  state = { ...state, other_map: null };
+  await landed();
 });
 
 test("the Law draft groups proposals by part and puts link laws under the source part", async () => {
@@ -265,7 +297,7 @@ test("the Law draft comes, fills and goes while a sheet edit keeps its words and
   assert.equal(sheet.querySelectorAll(".drafted-law").length, 1);
 
   panel.querySelectorAll("button").find((b) => b.textContent === "Keep all").listeners.click();
-  assert.deepEqual(calls.at(-1), ["law_draft_keep_all", { project: "/p" }]);
+  assert.deepEqual(calls.at(-1), ["law_draft_keep_all", { project: "/p", which: "mine" }]);
   draft.laws = [];
   await landed();
   assert.equal(panel.hidden, true);
