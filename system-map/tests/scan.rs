@@ -565,14 +565,14 @@ fn a_language_no_extractor_reads_is_detected_and_named() {
         Vec<&'static str>,
     );
     let mut unread = files(&[code("src", 1)]);
-    unread.push(("src/Main.kt".into(), "x\n"));
+    unread.push(("src/Main.swift".into(), "x\n"));
     unread.push(("src/main.go".into(), "package main\n"));
     let mut cases: Vec<Case> = vec![
         (
             "a language no extractor reads",
             unread,
             vec!["Go", "TypeScript"],
-            vec!["Kotlin"],
+            vec!["Swift"],
             vec!["typescript-imports"],
         ),
         (
@@ -620,6 +620,13 @@ fn a_language_no_extractor_reads_is_detected_and_named() {
             vec!["Elixir"],
             vec![],
             vec!["elixir-references"],
+        ),
+        (
+            "a Kotlin repository",
+            vec![("src/main/kotlin/A.kt".to_string(), "class A\n")],
+            vec!["Kotlin"],
+            vec![],
+            vec!["kotlin-imports"],
         ),
         (
             "a Scala repository",
