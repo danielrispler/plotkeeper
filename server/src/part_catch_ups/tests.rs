@@ -1190,7 +1190,7 @@ fn a_part_of_the_personal_map_is_caught_up_on_by_that_map_alone() {
     let stored = CatchUpStore::open(&folder).unwrap().get("a").unwrap();
     assert_eq!(stored.brief.title, "The team's");
     // The page hears whose map each draft and end is of.
-    let heard = heard.0.lock().unwrap();
+    let heard = std::mem::take(&mut *heard.0.lock().unwrap());
     for name in ["catch-up-draft", "catch-up-ended"] {
         let mut of_it = heard.iter().filter(|(heard, _)| heard == name).peekable();
         assert!(of_it.peek().is_some(), "{name}");
