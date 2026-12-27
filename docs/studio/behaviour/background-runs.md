@@ -35,9 +35,12 @@ The sandbox block is this, with plotkeeper's data folder first in `denyRead`, si
              "filesystem": {"denyRead": ["<plotkeeper data folder>", "~/.claude", "~/.claude.json",
                                          "~/.ssh", "~/.aws", "~/.config/gh", "~/.npmrc", "~/.netrc",
                                          "~/.cargo/credentials.toml", "~/.gnupg", "~/.kube",
+                                         "~/.codex", "~/.gemini",
                                          "<each checkout of the project>"],
                             "denyWrite": ["/tmp/claude-<uid>", "/private/tmp/claude-<uid>"]}}}
 ```
+
+The home folder's part of the list (`CREDENTIAL_PATHS` in `runner.rs`) is the proof's too ([Back a law](#back-a-law)), so a path added to it is hidden from both. `~/.codex` and `~/.gemini` are where Codex and Antigravity keep their logins (#1780): before, a check's output could carry one to the model on macOS. A folder that isn't there changes nothing. The list holds default places: a folder that `CODEX_HOME` moves elsewhere is not hidden on macOS.
 
 The project's checkouts are denied for a kind with a shell alone, Back a law: its main checkout, each linked worktree, and the git folder they share when it lies in none of them (`switchboard.rs`, `project_folders`). It works in its clone, which lacks what was left out of it. The list is made as the run is asked for, so a worktree added after that is not on it. When git can't list the checkouts, the run is refused. A project folder that holds the run's own folder, such as a project in the home folder itself, gets the `allowRead` below on macOS too.
 

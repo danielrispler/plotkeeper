@@ -521,7 +521,7 @@ const KEPT_FILES: [(&str, &[&str]); 8] = [
 
 /// Not in the data folder: files of the user's repositories, of the agents and of a background run's folder, names
 /// that say a file holds a secret, and parts of names.
-const ELSEWHERE: [&str; 41] = [
+const ELSEWHERE: [&str; 40] = [
     "agent-{agent}.jsonl",
     "agents-map.copy.json",
     "agents-map.json",
@@ -551,10 +551,9 @@ const ELSEWHERE: [&str; 41] = [
     "server/src/answer.rs .answer.json",
     "server/src/answer.rs .json",
     "server/src/asks.rs .answer.json",
-    "server/src/back_a_law.rs .claude.json",
     "server/src/erase.rs .json",
     "server/src/run_fingerprint.rs {session}.jsonl",
-    "server/src/runner.rs ~/.claude.json",
+    "server/src/runner.rs .claude.json",
     "service-account*.json",
     "service_account*.json",
     "source.json",
