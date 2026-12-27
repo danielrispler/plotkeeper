@@ -563,7 +563,7 @@ fn the_marked_pairs_alone_are_removed_and_other_ignores_reported() {
         // The pairs go as after a move that stopped before they did: a Personal map in its place and none at the root.
         let (at_root, to) = (root.join("system-map.json"), place(root));
         fs::rename(&at_root, &to).unwrap();
-        studio_server::personal_map::move_in(root, &studio_server::map_draft::Disk).unwrap();
+        studio_server::personal_map::move_in(root, &*Fault::new("", &b.file)).unwrap();
         fs::rename(&to, &at_root).unwrap();
         assert_eq!(fs::read_to_string(path).unwrap(), after, "{before}");
         let shown = studio_server::map::read_shown(root);
