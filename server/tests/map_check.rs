@@ -2,6 +2,7 @@
 //! prints, compared with that binary's own output, and exit 0 on a pass, 1 on a fail and 2 on an error.
 
 use std::{
+    fs,
     path::Path,
     process::{Command, Output},
 };
@@ -37,6 +38,16 @@ fn plotkeeper(args: &[&str]) -> Output {
     run(env!("CARGO_BIN_EXE_plotkeeper").as_ref(), args, &[])
 }
 
+/// `plotkeeper` started in `folder`, for a command that finds the repository from its folder.
+fn plotkeeper_in(folder: &Path, args: &[&str]) -> Output {
+    run_in(
+        Some(folder),
+        env!("CARGO_BIN_EXE_plotkeeper").as_ref(),
+        args,
+        &[],
+    )
+}
+
 /// `system-map`, the checker's own binary, which a workspace build (`npm run check`'s `cargo nextest run --workspace`) puts beside
 /// `plotkeeper`.
 fn system_map(args: &[&str]) -> Output {
@@ -54,8 +65,16 @@ fn system_map_with(args: &[&str], env: &[(&str, &str)]) -> Output {
 }
 
 fn run(binary: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    run_in(None, binary, args, env)
+}
+
+fn run_in(folder: Option<&Path>, binary: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let home = tempfile::tempdir().unwrap();
-    Command::new(binary)
+    let mut command = Command::new(binary);
+    if let Some(folder) = folder {
+        command.current_dir(folder);
+    }
+    command
         .env_remove("GITHUB_ACTIONS")
         .env_remove("GITHUB_EVENT_NAME")
         .env_remove("GITHUB_BASE_REF")
@@ -67,6 +86,155 @@ fn run(binary: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         .args(args)
         .output()
         .unwrap()
+}
+
+/// A repository tracking `alpha/a.rs`, and no map.
+fn repo_with_alpha() -> (tempfile::TempDir, String) {
+    let (dir, root) = repo();
+    std::fs::create_dir_all(dir.path().join("alpha")).unwrap();
+    std::fs::write(dir.path().join("alpha/a.rs"), "x\n").unwrap();
+    git(dir.path(), &["add", "-A"]);
+    git(dir.path(), &["commit", "-q", "-m", "Files"]);
+    (dir, root)
+}
+
+/// [`repo_with_alpha`] with `MAP` in its Git folder: the Personal map (#1743).
+fn personal_project() -> (tempfile::TempDir, String) {
+    let (dir, root) = repo_with_alpha();
+    let folder = dir.path().join(".git/plotkeeper");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("system-map.json"), MAP).unwrap();
+    (dir, root)
+}
+
+/// [`repo_with_alpha`] with `MAP` at its root, untracked: the map a checkout keeps out of Git.
+fn root_project() -> (tempfile::TempDir, String) {
+    let (dir, root) = repo_with_alpha();
+    fs::write(dir.path().join("system-map.json"), MAP).unwrap();
+    (dir, root)
+}
+
+#[cfg_attr(
+    windows,
+    ignore = "it looks for `system-map` without `.exe`, and runs git in a verbatim folder, until #939 and #947"
+)]
+#[test]
+fn map_check_reads_a_personal_map_as_the_same_map_at_the_root_does() {
+    let (_root_dir, root_repo) = root_project();
+    let (dir, main) = personal_project();
+    let at_root = system_map(&["check", "--root", &root_repo]);
+    assert_eq!(at_root.status.code(), Some(0), "{at_root:?}");
+    let parent = tempfile::tempdir().unwrap();
+    let linked = parent.path().join("linked");
+    git(
+        dir.path(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            linked.to_str().unwrap(),
+            "-b",
+            "linked",
+        ],
+    );
+    let linked = linked.canonicalize().unwrap().display().to_string();
+    let cases = [
+        (
+            "the main checkout",
+            plotkeeper(&["map", "check", "--root", &main]),
+        ),
+        (
+            "a linked worktree",
+            plotkeeper(&["map", "check", "--root", &linked]),
+        ),
+        (
+            "a linked worktree's folder",
+            plotkeeper_in(Path::new(&linked), &["map", "check"]),
+        ),
+    ];
+    for (name, ours) in cases {
+        assert_eq!(
+            ours.status.code(),
+            at_root.status.code(),
+            "{name}: {ours:?}"
+        );
+        assert_eq!(ours.stdout, at_root.stdout, "{name}");
+        assert_eq!(ours.stderr, at_root.stderr, "{name}");
+    }
+}
+
+#[cfg_attr(
+    windows,
+    ignore = "it looks for `system-map` without `.exe`, and runs git in a verbatim folder, until #939 and #947"
+)]
+#[test]
+fn commit_and_base_never_read_the_personal_map() {
+    let (_dir, root) = personal_project();
+    for args in [["--commit", "HEAD"], ["--base", "HEAD"]] {
+        let args: Vec<&str> = ["check", "--root", &root].into_iter().chain(args).collect();
+        let ours = plotkeeper(&[["map"].as_slice(), &args].concat());
+        let theirs = system_map(&args);
+        assert_eq!(ours.status.code(), theirs.status.code(), "{args:?}");
+        assert_eq!(ours.stdout, theirs.stdout, "{args:?}");
+        assert_eq!(ours.stderr, theirs.stderr, "{args:?}");
+    }
+}
+
+#[cfg_attr(
+    windows,
+    ignore = "it looks for `system-map` without `.exe`, and runs git in a verbatim folder, until #939 and #947"
+)]
+#[test]
+fn map_flag_checks_a_map_file_outside_the_repository_against_its_files() {
+    let (_root_dir, root_repo) = root_project();
+    let (_dir, root) = repo_with_alpha();
+    let outside = tempfile::tempdir().unwrap();
+    let map = outside.path().join("map.json");
+    fs::write(&map, MAP).unwrap();
+    let map = map.to_str().unwrap();
+    let at_root = system_map(&["check", "--root", &root_repo]);
+    for ours in [
+        system_map(&["check", "--root", &root, "--map", map]),
+        plotkeeper(&["map", "check", "--root", &root, "--map", map]),
+    ] {
+        assert_eq!(ours.status.code(), at_root.status.code(), "{ours:?}");
+        assert_eq!(ours.stdout, at_root.stdout);
+        assert_eq!(ours.stderr, at_root.stderr);
+    }
+    let missing = outside.path().join("gone.json");
+    let missing = missing.to_str().unwrap();
+    let out = plotkeeper(&["map", "check", "--root", &root, "--map", missing]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(missing),
+        "{out:?}"
+    );
+}
+
+#[cfg_attr(
+    windows,
+    ignore = "it looks for `system-map` without `.exe`, and runs git in a verbatim folder, until #939 and #947"
+)]
+#[test]
+fn map_flag_with_commit_or_base_is_an_error() {
+    let (_dir, root) = repo_with_alpha();
+    for extra in [["--commit", "HEAD"], ["--base", "HEAD"]] {
+        let args: Vec<&str> = ["check", "--root", &root, "--map", "map.json"]
+            .into_iter()
+            .chain(extra)
+            .collect();
+        for out in [
+            plotkeeper(&[["map"].as_slice(), &args].concat()),
+            system_map(&args),
+        ] {
+            assert_eq!(out.status.code(), Some(2), "{extra:?}: {out:?}");
+            assert!(out.stdout.is_empty(), "{extra:?}: {out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("--map"),
+                "{extra:?}: {out:?}"
+            );
+        }
+    }
 }
 
 #[cfg_attr(
