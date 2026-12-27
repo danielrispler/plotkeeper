@@ -1143,8 +1143,11 @@ fn not_fetched(said: &str) -> Option<String> {
             "this repository is a partial clone, and its remote no longer has an object it lacks: {object}"
         ));
     }
-    let why = said.lines().find_map(|line| line.split_once("fatal: "));
-    let why = why.map_or("", |(_, why)| why.trim());
+    // The clone's own end, which another process writes: it can come before the reason.
+    let why = (said.lines().filter_map(|line| line.split_once("fatal: ")))
+        .map(|(_, why)| why.trim())
+        .find(|why| !why.starts_with("git upload-pack: "))
+        .unwrap_or_default();
     Some(format!(
         "this repository is a partial clone, and the files it lacks could not be fetched from its remote: {why}"
     ))
@@ -1777,6 +1780,25 @@ fn prove_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// git's `upload-pack` says its own end in a process of its own, so that line comes before or after the reason.
+    #[test]
+    fn a_failed_fetch_says_why_whichever_line_git_wrote_first() {
+        let end = "error: git upload-pack: git-pack-objects died with error.\nfatal: git upload-pack: aborting due to possible repository corruption on the remote side.\n";
+        let reason = "remote: fatal: '/w/origin.git' does not appear to be a git repository        \nremote: fatal: Could not read from remote repository.        \n";
+        let object = "remote: fatal: could not fetch 6178079 from promisor remote        \n";
+        for said in [
+            format!("{reason}{object}{end}"),
+            format!("{end}{reason}{object}"),
+            format!("{reason}{end}{object}"),
+        ] {
+            assert_eq!(
+                not_fetched(&said).unwrap(),
+                "this repository is a partial clone, and the files it lacks could not be fetched from its remote: '/w/origin.git' does not appear to be a git repository",
+                "{said}"
+            );
+        }
+    }
 
     #[test]
     fn a_test_patch_may_touch_tests_folders_and_the_map_only() {
