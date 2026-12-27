@@ -48,7 +48,7 @@ plotkeeper doesn't start or control your agents. Keep using your terminal or edi
 | **Explain my map:** every part in plain words, and what you missed | Claude Code, or a prompt for your own agent | $0.37 to $4.62 |
 | **Explain this PR:** before, now and what could break | Claude Code or Codex, GitHub's `gh` and an explained map | $0.12 to $0.67 |
 
-Those are API prices from our trials. On a Claude subscription it uses your plan instead. Codex tells no price: it uses your Codex login. Explaining your map gives Claude Code a copy of the project's files. Explaining a PR sends its description and up to 64 KB of its diff.
+Those are Claude API prices from our trials; a subscription uses your plan instead. Explaining your map gives Claude Code a copy of the project's files. Explaining a PR sends its description and up to 64 KB of its diff.
 
 ## Why I built it
 

@@ -36,7 +36,8 @@ const empty = {
   settings_files: { settings: null, keymap: null },
   watch: [],
   wired: { wired: true, blocked: null, agents: [] },
-  writers: { writers: [], summaries_on: false, keys: [], base_url: null, key_store: "" },
+  // `briefs` is for the page in site/play/, which was built before `brief_writers`.
+  writers: { writers: [], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "" },
 };
 
 /** What the page is answered from: the kept commands, and the empty value of the others, null for one not named. */
