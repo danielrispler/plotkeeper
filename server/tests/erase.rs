@@ -520,8 +520,10 @@ const KEPT_FILES: [(&str, &[&str]); 8] = [
 
 /// Not in the data folder: files of the user's repositories, of the agents and of a background run's folder, names
 /// that say a file holds a secret, and parts of names.
-const ELSEWHERE: [&str; 39] = [
+const ELSEWHERE: [&str; 41] = [
     "agent-{agent}.jsonl",
+    "agents-map.copy.json",
+    "agents-map.json",
     "back-a-law.json",
     "claude-code.json",
     "codex-hooks.json",

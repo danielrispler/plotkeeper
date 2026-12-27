@@ -367,7 +367,7 @@ impl MapDrafts {
     /// The claimed map, whose text is `text`, becomes the Personal map. The claimed file goes last, so while it is there this is not done.
     fn take_claimed(&self, main: &str, at: &At<'_>, text: &str) -> Result<(), String> {
         let mine = personal_map::held(at.root).and_then(|mine| fs::read(mine).ok());
-        let copy = at.claimed.with_extension("copy.json");
+        let copy = at.claimed.with_file_name("agents-map.copy.json");
         if mine.as_deref() == Some(text.as_bytes()) {
             // plotkeeper stopped once it had saved this one, and the backup has the map before it.
             map_drift::start_new(main, text)?;
