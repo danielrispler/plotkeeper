@@ -1,6 +1,7 @@
 //! `plotkeeper map check` as it runs in a repository, in CI or at the prompt (spec #753, "Keep it current"): what `system-map check`
 //! prints, compared with that binary's own output, and exit 0 on a pass, 1 on a fail and 2 on an error.
 
+mod isolated_home;
 use std::{
     fs,
     path::Path,
@@ -159,7 +160,60 @@ fn map_check_reads_a_personal_map_as_the_same_map_at_the_root_does() {
             "{name}: {ours:?}"
         );
         assert_eq!(ours.stdout, at_root.stdout, "{name}");
-        assert_eq!(ours.stderr, at_root.stderr, "{name}");
+        // Beside what the checker says, it names the file it read.
+        let said = String::from_utf8(ours.stderr).unwrap();
+        let (read, rest) = said.split_once('\n').unwrap_or_default();
+        assert!(
+            read.ends_with(".git/plotkeeper/system-map.json"),
+            "{name}: {said}"
+        );
+        assert_eq!(rest.as_bytes(), at_root.stderr, "{name}");
+    }
+}
+
+#[test]
+fn map_check_reads_the_map_the_user_chose() {
+    use studio_server::personal_map::{Which, map_show};
+    isolated_home::set();
+    let gone = MAP.replace("alpha/\"]", "gone/\"]");
+    // (the map chosen, whether the team still has one, whether the Personal map is the one read)
+    for (which, team, personal) in [
+        (None, true, true),
+        (Some(Which::Mine), true, true),
+        (Some(Which::Team), true, false),
+        (Some(Which::Team), false, true),
+    ] {
+        let row = format!("{which:?}, a team's map: {team}");
+        let (dir, root) = personal_project();
+        if team {
+            fs::write(dir.path().join("system-map.json"), MAP).unwrap();
+            git(dir.path(), &["add", "system-map.json"]);
+            git(dir.path(), &["commit", "-qm", "map"]);
+        }
+        if let Some(which) = which {
+            map_show(&root, which).unwrap();
+        }
+        // The one that is not to be read fails the check.
+        let mine = dir.path().join(".git/plotkeeper/system-map.json");
+        let other = if personal {
+            dir.path().join("system-map.json")
+        } else {
+            mine
+        };
+        if other.exists() {
+            fs::write(other, &gone).unwrap();
+        }
+        let ran = Command::new(env!("CARGO_BIN_EXE_plotkeeper"))
+            .args(["map", "check"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(ran.status.code(), Some(0), "{row}: {ran:?}");
+        let said = String::from_utf8(ran.stderr).unwrap();
+        let named = said
+            .replace('\\', "/")
+            .contains(".git/plotkeeper/system-map.json");
+        assert_eq!(named, personal, "{row}: {said}");
     }
 }
 

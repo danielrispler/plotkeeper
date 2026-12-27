@@ -471,7 +471,7 @@ fn a_folder_that_is_not_plotkeepers_alone_is_neither_written_nor_removed() {
         assert_eq!(state["source"], named("Mine"), "{what}");
         // The user sees why a map their agent wrote waits; another program's folder is no business of the page.
         let problems = &state["import"]["problems"];
-        if *what == "a third file" {
+        if ["a third file", "tracked"].contains(what) {
             assert!(
                 problems[0].as_str().unwrap().contains(says),
                 "{what}: {problems}"
@@ -481,7 +481,90 @@ fn a_folder_that_is_not_plotkeepers_alone_is_neither_written_nor_removed() {
         }
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(files(b.root()), before, "{what}");
+        if *what == "tracked" {
+            // What the line says to run lets it in.
+            let line = problems[0].as_str().unwrap();
+            let unstage = quoted(line)[0].strip_prefix("git ").unwrap();
+            git(b.root(), &unstage.split(' ').collect::<Vec<_>>());
+            assert_eq!(b.state()["source"], named("Agent"), "{what}");
+            assert_eq!(git(b.root(), &["status", "--porcelain"]), "", "{what}");
+        }
     }
+}
+
+#[test]
+fn a_map_changed_after_its_copy_was_made_is_not_replaced_until_the_agent_brings_that_in() {
+    let named_by_hand = |b: &Bench, name: &str| {
+        let edit = json!({ "edit": { "kind": "rename", "part": "app", "name": name } });
+        b.call("map_edit", edit).unwrap();
+    };
+    // What a kept law does: it writes the file, beside the page's edits.
+    let law_kept = |b: &Bench| {
+        let mut map: Value = serde_json::from_slice(&fs::read(b.place()).unwrap()).unwrap();
+        map["laws"] = json!([{"id":"once","on":"app","text":"Runs once.","backing":"trust"}]);
+        write(&b.place(), &map.to_string());
+    };
+    for changed in ["an edit", "a kept law", "an edit after another agent's map"] {
+        let b = bench();
+        write(&b.place(), &named("Mine"));
+        b.start(true).unwrap();
+        if changed.contains("after") {
+            b.agent_writes(&named("First"));
+            assert_eq!(b.state()["source"], named("First"), "{changed}");
+            fs::create_dir_all(b.folder()).unwrap();
+        }
+        if changed == "a kept law" {
+            law_kept(&b);
+        } else {
+            named_by_hand(&b, "By hand");
+        }
+        let mut live = fs::read_to_string(b.place()).unwrap();
+        // The agent's text is of the map before that. Then another one, after the map changed again.
+        for round in 1..3 {
+            let agents = named(&format!("Agent {round}"));
+            b.agent_writes(&agents);
+            for by in ["a turn's end", "a read", "a read"] {
+                if by == "a read" {
+                    let import = &b.state()["import"];
+                    assert_eq!(import["state"], "problems", "{changed}, {round}");
+                    let problems = import["problems"].as_array().unwrap();
+                    let said = problems[0].as_str().unwrap();
+                    assert_eq!(problems.len(), 1, "{changed}: {said}");
+                    let place = b.place().display().to_string();
+                    assert!(said.contains(&place), "{changed}: {said}");
+                    assert!(said.contains("changed in plotkeeper"), "{changed}: {said}");
+                } else {
+                    let before = b.told();
+                    b.turn_ends_in(b.root());
+                    b.hears(before, 1);
+                }
+                assert_eq!(b.state()["source"], live, "{changed}, {round}");
+                assert_eq!(fs::read_to_string(b.place()).unwrap(), live);
+                assert_eq!(fs::read_to_string(b.file()).unwrap(), agents);
+            }
+            if round == 1 {
+                named_by_hand(&b, "By hand again");
+                live = fs::read_to_string(b.place()).unwrap();
+                // The same refused text is no answer to the second change either.
+                assert_eq!(b.state()["import"]["state"], "problems", "{changed}");
+            }
+        }
+        let merged = named("By hand again, and the agent's");
+        b.agent_writes(&merged);
+        assert_eq!(b.state()["source"], merged, "{changed}");
+        b.has_taken(&merged, changed);
+        assert_eq!(b.backup(), live, "{changed}");
+    }
+    // The user takes the edit back: the agent's text is of this very map again.
+    let b = bench();
+    write(&b.place(), &named("Mine"));
+    b.start(true).unwrap();
+    named_by_hand(&b, "By hand");
+    b.agent_writes(&named("Agent"));
+    assert_eq!(b.state()["import"]["state"], "problems");
+    b.call("map_edits_undo", json!({})).unwrap();
+    assert_eq!(b.state()["source"], named("Agent"));
+    assert_eq!(b.backup(), named("Mine"));
 }
 
 /// Each file outside Git's own under `root`, through no link, with its text; and the Personal map.

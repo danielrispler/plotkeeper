@@ -212,8 +212,8 @@ fn start(home: &std::path::Path, windows: bool) -> ExitCode {
     }
 }
 
-/// `map check`'s arguments with the repository's Personal map as `--map` when there is one (#1744), so the check reads the map
-/// `personal_map::file` names from any worktree. `--commit`, `--base` and `--map` keep their own map: commits and a file given.
+/// `map check`'s arguments with the repository's Personal map as `--map` when that is the one the user sees (#1744), so the check reads it
+/// from any worktree, and says so. `--commit`, `--base` and `--map` keep their own map: commits and a file given.
 fn checked_map(mut args: Vec<String>) -> Vec<String> {
     if args
         .iter()
@@ -227,7 +227,13 @@ fn checked_map(mut args: Vec<String>) -> Vec<String> {
         .and_then(|i| args.get(i + 1))
         .map_or(".", String::as_str);
     let root = Path::new(root);
-    if let Some(file) = personal_map_of(root) {
+    if personal_map::on_screen(root)
+        && let Some(file) = personal_map_of(root)
+    {
+        eprintln!(
+            "plotkeeper map: checked your Personal map, {}",
+            file.display()
+        );
         args.extend(["--map".into(), file.to_string_lossy().into_owned()]);
     }
     args

@@ -777,6 +777,50 @@ fn laws_go_with_their_map_through_a_share_and_back() {
     assert!(!root.exists());
 }
 
+/// A checkout whose move waits, before it removes the original, until the test lets it go on.
+struct Halting {
+    reached: std::sync::mpsc::Sender<()>,
+    go_on: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl studio_server::map_draft::CheckoutIo for Halting {
+    fn remove(&self, path: &Path) -> std::io::Result<()> {
+        self.reached.send(()).unwrap();
+        self.go_on.lock().unwrap().recv().unwrap();
+        fs::remove_file(path)
+    }
+}
+
+#[test]
+fn a_draft_laws_pressed_during_a_share_is_the_shared_maps() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.personal();
+    fs::remove_file(Path::new(&b.main).join("system-map.json")).unwrap();
+    let mut config = studio_server::map_draft::Config::in_data(b.dir.path());
+    config.gh = Some(b.dir.path().join("gh"));
+    let (reached, at_removal) = std::sync::mpsc::channel();
+    let (go_on, wait) = std::sync::mpsc::channel();
+    let halting = Halting {
+        reached,
+        go_on: wait.into(),
+    };
+    let maps = MapDrafts::with_checkout(config, &b.runner, Box::new(halting));
+    b.drafts = maps.law_drafts.clone();
+    std::thread::scope(|threads| {
+        let shared = threads.spawn(|| maps.share(&b.main, Ticked::default()));
+        at_removal.recv().unwrap();
+        let started = threads.spawn(|| b.drafts.start(&b.main, "db"));
+        // Long enough for the press to read what it reads without waiting.
+        std::thread::sleep(Duration::from_millis(500));
+        go_on.send(()).unwrap();
+        shared.join().unwrap().unwrap();
+        started.join().unwrap().unwrap();
+    });
+    assert_eq!(b.view()["fills"].as_array().unwrap().len(), 1);
+    b.wait(|v| ids(v) == ["db-skips"]);
+}
+
 /// Rewrites the stored draft as version 0.13.0 does: without what it doesn't know.
 fn rewritten_by_an_older_build(b: &Bench) {
     let file = b.stored();

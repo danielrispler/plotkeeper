@@ -123,11 +123,11 @@ static WRITING: Mutex<()> = Mutex::new(());
 
 /// Which map the project that holds `folder` shows, so whose marks are meant.
 pub(crate) fn whose(folder: &str) -> Which {
-    let folder = Path::new(folder);
-    // The team's may be chosen with no team's map there: then the Personal map shows.
-    let mine = crate::personal_map::on_screen(folder)
-        || (crate::personal_map::held(folder).is_some() && crate::map::read_map(folder).personal);
-    if mine { Which::Mine } else { Which::Team }
+    if crate::personal_map::on_screen(Path::new(folder)) {
+        Which::Mine
+    } else {
+        Which::Team
+    }
 }
 
 /// Where the marks of the map `which` of the project that holds `folder` are kept: `map-drift/<main>.json` in the data folder, or

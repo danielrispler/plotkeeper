@@ -131,9 +131,20 @@ struct Shown {
     /// The draft PR that Share with the team pushed and has not finished with, so a press again finds that PR and opens no second one.
     #[serde(skip_serializing_if = "Option::is_none")]
     sharing: Option<Sharing>,
+    /// The [`text_id`] of the map that Share with the team wrote at the root: no map to ask about once it is the only one. Beside a
+    /// Personal map it is, since the share stopped before that one went.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shared: Option<String>,
     /// The [`text_id`] of the copy last put out for the user's own agent to update (`map_import.rs`).
     #[serde(skip_serializing_if = "Option::is_none")]
     copied: Option<String>,
+    /// The [`text_id`] of the Personal map as that agent knows it beside the copy: the one its text was refused for, or its own, once
+    /// that was taken in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    known: Option<String>,
+    /// The [`text_id`] of the agent's text that was refused, because the Personal map changed after the copy was made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refused: Option<String>,
 }
 
 /// A sharing by a draft PR, under way: what it pushed, and the [`text_id`] of the Personal map it was pushed from.
@@ -163,10 +174,12 @@ pub(crate) fn chosen(main: &str) -> Which {
     shown_file(main).map_or(Which::Mine, |file| read_shown(&file).which)
 }
 
-/// Whether the repository that holds `folder` has a Personal map and shows it, also beside a team's.
-pub(crate) fn on_screen(folder: &Path) -> bool {
-    held(folder).is_some()
-        && studio_workbench::main_checkout(folder).is_ok_and(|main| chosen(&main) == Which::Mine)
+/// Whether the repository that holds `folder` has a Personal map and shows it, also beside a team's: as [`crate::map::read_map`] says,
+/// which shows it too when the team's was chosen and is gone.
+pub fn on_screen(folder: &Path) -> bool {
+    let is_chosen =
+        || studio_workbench::main_checkout(folder).is_ok_and(|main| chosen(&main) == Which::Mine);
+    held(folder).is_some() && (is_chosen() || crate::map::read_map(folder).personal)
 }
 
 /// `map_show`: shows `project`'s Personal map or its team's from now on, whenever it has both.
@@ -211,9 +224,45 @@ pub(crate) fn copied(main: &str) -> Option<String> {
     read_shown(&shown_file(main)?).copied
 }
 
-/// Keeps `map` as the text of [`copied`].
-pub(crate) fn keep_copied(main: &str, map: &[u8]) -> Result<(), String> {
-    update_shown(main, |shown| shown.copied = Some(text_id(map)))
+/// Keeps `map` as the text of [`copied`]; with none, the agent starts a new map, which replaces whichever is there.
+pub(crate) fn keep_copied(main: &str, map: Option<&[u8]>) -> Result<(), String> {
+    update_shown(main, |shown| {
+        shown.copied = map.map(text_id);
+        (shown.known, shown.refused) = (None, None);
+    })
+}
+
+/// Whether the agent's `text` was refused for the Personal map `mine` and still is.
+pub(crate) fn is_refused(main: &str, mine: &[u8], text: &[u8]) -> bool {
+    shown_file(main).is_some_and(|file| {
+        let shown = read_shown(&file);
+        shown.refused == Some(text_id(text)) && shown.copied != Some(text_id(mine))
+    })
+}
+
+/// Whether the agent's `text` may replace the Personal map `mine` of `main`: not when the agent works on from a copy or from its own
+/// last text, and the map changed since. The refusal is remembered, with the map as it is now: another text of the agent's may replace that one.
+pub(crate) fn may_replace(main: &str, mine: &[u8], text: &[u8]) -> Result<bool, String> {
+    if is_refused(main, mine, text) {
+        return Ok(false);
+    }
+    let shown = read_shown(&shown_file(main).ok_or("no home folder")?);
+    let now = Some(text_id(mine));
+    let is_new = shown.copied.is_none() && shown.known.is_none();
+    let is_known = is_new || now == shown.copied || now == shown.known;
+    if !is_known {
+        update_shown(main, |shown| {
+            (shown.known, shown.refused) = (now, Some(text_id(text)));
+        })?;
+    }
+    Ok(is_known)
+}
+
+/// The agent's `text` is the Personal map now, so what it writes next is of that one.
+pub(crate) fn replaced_by(main: &str, text: &[u8]) -> Result<(), String> {
+    update_shown(main, |shown| {
+        (shown.known, shown.refused) = (Some(text_id(text)), None);
+    })
 }
 
 /// The user, or plotkeeper by writing it, answered for the map `text` at the root of the main checkout `main`.
@@ -223,24 +272,43 @@ pub(crate) fn answer(main: &str, text: &[u8]) -> Result<(), String> {
     })
 }
 
+/// Share with the team writes the map `text` to the root of the main checkout `main`, or with none has failed to.
+pub(crate) fn keep_shared(main: &str, text: Option<&[u8]>) -> Result<(), String> {
+    update_shown(main, |shown| shown.shared = text.map(text_id))
+}
+
 /// The map `text` is the Personal map on screen from now on, and no longer one left at the root.
 pub(crate) fn show_mine(main: &str, text: &[u8]) -> Result<(), String> {
     update_shown(main, |shown| {
         shown.which = Which::Mine;
         shown.answered.remove(&text_id(text));
+        shown.shared = None;
     })
 }
 
-/// plotkeeper is about to write `after` over `path`, a map of the checkout at `root`: one at the root that the user has answered for
-/// stays answered.
+/// plotkeeper is about to write `after` over `path`, a map of the checkout at `root`: one at the root that the user has answered for, or
+/// shared, stays so.
 pub(crate) fn follow_answer(root: &Path, path: &Path, after: &str) {
     let main = root.display().to_string();
-    let answered = path == team_file(root)
-        && shown_file(&main).is_some_and(|file| {
-            let answered = read_shown(&file).answered;
-            fs::read(path).is_ok_and(|before| answered.contains(&text_id(&before)))
-        });
-    if answered && let Err(why) = answer(&main, after.as_bytes()) {
+    let Some(file) = shown_file(&main).filter(|_| path == team_file(root)) else {
+        return;
+    };
+    let Ok(before) = fs::read(path).map(|text| text_id(&text)) else {
+        return;
+    };
+    let shown = read_shown(&file);
+    let (answered, shared) = (
+        shown.answered.contains(&before),
+        shown.shared == Some(before),
+    );
+    let mut followed = Ok(());
+    if answered {
+        followed = answer(&main, after.as_bytes());
+    }
+    if shared {
+        followed = followed.and(keep_shared(&main, Some(after.as_bytes())));
+    }
+    if let Err(why) = followed {
         log::warn!("map: {why}");
     }
 }
@@ -260,13 +328,26 @@ pub(crate) fn root_map(main: &str) -> Option<RootMap> {
     if tracked(root) || crate::map::readable(&text).is_err() {
         return None;
     }
+    let shown = read_shown(&shown_file(main)?);
+    let id = text_id(text.as_bytes());
     let asked = match held(root) {
         Some(mine) => (fs::read(mine).ok()? != text.as_bytes()).then_some(RootMap::Differs),
-        // One that plotkeeper or the user's own rule hides is where it was put to stay.
-        None => (visibility(root) == (false, None)).then_some(RootMap::Found),
+        // One that plotkeeper or the user's own rule hides is where it was put to stay, until another map was removed beside it.
+        None => (shown.shared.as_ref() != Some(&id)
+            && (visibility(root) == (false, None) || left_hidden(root, &text)))
+        .then_some(RootMap::Found),
     }?;
-    let answered = read_shown(&shown_file(main)?).answered;
-    (!answered.contains(&text_id(text.as_bytes()))).then_some(asked)
+    (!shown.answered.contains(&id)).then_some(asked)
+}
+
+/// Whether the map `text` at the root of the main checkout `root` is one the two lines still hide there, beside which the user started
+/// over from another: no map shows then, and this one waits for the user's answer.
+pub(crate) fn left_hidden(root: &Path, text: &str) -> bool {
+    let main = root.display().to_string();
+    let removed = crate::pr_briefs::project_path("first-map", &main)
+        .and_then(|file| read_backup(&backup_file(&file)).ok()?)
+        .is_some_and(|copy| copy.set_aside && copy.map != text);
+    removed && visibility(root).0
 }
 
 /// Whether the map of the repository that holds `folder` moved here from the root and the page has not said so yet.
@@ -276,7 +357,8 @@ pub(crate) fn moved(folder: &Path, main: &str) -> bool {
 
 /// Moves the map an earlier version hid at the root of `folder`'s main checkout into its [`place`], once. A stop at any step leaves a
 /// whole copy, and the next call finishes: the two exclude lines go last, so while they are there a move may be due. A step that fails
-/// leaves the map at the root as it was. Another map in the place already: both stay.
+/// leaves the map at the root as it was. Another map in the place already, or removed from it by Start over: both stay. With no map at
+/// the root the lines go too, so they never hide one that comes later.
 pub fn move_in(folder: &Path, checkout: &dyn CheckoutIo) -> Result<(), String> {
     let main = studio_workbench::main_checkout(folder)?;
     let root = Path::new(&main);
@@ -287,10 +369,8 @@ pub fn move_in(folder: &Path, checkout: &dyn CheckoutIo) -> Result<(), String> {
     let _guard = crate::map_edits::lock();
     let old = team_file(root);
     let found = match fs::symlink_metadata(&old) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            // Stopped before the lines went, or the lines of a map that was removed: the place needs none.
-            return held(root).map_or(Ok(()), |_| track(root));
-        }
+        // Stopped before the lines went, or the lines of a map that was removed.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return remove_lines(root),
         found => found.map_err(|e| e.to_string())?,
     };
     if !found.is_file() || !visibility(root).0 {
@@ -298,6 +378,9 @@ pub fn move_in(folder: &Path, checkout: &dyn CheckoutIo) -> Result<(), String> {
     }
     let changed = found.modified().map_err(|e| e.to_string())?;
     let map = fs::read(&old).map_err(|e| e.to_string())?;
+    if held(root).is_none() && std::str::from_utf8(&map).is_ok_and(|text| left_hidden(root, text)) {
+        return Ok(());
+    }
     let new = make_place(root)?;
     match fs::read(&new) {
         Ok(there) if there != map => return Ok(()),
@@ -324,7 +407,7 @@ pub fn move_in(folder: &Path, checkout: &dyn CheckoutIo) -> Result<(), String> {
     };
     // Before the removal, so a stop after it still has the page say where the map went.
     moving.run(|| update_shown(&main, |shown| shown.moved = true))?;
-    track(root)
+    remove_lines(root)
 }
 
 /// A map's way from one file to another. A stop at any step leaves a whole copy, and the same call again finishes; a step that fails
@@ -507,25 +590,63 @@ pub(crate) fn visibility(root: &Path) -> (bool, Option<String>) {
     (ours && !tracked(root), source.filter(|_| !ours))
 }
 
-/// Removes every marked pair, so none keeps the map ignored; the person's own lines stay as they are.
-pub(crate) fn track(root: &Path) -> Result<(), String> {
+/// Removes every marked pair from Git's exclude file, so none hides a map at the root; the person's own lines stay as they are.
+pub(crate) fn remove_lines(root: &Path) -> Result<(), String> {
+    without_lines(root).map(drop)
+}
+
+/// [`remove_lines`]; the exclude file and its text before, when it had a pair.
+fn without_lines(root: &Path) -> Result<Option<(PathBuf, Vec<u8>)>, String> {
     let path = exclude_path(root)?;
-    check_path(&path).map_err(|e| e.to_string())?;
-    let mut bytes = match fs::read(&path) {
+    let before = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
-    let picked = entries(&bytes);
-    if !picked.is_empty() {
-        // Last first, so each earlier range still holds.
-        for (_, range) in picked.into_iter().rev() {
-            bytes.drain(range);
-        }
-        studio_workbench::write_atomic(&path, &bytes)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+    let picked = entries(&before);
+    if picked.is_empty() {
+        return Ok(None);
     }
-    Ok(())
+    check_path(&path).map_err(|e| e.to_string())?;
+    let mut bytes = before.clone();
+    // Last first, so each earlier range still holds.
+    for (_, range) in picked.into_iter().rev() {
+        bytes.drain(range);
+    }
+    studio_workbench::write_atomic(&path, &bytes)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Some((path, before)))
+}
+
+/// The map at a root, or one about to be written there, with the two lines gone. They come back when this is dropped before
+/// [`Revealed::stays`], so that what is refused or fails leaves a hidden map hidden.
+pub(crate) struct Revealed(Option<(PathBuf, Vec<u8>)>);
+
+impl Revealed {
+    pub(crate) fn stays(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Revealed {
+    fn drop(&mut self) {
+        if let Some((path, before)) = self.0.take()
+            && let Err(e) = studio_workbench::write_atomic(&path, &before)
+        {
+            log::warn!("map: {} was not put back: {e}", path.display());
+        }
+    }
+}
+
+/// Lets Git see the map at `root`, refused while a rule of the user's own still ignores it.
+pub(crate) fn reveal(root: &Path) -> Result<Revealed, String> {
+    let revealed = Revealed(without_lines(root)?);
+    match visibility(root).1 {
+        Some(rule) => Err(format!(
+            "Git ignores system-map.json by {rule}: remove that rule to share the map"
+        )),
+        None => Ok(revealed),
+    }
 }
 
 fn check_path(path: &Path) -> io::Result<()> {
@@ -561,33 +682,28 @@ pub(crate) fn read_backup(file: &Path) -> Result<Option<Backup>, String> {
 }
 
 pub(crate) fn backup(file: &Path, map: &str) -> Result<(), String> {
+    save_backup(file, map, false)
+}
+
+/// [`backup`] of the map Start over removes.
+pub(crate) fn set_aside(file: &Path, map: &str) -> Result<(), String> {
+    save_backup(file, map, true)
+}
+
+fn save_backup(file: &Path, map: &str, set_aside: bool) -> Result<(), String> {
     let at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    save_backup(
-        file,
-        &Backup {
-            map: map.into(),
-            at,
-            set_aside: false,
-        },
-    )
-}
-
-pub(crate) fn set_aside(file: &Path) -> Result<(), String> {
-    if let Some(mut copy) = read_backup(file)? {
-        copy.set_aside = true;
-        save_backup(file, &copy)?;
-    }
-    Ok(())
-}
-
-fn save_backup(file: &Path, record: &Backup) -> Result<(), String> {
+    let record = Backup {
+        map: map.into(),
+        at,
+        set_aside,
+    };
     let saved = file
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| serde_json::to_vec(record).map_err(io::Error::other))
+        .and_then(|()| serde_json::to_vec(&record).map_err(io::Error::other))
         .and_then(|bytes| studio_workbench::write_atomic(file, &bytes));
     saved.map_err(|e| {
         log::warn!("saving the map backup {}: {e}", file.display());

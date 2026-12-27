@@ -435,6 +435,16 @@ fn make_it_personal_again_puts_the_same_bytes_back_until_a_commit_holds_them() {
         let left = format!("?? {CI_FILE}\n?? AGENTS.md");
         assert_eq!(b.status(), left, "added {added}");
         assert_eq!(b.backup(), map);
+        // It stays the one on screen once the team has one.
+        write(&b.team(), &named("Theirs"));
+        git(b.root(), &["add", "system-map.json"]);
+        let state = b.state();
+        assert_eq!(
+            (state.source.as_ref(), state.other_map),
+            (Some(&map), Some(Which::Team)),
+            "added {added}"
+        );
+        git(b.root(), &["rm", "-qf", "system-map.json"]);
 
         b.drafts.share(&b.main, NOTHING).unwrap();
         git(b.root(), &["add", "system-map.json"]);
@@ -652,4 +662,88 @@ fn a_link_at_the_root_is_neither_taken_nor_left_nor_shared() {
         assert!(refused.unwrap_err().contains("symbolic link"));
     }
     assert!(b.team().is_symlink() && !b.place().exists());
+}
+
+const LINES: &str =
+    "# plotkeeper: Personal map (Track with Git removes these two lines)\n/system-map.json\n";
+
+#[test]
+fn a_refused_share_leaves_a_hidden_map_hidden() {
+    // (what is in the way, how it comes there, what the refusal says)
+    let rows: [InTheWay; 3] = [
+        (
+            "the user's own rule under plotkeeper's",
+            |b| {
+                let rules = format!("*.json\n{LINES}");
+                write(&b.root().join(".git/info/exclude"), &rules);
+            },
+            "info/exclude:1:*.json",
+        ),
+        (
+            "a folder in the workflow's place",
+            |b| write(&b.root().join(".github/workflows"), "a file\n"),
+            "could not be written",
+        ),
+        (
+            "`gh` never opens a PR for a file at the root",
+            |_| {},
+            "has a map already",
+        ),
+    ];
+    for (what, put, says) in rows {
+        let b = bench();
+        write(&b.team(), &named("Hidden"));
+        write(&b.root().join(".git/info/exclude"), LINES);
+        put(&b);
+        let exclude = fs::read(b.root().join(".git/info/exclude")).unwrap();
+        let status = b.status();
+        let refused = if what.starts_with("`gh`") {
+            b.drafts.share_pr(&b.main, BOTH).map(drop)
+        } else {
+            b.drafts.share(&b.main, BOTH)
+        };
+        let why = refused.unwrap_err();
+        assert!(why.contains(says), "{what}: {why}");
+        assert_eq!(b.status(), status, "{what}");
+        let now = fs::read(b.root().join(".git/info/exclude")).unwrap();
+        assert_eq!(now, exclude, "{what}");
+        assert!(b.shown().2, "{what}");
+    }
+    // One that plotkeeper did not hide is still asked about.
+    let b = bench();
+    write(&b.team(), &named("Found"));
+    write(&b.root().join(".github/workflows"), "a file\n");
+    b.drafts.share(&b.main, BOTH).unwrap_err();
+    assert_eq!(b.state().root_map, Some(RootMap::Found));
+    // One that nothing refuses shows it to Git.
+    let b = bench();
+    write(&b.team(), &named("Hidden"));
+    write(&b.root().join(".git/info/exclude"), LINES);
+    b.drafts.share(&b.main, NOTHING).unwrap();
+    assert_eq!(b.status(), "?? system-map.json");
+}
+
+#[test]
+fn an_edit_after_a_share_that_stopped_asks_about_the_file_it_left() {
+    for answer in [RootAnswer::Take, RootAnswer::Leave] {
+        let b = bench();
+        write(&b.place(), &named("Mine"));
+        let broken = Broken {
+            at: "not removed",
+            stops: true,
+        };
+        let stopping = drafts(&b.data, b.bin.path(), Some(Box::new(broken)));
+        let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            stopping.share(&b.main, NOTHING)
+        }));
+        assert!(ended.is_err());
+        assert_eq!(b.state().root_map, None, "the two are the same");
+        rename(&b, "Edited");
+        assert_eq!(b.state().root_map, Some(RootMap::Differs), "{answer:?}");
+        b.drafts.root_answer(&b.main, answer).unwrap();
+        let state = b.state();
+        assert_eq!((state.root_map, state.personal), (None, true), "{answer:?}");
+        let taken = state.source.unwrap() == named("Mine");
+        assert_eq!(taken, answer == RootAnswer::Take, "{answer:?}");
+    }
 }

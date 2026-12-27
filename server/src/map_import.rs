@@ -68,12 +68,14 @@ enum Foreign {
     NotOurs(String),
     /// Another file is in it.
     Extra(String),
+    /// Git tracks what is in it.
+    Tracked(String),
 }
 
 impl Foreign {
     fn why(self) -> String {
         match self {
-            Foreign::NotOurs(why) | Foreign::Extra(why) => why,
+            Foreign::NotOurs(why) | Foreign::Extra(why) | Foreign::Tracked(why) => why,
         }
     }
 }
@@ -122,9 +124,10 @@ impl<'a> At<'a> {
         }
         let tracked = map::git(self.root, &["ls-files", "--", FOLDER]).map_err(Foreign::NotOurs)?;
         if !tracked.is_empty() {
-            return not_ours(format!(
-                "Git tracks files in {shown}: plotkeeper takes an agent's map only from a folder that Git does not track"
-            ));
+            return Err(Foreign::Tracked(format!(
+                "Git tracks files in {shown}: plotkeeper takes an agent's map only from a folder that Git does not track, so run `git rm -r -q -f --cached {FOLDER}` in {}",
+                self.root.display()
+            )));
         }
         for entry in fs::read_dir(&self.folder).map_err(unread)? {
             let entry = entry.map_err(unread)?;
@@ -226,6 +229,14 @@ fn place(from: TempPath, to: &Path) -> Result<(), String> {
     }
 }
 
+/// What the page and the agent are told of a text that would replace the Personal map in `mine`, which changed since the agent's copy.
+fn outdated(mine: &Path) -> String {
+    format!(
+        "Your map changed in plotkeeper after your agent last had it, so this file would lose those changes: read the map as it is now in {}, and bring what changed there into this file",
+        mine.display()
+    )
+}
+
 /// Whether `text` is the copy put out for an update, which no agent has changed.
 fn is_copy(main: &str, text: &str) -> bool {
     personal_map::copied(main) == Some(personal_map::text_id(text.as_bytes()))
@@ -245,6 +256,10 @@ impl MapDrafts {
                 self.copy_out(&main, &at)?;
             } else {
                 at.hide()?;
+                if !at.map.exists() && !at.claimed.exists() {
+                    let _checkout = map_edits::lock();
+                    personal_map::keep_copied(&main, None)?;
+                }
             }
         }
         self.tell(&main);
@@ -271,7 +286,7 @@ impl MapDrafts {
             fs::remove_file(&at.claimed).map_err(|e| e.to_string())?;
         }
         // Before the copy, so it is never taken for an agent's own text.
-        personal_map::keep_copied(main, &map)?;
+        personal_map::keep_copied(main, Some(&map))?;
         let folder = mine.parent().unwrap_or(at.root);
         let copied = tempfile::NamedTempFile::new_in(folder)
             .and_then(|mut file| io::Write::write_all(&mut file, &map).map(|()| file))
@@ -306,7 +321,9 @@ impl MapDrafts {
     ) -> Result<Looked, String> {
         let there = match at.look() {
             Ok(there) => there,
-            Err(Foreign::Extra(why)) if at.map.is_file() => return Ok(Looked::Problems(vec![why])),
+            Err(Foreign::Extra(why) | Foreign::Tracked(why)) if at.map.is_file() => {
+                return Ok(Looked::Problems(vec![why]));
+            }
             Err(_) => return Ok(Looked::Nothing),
         };
         if at.claimed.exists() {
@@ -347,7 +364,11 @@ impl MapDrafts {
         if let Err(why) = personal_map::move_in(at.root, &Disk) {
             log::warn!("map: the map of {main} was not moved into its .git folder: {why}");
         }
-        personal_map::make_place(at.root)?;
+        let place = personal_map::make_place(at.root)?;
+        if fs::read(&place).is_ok_and(|mine| personal_map::is_refused(main, &mine, text.as_bytes()))
+        {
+            return Ok(Looked::Problems(vec![outdated(&place)]));
+        }
         if !at.claim(&text)? {
             return Ok(Looked::TooEarly);
         }
@@ -375,11 +396,23 @@ impl MapDrafts {
         } else {
             let taken = fs::copy(&at.claimed, &copy)
                 .map_err(|e| format!("{} could not be written: {e}", copy.display()))
-                .and_then(|_| self.take_in(main, &copy));
+                .and_then(|_| {
+                    self.take_in(main, &copy, |mine, text| {
+                        // Under the checkout's lock, so no edit comes between this and the map's way in.
+                        if personal_map::may_replace(main, mine.as_bytes(), text.as_bytes())? {
+                            return Ok(());
+                        }
+                        Err(outdated(&personal_map::place(at.root)?))
+                    })
+                });
             if taken.is_err() {
                 fs::remove_file(&copy).ok();
                 return taken;
             }
+        }
+        {
+            let _checkout = map_edits::lock();
+            personal_map::replaced_by(main, text.as_bytes())?;
         }
         fs::remove_file(&at.claimed).map_err(|e| e.to_string())
     }

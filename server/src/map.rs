@@ -952,8 +952,13 @@ fn read_from(
     };
     let mine = crate::personal_map::held(repo)
         .and_then(|file| Some((ReadFrom::Checkout, text_in(&file)?, Some(file))));
-    // Beside a Personal map, a map at the root that Git does not track is no team's (`MapState::root_map`).
-    let at_root = at_root.filter(|_| mine.is_none() || crate::personal_map::tracked(root));
+    // Beside a Personal map, a map at the root that Git does not track is no team's (`MapState::root_map`). Nor is an older hidden one,
+    // once the user started over.
+    let at_root = at_root.filter(|text| match (&mine, text) {
+        (Some(_), _) => crate::personal_map::tracked(root),
+        (None, Ok(text)) => !crate::personal_map::left_hidden(root, text),
+        (None, Err(_)) => true,
+    });
     let (team, waiting) = team_source(&main, committed, at_root, pending);
     let (from, text, file) = match (mine, team) {
         (Some(mine), None) => {

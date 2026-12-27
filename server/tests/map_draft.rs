@@ -4162,7 +4162,12 @@ fn a_part_of_a_first_map_drifts_once_its_file_changes_and_update_maps_keep_clear
 #[test]
 fn an_update_map_run_writes_only_to_the_map_it_began_on() {
     use studio_server::personal_map::{Which, map_show};
-    for on in [Which::Mine, Which::Team] {
+    // Whether version 0.13.0 began the run: it showed the default branch's map and kept no word of which.
+    for (on, older) in [
+        (Which::Mine, false),
+        (Which::Team, false),
+        (Which::Team, true),
+    ] {
         let other = if on == Which::Mine {
             Which::Team
         } else {
@@ -4199,6 +4204,17 @@ fn an_update_map_run_writes_only_to_the_map_it_began_on() {
         bench.answer("reviewer-b", &judged(&[("b", "supported")]));
         bench.hold("check-b");
         bench.drafts.update_start(&bench.project()).unwrap();
+        if older {
+            let file = bench.file().with_extension("update.json");
+            let mut run: serde_json::Value =
+                serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            run["update"]
+                .as_object_mut()
+                .unwrap()
+                .remove("map")
+                .unwrap();
+            fs::write(file, run.to_string()).unwrap();
+        }
         show(other);
         bench.release("check-b");
         bench.until(|view| view.ready && view.proposals.len() == 1);

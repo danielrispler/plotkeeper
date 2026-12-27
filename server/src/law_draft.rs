@@ -398,6 +398,10 @@ impl LawDrafts {
     pub fn start(self: &Arc<Self>, project: &str, part: &str) -> Result<(), String> {
         self.runner.require_sandbox(Kind::LawDraft)?;
         let main = studio_workbench::main_checkout(Path::new(project))?;
+        // Asked before the lock, since `gh` can take its time.
+        self.open_source(&main, map::read_map(Path::new(&main)))?;
+        // The map can change places until then.
+        let guard = self.lock();
         let read = map::read_map(Path::new(&main));
         let on = which(&read);
         let mark = personal_map::mark(Path::new(&main), &read);
@@ -405,7 +409,7 @@ impl LawDrafts {
             text: source,
             commit,
             ..
-        } = self.open_source(&main, read)?;
+        } = source(&main, read)?;
         let map = parse(&source)?;
         if !exists(&map, "parts", part) {
             if let Some(reason) = pending_parts(&main, &source, commit.as_deref())?.remove(part) {
@@ -413,7 +417,6 @@ impl LawDrafts {
             }
             return Err(format!("The map has no part {part}"));
         }
-        let guard = self.lock();
         let mut draft = self.read(&main)?;
         if let Some(delivery) = draft.deliveries.iter().find(|d| {
             draft

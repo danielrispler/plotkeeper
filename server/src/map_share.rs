@@ -4,7 +4,8 @@
 //! [`personal_map::Moving`] does: a stop at any step leaves a whole copy that shows, the same call again finishes, and a step that
 //! fails leaves the map where it was.
 //!
-//! The locks are taken in this order: a Map draft's, the laws', the checkout's.
+//! The locks are taken in this order: the one an agent's map is taken in under (`map_import.rs`), the one of a draft PR that opens
+//! (`MapDrafts::opening`, or `LawDrafts`' own), a Map draft's, the laws', the checkout's.
 use crate::{
     law_draft::HeldLaws,
     map,
@@ -136,13 +137,6 @@ impl MapDrafts {
             (None, Some(found)) => found,
             (None, None) => return Err("There is no map to share".into()),
         };
-        // The lines an earlier version hid its map with would hide the shared one.
-        personal_map::track(root)?;
-        if let (_, Some(rule)) = personal_map::visibility(root) {
-            return Err(format!(
-                "Git ignores system-map.json by {rule}: remove that rule to share the map"
-            ));
-        }
         Ok(found)
     }
 
@@ -156,10 +150,15 @@ impl MapDrafts {
             let _checkout = map_edits::lock();
             let found = self.unshared(&main)?;
             let planned = map_setup::planned(root, &self.config.install, ticked)?;
-            personal_map::answer(&main, found.text.as_bytes())?;
+            // The lines an earlier version hid its map with would hide the shared one.
+            let revealed = personal_map::reveal(root)?;
+            personal_map::keep_shared(&main, Some(found.text.as_bytes()))?;
             let team = personal_map::team_file(root);
             if found.file == team {
-                map_setup::write(root, &planned)?;
+                map_setup::write(root, &planned).inspect_err(|_| {
+                    // Still one to ask about.
+                    personal_map::keep_shared(&main, None).ok();
+                })?;
             } else {
                 self.retiring(&main, &laws, &found, || {
                     let map = found.text.as_bytes();
@@ -185,6 +184,7 @@ impl MapDrafts {
                     moved
                 })?;
             }
+            revealed.stays();
         }
         self.tell(&main);
         Ok(())
@@ -228,6 +228,11 @@ impl MapDrafts {
         };
         if let Some(why) = self.pr_muted(&main, Instead::Share) {
             return Err(why);
+        }
+        {
+            // The lines would keep the map out of the PR's commit too. No map is at the root, so they hide none.
+            let _checkout = map_edits::lock();
+            personal_map::reveal(root)?.stays();
         }
         let source = personal_map::text_id(found.text.as_bytes());
         let proposal = Proposal::First {
@@ -388,7 +393,7 @@ impl MapDrafts {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let file = personal_map::team_file(Path::new(&main));
         match answer {
-            RootAnswer::Take => self.take_in(&main, &file)?,
+            RootAnswer::Take => self.take_in(&main, &file, |_, _| Ok(()))?,
             RootAnswer::Leave => {
                 let _checkout = map_edits::lock();
                 let found = at_root(Path::new(&main), &file)?;
@@ -400,8 +405,14 @@ impl MapDrafts {
     }
 
     /// The map in the file `from` becomes the Personal map of the main checkout `main`, and `from` goes. A Personal map it replaces becomes
-    /// the backup. Refused for a map Git tracks, a link and a file that does not read as a map. The caller tells the page.
-    pub(crate) fn take_in(&self, main: &str, from: &Path) -> Result<(), String> {
+    /// the backup, once `may` allows it: told that one's text and the new one's. Refused for a map Git tracks, a link and a file that does
+    /// not read as a map. The caller tells the page.
+    pub(crate) fn take_in(
+        &self,
+        main: &str,
+        from: &Path,
+        may: impl FnOnce(&str, &str) -> Result<(), String>,
+    ) -> Result<(), String> {
         let root = Path::new(main);
         {
             let _draft = self.lock();
@@ -416,6 +427,9 @@ impl MapDrafts {
             let mine = personal_map::held(root).map(fs::read_to_string).transpose();
             let mine = mine.map_err(|e| format!("{} cannot be read: {e}", to.display()))?;
             let replaced = mine.as_ref().filter(|mine| **mine != found.text);
+            if let Some(old) = replaced {
+                may(old, &found.text)?;
+            }
             // The Personal map it replaces, else its own text: a map with that very text has its backup.
             let backed_up = replaced.unwrap_or(&found.text);
             personal_map::backup(&personal_map::backup_file(&self.file(main)), backed_up)?;

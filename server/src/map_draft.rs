@@ -318,10 +318,13 @@ struct Update {
 }
 
 impl Draft {
-    /// The map an Update map run is about.
+    /// The map an Update map run is about. Version 0.13.0 kept no word of it, and ran on the default branch's map whenever there was one.
     fn on(&self) -> Which {
-        let mark = self.update.as_ref().and_then(|update| update.map);
-        crate::personal_map::marked(Path::new(&self.project), mark)
+        let root = Path::new(&self.project);
+        let teams = |update: &Update| crate::history::map_text(root, &update.tip).is_some();
+        let mark = (self.update.as_ref())
+            .and_then(|update| (update.map).or_else(|| teams(update).then_some(Which::Team)));
+        crate::personal_map::marked(root, mark)
     }
 }
 
@@ -692,7 +695,10 @@ impl MapDrafts {
             return Err("Stop the current run first".into());
         }
         if crate::personal_map::backs_up(root, &path) {
-            crate::personal_map::set_aside(&crate::personal_map::backup_file(&self.file(&main)))?;
+            // The backup may be of the map this one replaced.
+            let map = crate::map_edits::checkout_text(&path)?;
+            let backup = crate::personal_map::backup_file(&self.file(&main));
+            crate::personal_map::set_aside(&backup, &map)?;
         }
         fs::remove_file(path).map_err(|e| format!("Could not remove system-map.json: {e}"))?;
         self.saved
@@ -2304,7 +2310,7 @@ impl MapDrafts {
                 &found.map,
                 replace,
                 &Disk,
-                || Ok(()),
+                || crate::personal_map::remove_lines(Path::new(&main)),
             )?
         };
         if matches!(accepted, Accepted::Replace { .. }) {
@@ -3388,6 +3394,7 @@ fn write_checkout(
     }
     // A rename: what is at the path is replaced, never written through.
     let temp = temp()?;
+    before_publish()?;
     temp.persist(path)
         .map_err(|e| format!("system-map.json could not be written: {}", e.error))?;
     Ok(written())
