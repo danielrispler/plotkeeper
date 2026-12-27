@@ -27,6 +27,18 @@ pub fn write_atomic(file: &Path, contents: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// [`write_atomic`] for the JSON text of `value`, which goes to the file as it is made: the text of a store can be tens of
+/// megabytes, and the allocator keeps the memory of each such text after it is freed (#1718).
+pub fn write_json(file: &Path, value: &impl Serialize) -> io::Result<()> {
+    let temp = temp_holding(file, |temp| {
+        let mut out = io::BufWriter::new(temp);
+        serde_json::to_writer(&mut out, value)?;
+        out.flush()
+    })?;
+    temp.persist(file)?;
+    Ok(())
+}
+
 /// [`write_atomic`] for a file that is the only copy of what it holds (#1540): the new file is read back, and takes the old
 /// one's place only when `check` passes what was read.
 pub fn write_checked(
@@ -44,6 +56,14 @@ pub fn write_checked(
 
 /// A temporary file beside `file` that holds `contents`, synced; dropping it deletes it.
 fn temp_beside(file: &Path, contents: &[u8]) -> io::Result<tempfile::NamedTempFile> {
+    temp_holding(file, |temp| temp.write_all(contents))
+}
+
+/// [`temp_beside`] for what `write` writes.
+fn temp_holding(
+    file: &Path,
+    write: impl FnOnce(&mut tempfile::NamedTempFile) -> io::Result<()>,
+) -> io::Result<tempfile::NamedTempFile> {
     let folder = file.parent().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -51,7 +71,7 @@ fn temp_beside(file: &Path, contents: &[u8]) -> io::Result<tempfile::NamedTempFi
         )
     })?;
     let mut temp = tempfile::NamedTempFile::new_in(folder)?;
-    temp.write_all(contents)?;
+    write(&mut temp)?;
     temp.as_file().sync_all()?;
     Ok(temp)
 }
