@@ -48,8 +48,8 @@ fn arg<T: DeserializeOwned>(args: &Args, key: &str) -> Result<T, Failure> {
 }
 
 /// The writer a press named when it said who gets the text. A page from before there was a choice always meant Claude Code.
-fn named_writer(args: &Args) -> Result<WriterKind, Failure> {
-    Ok(arg::<Option<WriterKind>>(args, "writer")?.unwrap_or_default())
+fn named_writer(named: Option<WriterKind>) -> WriterKind {
+    named.unwrap_or_default()
 }
 
 /// All of a command's arguments as one value, for a command whose arguments are a wire type.
@@ -364,8 +364,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg::<Option<bool>>(a, "full")?.unwrap_or(false),
             arg::<Option<bool>>(a, "press")?
                 .unwrap_or(false)
-                .then(|| named_writer(a))
-                .transpose()?,
+                .then_some(named_writer(arg(a, "writer")?)),
         )),
         "pr_brief_stored" => res(crate::pr_briefs::pr_brief_stored(
             app,
@@ -378,7 +377,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "number")?,
             arg(a, "landed")?,
-            named_writer(a)?,
+            named_writer(arg(a, "writer")?),
         )),
         "past_story_gh" => res(app.briefs.past_story_gh(arg(a, "project")?)),
         "pr_panel" => res(crate::pr_briefs::pr_panel(
@@ -408,7 +407,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "part")?,
             arg::<Option<bool>>(a, "older")?.unwrap_or(false),
-            named_writer(a)?,
+            named_writer(arg(a, "writer")?),
         )),
         "part_catch_up_done" => res(crate::part_catch_ups::part_catch_up_done(
             app,
@@ -422,7 +421,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "issue")?,
             arg(a, "text")?,
-            named_writer(a)?,
+            named_writer(arg(a, "writer")?),
         )),
         "pre_flight_pick" => res(crate::pre_flight::pre_flight_pick(
             app,
@@ -538,7 +537,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "number")?,
             arg(a, "landed")?,
-            named_writer(a)?,
+            named_writer(arg(a, "writer")?),
         )),
         "law_patch_open" => res(app
             .laws
