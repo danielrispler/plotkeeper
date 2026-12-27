@@ -85,11 +85,16 @@ fn bench() -> Bench {
     b
 }
 
+/// Where the fake `gh` in `bin` is.
+fn fake_gh(bin: &Path) -> PathBuf {
+    bin.join(if cfg!(windows) { "gh.exe" } else { "gh" })
+}
+
 /// The Map drafts as a start of plotkeeper makes them, writing the checkout through `checkout`.
 fn drafts(data: &Path, bin: &Path, checkout: Option<Box<dyn CheckoutIo>>) -> Arc<MapDrafts> {
     let runner = Runner::new(runner::Config::beside(&data.join("events")));
     let mut config = Config::in_data(data);
-    config.gh = Some(bin.join(if cfg!(windows) { "gh.exe" } else { "gh" }));
+    config.gh = Some(fake_gh(bin));
     match checkout {
         Some(checkout) => MapDrafts::with_checkout(config, &runner, checkout),
         None => MapDrafts::new(config, &runner),
@@ -256,7 +261,7 @@ fn beside_parts(text: &str) -> Value {
 impl Bench {
     /// The branches `gh pr create` was asked to open a PR for.
     fn opened(&self) -> Vec<String> {
-        calls(&self.bin.path().join("gh"))
+        calls(&fake_gh(self.bin.path()))
             .into_iter()
             .filter(|call| call.args.starts_with(&["pr".into(), "create".into()]))
             .map(|call| {
