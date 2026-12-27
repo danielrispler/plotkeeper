@@ -1,8 +1,26 @@
 import { availability, failure, held, hint, invoke, isUnavailable, keyed, messageOf, newest, patch, pressable, text } from "./dom.js";
+import { openingWords } from "./map-draft.js";
 import { counted, type MapDoc } from "./map-model.js";
 import { showOpenedPr } from "./toast.js";
 import { estimateLine } from "./run-cost.js";
-import type { DraftedLaw, LawDraft, LawFill } from "./types.js";
+import type { DraftedLaw, LawDraft, LawFill, MapState } from "./types.js";
+
+/** Keep's two buttons, their hints, and Keep all's words while it runs: in a checkout or a Personal map a law joins the file at once, on the
+ * default branch's only a pull request can bring it. */
+const keepWords = (opensPr: boolean): Record<"one" | "all" | "keeping", [label: string, hint: string]> => opensPr
+  ? {
+    one: ["Open a draft PR", "Push a branch with this law on trust and open a draft PR for it"],
+    all: ["Open a draft PR with all", "Push a branch with every law left here on trust and open one draft PR for them"],
+    keeping: [openingWords, "The draft PR is on its way"],
+  }
+  : {
+    one: ["Keep", "Keep this proposed law on trust"],
+    all: ["Keep all", "Keep all remaining proposals on trust"],
+    keeping: ["Keeping laws…", "Keeping the remaining laws"],
+  };
+
+/** Which map a page's Law draft is of: another one has laws of its own, and keeping one there can do something else. */
+export const lawMap = ({ from, personal }: Pick<MapState, "from" | "personal">) => `${from} ${personal}`;
 
 function liveNote(tag: "p" | "span" | "div", className: string) {
   const note = text(tag, "", className);
@@ -27,13 +45,21 @@ function fillStatus(fill: LawFill | undefined, busy: boolean, reason: string | n
   return lines;
 }
 
+/** A list of laws and the line over it. */
+const lawList = (className: string) => [text("p", "", "law-draft-status"), text("ul", "", className)] as const;
+
+/** Draws `laws` into `rows`, and over them in `unchecked` that the Map text review of their PR checks them, while they wait for its press. */
 function updateRows(
-  rows: Map<string, ReturnType<typeof draftedLawRow>>, laws: DraftedLaw[],
+  rows: Map<string, ReturnType<typeof draftedLawRow>>, unchecked: HTMLElement, laws: DraftedLaw[], opensPr: boolean,
   project: string, refresh: () => Promise<void>,
 ) {
+  unchecked.textContent = opensPr && laws.length ? "Checked once the PR is open" : "";
   const next = laws.map((law) => {
     const row = rows.get(law.id) ?? draftedLawRow(project, law, refresh);
     row.update(law);
+    const [label, words] = keepWords(opensPr).one;
+    row.keep.textContent = label;
+    hint(row.keep, words);
     return [law.id, row] as const;
   });
   rows.clear();
@@ -41,10 +67,10 @@ function updateRows(
   return rows.values();
 }
 
-export function partLawDraft(project: string, part: string) {
+export function partLawDraft(project: string, map: string, part: string) {
   const node = text("div", "", "sheet-law-draft");
   const actions = text("div", "", "law-draft-actions");
-  const laws = text("ul", "", "drafted-laws");
+  const [unchecked, laws] = lawList("drafted-laws");
   const rows = new Map<string, ReturnType<typeof draftedLawRow>>();
   const estimate = text("span", "");
   const refusalNote = liveNote("p", "law-draft-refusal");
@@ -67,7 +93,7 @@ export function partLawDraft(project: string, part: string) {
     });
   });
   actions.append(start, estimate);
-  node.append(actions, refusalNote, status, laws);
+  node.append(actions, refusalNote, status, unchecked, laws);
   let targets = new Set<string>();
 
   function draw() {
@@ -77,7 +103,7 @@ export function partLawDraft(project: string, part: string) {
     const cost = estimateLine(draft?.estimate, "", "span");
     estimate.replaceChildren(...(cost ? [cost] : []));
     patch(status, fillStatus(fill, busy, reason));
-    patch(laws, Array.from(updateRows(rows, (draft?.laws ?? []).filter((law) => targets.has(law.target)), project, refresh), (row) => held(row.node)));
+    patch(laws, Array.from(updateRows(rows, unchecked, (draft?.laws ?? []).filter((law) => targets.has(law.target)), !!draft?.opens_pr, project, refresh), (row) => held(row.node)));
   }
 
   async function refresh() {
@@ -92,7 +118,7 @@ export function partLawDraft(project: string, part: string) {
   }
 
   return {
-    project, part, node, refresh,
+    project, map, part, node, refresh,
     busy: () => busy || [...rows.values()].some((row) => row.busy()),
     show: (on: Set<string>) => {
       targets = on;
@@ -157,16 +183,22 @@ function lawDraftGroups(doc: LoadedDoc, laws: DraftedLaw[], rows: Map<string, Re
   return parts;
 }
 
-export function mapLawDraft(panel: HTMLElement, project: string, doc: LoadedDoc) {
+function paintKeepAll(button: HTMLElement, opensPr: boolean, keeping: boolean) {
+  const { all, keeping: during } = keepWords(opensPr);
+  button.textContent = (keeping ? during : all)[0];
+  availability(button, all[1], keeping ? during[1] : null);
+}
+
+export function mapLawDraft(panel: HTMLElement, project: string, map: string, doc: LoadedDoc) {
   const title = text("h2", "Law draft", "map-update-title");
   title.id = "map-law-draft-title";
   const progress = text("progress", "", "law-draft-progress");
   progress.setAttribute("aria-label", "Drafting laws");
   const count = text("p", "", "map-update-line law-draft-count");
   const status = liveNote("div", "law-draft-status");
-  const groups = text("ul", "", "map-update-list law-draft-parts");
+  const [unchecked, groups] = lawList("map-update-list law-draft-parts");
   let keeping = false;
-  const keep = decision("Keep all", "Keep all remaining proposals on trust", (note) => {
+  const keep = decision("Keep all", keepWords(false).all[1], (note) => {
     if (isUnavailable(keep.button)) return;
     keeping = true;
     note.replaceChildren();
@@ -190,9 +222,8 @@ export function mapLawDraft(panel: HTMLElement, project: string, doc: LoadedDoc)
     const running = draft && paintFill(draft, names, progress, count, status);
     panel.hidden = laws.length === 0 && !running && !draft?.all_failed;
     keep.node.hidden = laws.length === 0;
-    keep.button.textContent = keeping ? "Keeping laws…" : "Keep all";
-    availability(keep.button, "Keep all remaining proposals on trust", keeping ? "Keeping the remaining laws" : null);
-    updateRows(rows, laws, project, refresh);
+    paintKeepAll(keep.button, !!draft?.opens_pr, keeping);
+    updateRows(rows, unchecked, laws, !!draft?.opens_pr, project, refresh);
     patch(groups, lawDraftGroups(doc, laws, rows, names));
     if (focusInside && (panel.hidden || !panel.contains(focused) || keep.node.hidden && keep.node.contains(focused))) {
       const next = (!panel.hidden && groups.querySelector<HTMLElement>("button")) || document.getElementById("fit-map-button");
@@ -207,10 +238,10 @@ export function mapLawDraft(panel: HTMLElement, project: string, doc: LoadedDoc)
     draw();
   }
 
-  panel.replaceChildren(title, progress, count, status, groups, keep.node);
+  panel.replaceChildren(title, progress, count, status, unchecked, groups, keep.node);
   void refresh();
   return {
-    project, refresh,
+    project, map, refresh,
     show(next: typeof doc) {
       doc = next;
       draw();
@@ -308,12 +339,13 @@ export function draftedLawRow(project: string, law: DraftedLaw, refresh: () => P
     patch(detail, [editing ? held(editor) : text("p", current.sentence, "drafted-law-sentence"), ...lawEvidence(current)]);
   }
 
+  const keep = action("Keep", keepWords(false).one[1], () => invoke("law_draft_keep", args).then(showOpenedPr));
   actions.append(
-    action("Keep", "Keep this proposed law on trust", () => invoke("law_draft_keep", args).then(showOpenedPr)).node,
+    keep.node,
     hint(edit, "Revise the sentence before deciding whether to keep it"),
     action("Drop", "Remove this proposal from the Law draft", () => invoke("law_draft_drop", args)).node,
   );
   node.append(detail, actions);
   update(law);
-  return { node, update, busy: () => busy };
+  return { node, update, keep: keep.button, busy: () => busy };
 }

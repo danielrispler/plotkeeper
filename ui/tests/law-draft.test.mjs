@@ -30,7 +30,7 @@ let state = {
   runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {},
 };
 const draft = { fills: /** @type {import("../../dist/types.js").LawFill[]} */ ([]), laws: /** @type {import("../../dist/types.js").DraftedLaw[]} */ ([]),
-  muted: /** @type {string | null} */ (null), dropped: 0, gone: 0, all_failed: false, estimate: usagePlans[0].figure };
+  muted: /** @type {string | null} */ (null), dropped: 0, gone: 0, all_failed: false, opens_pr: false, estimate: usagePlans[0].figure };
 const heard = new Map();
 const calls = [];
 /** @type {((error: Error) => void) | undefined} */
@@ -73,7 +73,7 @@ openMap("/p");
 await settle();
 
 async function showCore(laws = /** @type {import("../../dist/types.js").DraftedLaw[]} */ ([])) {
-  Object.assign(draft, { muted: null, fills: [], laws, dropped: 0, gone: 0 });
+  Object.assign(draft, { muted: null, fills: [], laws, dropped: 0, gone: 0, opens_pr: false });
   openPart("core");
   await landed();
 }
@@ -164,6 +164,35 @@ test("refused start and decisions report at the pressed control and each request
 });
 
 const panel = get("map-law-draft");
+
+test("Keep says that it opens a draft PR on a Shared map, and the laws are read again when the other map shows", async () => {
+  await showCore([{ ...ownLaw, id: "law-shared" }]);
+  const shown = () => {
+    const [keep] = sheet.querySelectorAll(".drafted-law button");
+    const all = panel.querySelectorAll("button").at(-1);
+    return [keep, all].map((button) => [button.textContent, hintOf(button)?.textContent])
+      .concat([[sheet, panel].map((surface) => surface.textContent.includes("Checked once the PR is open"))]);
+  };
+  const kept = [["Keep", "Keep this proposed law on trust"], ["Keep all", "Keep all remaining proposals on trust"], [false, false]];
+  const opens = [
+    ["Open a draft PR", "Push a branch with this law on trust and open a draft PR for it"],
+    ["Open a draft PR with all", "Push a branch with every law left here on trust and open one draft PR for them"],
+    [true, true],
+  ];
+  assert.deepEqual(shown(), kept, "on a Personal or checkout map");
+  draft.opens_pr = true;
+  await landed();
+  assert.deepEqual(shown(), opens, "on a map of the default branch");
+  // The user switches to the other map: no `map-landed` comes, only the map's own state.
+  draft.opens_pr = false;
+  state = { ...state, personal: true };
+  openMap("/p");
+  await settle();
+  await settle();
+  openPart("core");
+  await settle();
+  assert.deepEqual(shown(), kept, "on the Personal map beside it");
+});
 
 test("the Law draft groups proposals by part and puts link laws under the source part", async () => {
   await showCore([ownLaw, linkLaw]);

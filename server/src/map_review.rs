@@ -659,7 +659,7 @@ struct Head {
     /// Why it failed.
     #[serde(default)]
     why: Option<String>,
-    /// Whether a person asked for it: "Review map text", "Run again", Draft laws or Keep. One nobody asked for, as every one of a file
+    /// Whether a person asked for it: "Review map text", "Run again", or the press that opens a Law draft's PR. One nobody asked for, as every one of a file
     /// from before this was kept, is dropped at its turn when its project is not "on" (#1486).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     asked: bool,
