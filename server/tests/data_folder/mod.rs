@@ -274,9 +274,15 @@ pub(crate) fn ended(id: &str, prompt: &str, at: u64) -> Vec<Value> {
 
 /// Runs `work` on `folder` as a plotkeeper of before the session files would, which passes over their folder.
 pub(crate) fn as_an_older_one(folder: &Folder, work: impl FnOnce(&Folder)) {
-    std::fs::rename(folder.path("sessions"), folder.path("away")).unwrap();
+    // A start writes the index on a thread of its own, and Windows renames no folder while a file in it is open.
+    let rename = |from: &str, to: &str| {
+        wait_for("a file in the sessions folder stays open", || {
+            std::fs::rename(folder.path(from), folder.path(to)).is_ok()
+        });
+    };
+    rename("sessions", "away");
     work(folder);
-    std::fs::rename(folder.path("away"), folder.path("sessions")).unwrap();
+    rename("away", "sessions");
 }
 
 /// Every file under `folder` with its bytes, by its path in it. A lock is empty and is not read: a start still holds the log's while
