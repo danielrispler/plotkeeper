@@ -212,7 +212,8 @@ pub struct App {
     pub hook_block: OnceLock<Option<String>>,
     /// Whether summaries are written: off until a writer passes Test for a user who arrived with none (spec #320).
     pub summaries_on: AtomicBool,
-    /// The list changed outside the read loop since it last sent it: a PR was found, or Daniel marked a session unseen or the page saw it.
+    /// The list changed outside the read loop since it last sent it: a PR was found, the writer changed a row's line, or
+    /// Daniel marked a session unseen or the page saw it.
     pub list_changed: AtomicBool,
     /// Where the API-key writers' keys are kept: the OS's store at start (`with_keys`, `settings::os_keys`), memory before; and the writers whose
     /// key is set, all the page learns of them.

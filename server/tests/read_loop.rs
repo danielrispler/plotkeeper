@@ -120,12 +120,6 @@ fn the_replay_sends_the_list_once_and_a_live_line_sends_it_again() {
         sink.take("sessions").is_empty(),
         "an unchanged list is not sent again"
     );
-    // The writer's jobs run on threads of their own: a list one sent could come before an older one of the loop's (#1718).
-    let effects = ServerEffects::default();
-    effects.attach(&app);
-    effects.list();
-    assert!(sink.take("sessions").is_empty(), "only the loop sends it");
-    assert!(app.list_changed.load(Ordering::Acquire), "on its next pass");
 
     let mut file = std::fs::OpenOptions::new().append(true).open(&day).unwrap();
     writeln!(
@@ -137,27 +131,55 @@ fn the_replay_sends_the_list_once_and_a_live_line_sends_it_again() {
     let lists = sink.take("sessions");
     assert_eq!(lists.len(), 1);
     assert!(ids(&lists[0]).contains(&"third"));
-    // The rows that did not change are the same memory, not megabytes written again for each line (#1718). Today's file, as the
-    // loop is in it: it wrote there that the fixture's sessions ended.
-    follower.pass();
+}
+
+/// The writer's jobs run on threads of their own: a list one sent could come before an older one of the loop's (#1718).
+#[test]
+fn a_row_the_writer_changed_is_sent_by_the_loop_alone_on_its_next_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let (log, _) = fixture_log(dir.path());
+    let (app, sink) = app(&log);
+    Follower::start_at(&app, &log, NOW).pass();
+    sink.take("sessions");
+    let effects = ServerEffects::default();
+    effects.attach(&app);
+
+    effects.list();
+
+    assert!(sink.take("sessions").is_empty());
+    assert!(app.list_changed.load(Ordering::Acquire));
+}
+
+/// The list is megabytes, and each line of the log can change it: a row that did not change is not written again (#1718).
+#[test]
+fn the_rows_that_did_not_change_are_sent_from_the_same_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let (log, _) = fixture_log(dir.path());
+    let (app, sink) = app(&log);
+    let mut follower = Follower::start_at(&app, &log, NOW);
+    // The second pass writes to today's file that the fixture's sessions ended, and the third reads it.
+    for _ in 0..3 {
+        follower.pass();
+    }
     let before = sink.rows.lock().unwrap().clone();
-    let day = format!(
-        "{}.jsonl",
-        studio_workbench::clock::utc_date(studio_understanding::millis())
-    );
+    let now = studio_understanding::millis();
     let prompt = serde_json::json!({
-        "session_id": "fourth", "prompt_id": "p", "cwd": "/nowhere", "hook_event_name": "UserPromptSubmit", "prompt": "Hello",
-        "studio_received_ms": studio_understanding::millis(),
+        "session_id": "third", "prompt_id": "p", "cwd": "/nowhere", "hook_event_name": "UserPromptSubmit", "prompt": "Hello",
+        "studio_received_ms": now,
     });
+    let day = format!("{}.jsonl", studio_workbench::clock::utc_date(now));
     let mut file = (std::fs::OpenOptions::new().create(true).append(true))
         .open(log.join(day))
         .unwrap();
     writeln!(file, "{prompt}").unwrap();
+
     follower.pass();
+
     let after = sink.rows.lock().unwrap().clone();
-    let at = |rows: &[Bytes]| -> HashSet<_> { rows.iter().map(|row| row.as_ptr()).collect() };
-    assert_eq!((before.len(), after.len()), (3, 4));
-    assert!(at(&before).is_subset(&at(&after)));
+    let addresses =
+        |rows: &[Bytes]| -> HashSet<_> { rows.iter().map(|row| row.as_ptr()).collect() };
+    assert_eq!((before.len(), after.len()), (2, 3));
+    assert!(addresses(&before).is_subset(&addresses(&after)));
 }
 
 struct NoPage;

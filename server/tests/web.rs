@@ -720,7 +720,11 @@ fn events_to_ping(f: &Fixture, stream: TcpStream) -> Vec<(String, serde_json::Va
     let mut body = String::new();
     while !body.ends_with("event: ping\ndata: null\n\n") {
         let mut length = String::new();
-        stream.read_line(&mut length).unwrap();
+        assert_ne!(
+            stream.read_line(&mut length).unwrap(),
+            0,
+            "the stream closed"
+        );
         if !length.trim().is_empty() {
             let length = usize::from_str_radix(length.trim(), 16).unwrap();
             let mut chunk = vec![0; length];
@@ -748,6 +752,8 @@ fn events_to_ping(f: &Fixture, stream: TcpStream) -> Vec<(String, serde_json::Va
 fn a_page_that_reads_late_gets_every_change_to_the_list_in_order() {
     let mut f = fixture();
     let stream = open_stream(f.web.port());
+    // More than the connection holds, so the lists wait in the server until this page reads.
+    f.app.events.emit("fill", "x".repeat(16_000_000).into());
     // Today's file, as a hook writes: the loop goes on to it once a session of the fixture's ends.
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
     let day = format!("events/{}.jsonl", studio_workbench::clock::utc_date(now));
@@ -770,14 +776,14 @@ fn a_page_that_reads_late_gets_every_change_to_the_list_in_order() {
         .filter(|(name, _)| name == "sessions")
         .map(|(_, list)| list)
         .collect();
-    let new = |list: &serde_json::Value| -> Vec<bool> {
+    let has_added = |list: &serde_json::Value| -> Vec<bool> {
         let rows = list.as_array().unwrap();
         (added
             .iter()
             .map(|id| rows.iter().any(|row| row["id"] == *id)))
         .collect()
     };
-    let mut seen: Vec<_> = lists.iter().map(new).collect();
+    let mut seen: Vec<_> = lists.iter().map(has_added).collect();
     seen.dedup();
     assert_eq!(
         seen,
