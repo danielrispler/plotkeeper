@@ -2,42 +2,55 @@
 
 All notable changes to plotkeeper's npm package. Newest first; each version's section is the notes of its GitHub Release.
 
-## 0.13.0
+## 0.14.0
 
 ### Security
 
 - plotkeeper keeps and sends less. It keeps and sends no contents of files whose name says they hold a secret, such as `.env` or `*.pem`; a file row, a permission request and the decisions history say so, and you answer a permission with its contents in your terminal. (#1737)
 - Secrets with a fixed format are replaced in what plotkeeper sends to an AI provider and in the files it copies for a background run. The page says how many were removed and of which kind. (#1737)
 - **Back a law** works in a copy of the newest commit, with no Git history. Your `setup` command still sees the project's `.npmrc`; the agent does not. (#1737)
+- On macOS, **Back a law** can no longer read `~/.codex` and `~/.gemini`, where Codex and Antigravity keep their logins. A check that needs one of them now fails there. (#1780)
 - You can delete the diffs plotkeeper saved in a repository, in Settings. After an update plotkeeper asks once for each repository that has some. (#1737)
-- When Codex writes a summary, it can no longer run commands, search the web or use your ChatGPT account's connected apps. (#1674)
+- When Codex writes for plotkeeper, it can no longer run commands, search the web or use your ChatGPT account's connected apps. Codex has to confirm that these are off before plotkeeper sends it anything. (#1674, #1779)
 
 ### Breaking
 
+- A map you haven't shared moves out of your project's files into the repository's `.git` folder, by itself, and the page says so. plotkeeper 0.12.0 and earlier doesn't see it there. (#1713)
+- Codex older than about 0.155.0 can't confirm that its tools are off, so its summaries stop until you update it. An error in your Codex config stops them too. (#1779)
 - A session that has ended or is hidden moves to a file of its own after 7 days of silence. History still lists it and opens it. plotkeeper 0.12.0 and earlier, started on the same data folder, doesn't show those sessions. (#1529)
 
 ### Added
 
+- **Delete permanently**, on an ended session in History or Hidden, removes it from everything plotkeeper keeps, and its saved diffs from your repositories. Your branches and commits stay. (#1521)
+- **Share with the team** lists the files it will write, then puts the map in your checkout or opens a draft PR. **Make it Personal again** takes it back until a commit holds it. (#1713)
+- Keep a map of your own beside your team's, and switch between them. (#1713)
+- Codex can write PR explanations and Catch up. You choose who writes them in Settings, and each button names who gets your code. (#1773, #1774)
 - History lists every session you had, however old, and search finds them all. (#1530, #1531)
 - **Hidden** in History lists the sessions you hid, each with **Unhide**. (#1536)
 - A turn that ended on an error says so, with the agent's own reason, for Claude Code, Antigravity and Qwen Code. A Claude Code session at its usage limit says it waits for the reset. (#1672)
+- Antigravity's subagents show under the session that started them, from Antigravity CLI 1.5.22. (#1786)
 - Links between parts for Kotlin. (#1410)
 
 ### Changed
 
 - The map shows within seconds of a start, and what takes longer arrives in its place. (#1683)
-- Old sessions no longer fill memory. The first start after the update moves them, and needs more memory than later ones. (#1529)
+- plotkeeper uses less memory: old sessions no longer fill it, and a day of updates no longer makes it grow. The first start after the update moves old sessions, and needs more memory than later ones. (#1529, #1718)
+- After you pick another program for PR explanations, each project is asked again before anything runs by itself. (#1781)
+- Drafting laws on a shared map no longer opens a PR by itself. **Open a draft PR** is a press of its own. (#1713)
+- Parts of a map you haven't shared are marked as drifted when their code changes, and **Update map** covers them. (#1713)
 - On the free map, each .NET project is a part of its own. (#1411)
 - Settings, costs and the privacy notice speak of the agents you have, not only of Claude Code. (#1673)
-- Without Claude Code, **Catch up** says what it needs, and setting up your agents makes an `AGENTS.md`. (#1671)
+- Without Claude Code, the map's instructions for your agents go into `AGENTS.md`. You now add them when you share the map. (#1671, #1713)
 - `summaries.json` no longer keeps a copy of each turn's diff. The next summary removes the ones it has. (#1546)
 
 ### Fixed
 
 - A command that failed in Codex or Antigravity no longer shows as passed. When its result isn't known, its check says **Ran**. (#1670)
 - A permission you allowed in the terminal stays in the decisions history when its command fails. (#1670)
+- A finished subagent no longer shows as running again when a late step arrives. (#1786)
 - A hidden session no longer raises a notice. (#1536)
-- **Commit map** no longer leaves a map that fails its own check over the files that setting up your agents added. (#1671)
+- **Commit map** no longer leaves a map that fails its own check over the agent instructions and CI file plotkeeper added. (#1671)
+- Ctrl+C right after the start stops plotkeeper, not only its launcher. (#1771)
 - On Windows, git commands start faster, and none stays behind when its agent ends. (#1664)
 
 ## 0.12.0
