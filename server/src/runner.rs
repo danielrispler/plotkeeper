@@ -37,7 +37,7 @@ use std::{
 };
 #[cfg(unix)]
 use std::{sync::atomic::AtomicBool, time::SystemTime};
-use studio_understanding::{FailureKind, login_or_quota, millis};
+use studio_understanding::{Cleared, FailureKind, Removed, add_up, login_or_quota, millis};
 use studio_workbench::run::RunError;
 
 /// What [`Runner::cancel`] says of an id no run has.
@@ -136,14 +136,19 @@ impl Limits {
 /// Beside work/, never supplied by the repository. Empty records fallback, absent means no group.
 pub(crate) const GROUP_FACTS: &str = "group-facts.txt";
 
+/// `prompt` as a [`Request`] takes it, or the words of the secret check that failed on it.
+pub(crate) fn cleared(prompt: &str) -> Result<Cleared, String> {
+    Cleared::check(prompt).map_err(|e| e.to_string())
+}
+
 /// A run to start. `folder` is the working folder [`Runner::new_folder`] gave, filled by the caller (a clone, or left
 /// empty for the agent's output). `prompt` holds only text plotkeeper wrote or Daniel confirmed, never an issue's, a PR's
-/// or a comment's; it is also what the fallback copies, so it stands alone.
+/// or a comment's, and passed the secret check; it is also what the fallback copies, so it stands alone.
 pub struct Request {
     pub kind: Kind,
     pub project: String,
     pub folder: PathBuf,
-    pub prompt: String,
+    pub prompt: Cleared,
     pub limits: Limits,
     /// An optional model for this run. The global setting takes precedence.
     pub model: Option<String>,
@@ -264,6 +269,8 @@ pub struct Plan<'a> {
     pub checks: &'a [String],
     /// plotkeeper's data folder, which a run may not read.
     pub data: &'a Path,
+    /// The project's checkouts, which a run with a shell may not read either.
+    pub checkouts: &'a [PathBuf],
 }
 
 /// The agent program a run starts: the runner's one seam. It only builds the command; the launcher runs it.
@@ -307,7 +314,10 @@ impl Harness for Claude {
 /// [`HOME_READ_BACK`] (#1312). There bubblewrap hides a denied file under a bind that another process's rename over the
 /// path uncovers, such as Claude Code saving `~/.claude.json`, while a denied folder is a tmpfs that a rename inside it
 /// leaves in place (#1306). The deny list's own entries stay, for macOS and for a path read back.
-pub fn sandbox_settings(data: &Path, folder: &Path) -> serde_json::Value {
+///
+/// The project's `checkouts` are denied too: a run with a shell works in its clone, which lacks what was left out of it. Where
+/// one of them holds `folder`, as a project in the home folder does, the same paths are read back as on Linux.
+pub fn sandbox_settings(data: &Path, folder: &Path, checkouts: &[PathBuf]) -> serde_json::Value {
     let mut block = serde_json::json!({
         "enabled": true,
         "failIfUnavailable": true,
@@ -329,11 +339,23 @@ pub fn sandbox_settings(data: &Path, folder: &Path) -> serde_json::Value {
         if let Some(deny) = filesystem["denyRead"].as_array_mut() {
             deny.insert(1, home.to_string_lossy().into());
         }
+    }
+    let filesystem = &mut block["filesystem"];
+    if let Some(deny) = filesystem["denyRead"].as_array_mut() {
+        deny.extend(checkouts.iter().map(|each| each.to_string_lossy().into()));
+    }
+    if reads_back(folder, checkouts) {
         let mut back = vec![folder.to_string_lossy().into_owned()];
         back.extend(HOME_READ_BACK.map(|path| format!("~/{path}")));
         filesystem["allowRead"] = back.into();
     }
     block
+}
+
+/// Whether a sandbox that denies `checkouts` denies a folder above `folder` as well, and so must read `folder` back: on Linux
+/// always, as it denies the home folder.
+pub(crate) fn reads_back(folder: &Path, checkouts: &[PathBuf]) -> bool {
+    cfg!(target_os = "linux") || checkouts.iter().any(|each| folder.starts_with(each))
 }
 
 /// What a check reads from the home folder on Linux, where the sandbox denies the rest of it (#1312): the toolchains
@@ -478,7 +500,7 @@ pub fn claude_command(program: &Path, plan: &Plan) -> HarnessCommand {
     }
     let mut settings = serde_json::json!({ "disableAllHooks": true });
     if !(cfg!(windows) && plan.kind.file_tool()) {
-        settings["sandbox"] = sandbox_settings(plan.data, plan.folder);
+        settings["sandbox"] = sandbox_settings(plan.data, plan.folder, plan.checkouts);
     }
     args.extend(["--settings".into(), settings.to_string()]);
     args.extend(["--output-format".into(), "json".into()]);
@@ -673,6 +695,9 @@ pub struct RunView {
     pub denials: Vec<String>,
     /// The fallback: the run's prompt, for Daniel to paste into his own agent, on every end but a clean one.
     pub prompt: Option<String>,
+    /// What the secret check took out of its prompt and its files.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<Removed>,
     /// An ended run's recorded cost in the plan's unit (`run_cost.rs`); none while it runs, and when it reported none.
     pub cost: Option<Figure>,
 }
@@ -978,6 +1003,12 @@ struct Stored {
     /// The working folder.
     folder: PathBuf,
     prompt: String,
+    /// Whether the prompt and the folder were made through the secret check; false for a run from before it.
+    #[serde(default)]
+    checked: bool,
+    /// What the check took out of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<Removed>,
     created_ms: u64,
     timeout_secs: u64,
     /// The project's `setup` command, which the launcher runs in the working folder before the harness.
@@ -999,7 +1030,20 @@ struct Stored {
     subject: Option<String>,
 }
 
+/// Why a run queued by a build from before the secret check is dropped at a start.
+const ASKED_BEFORE_UPDATE: &str = "Not started: asked for before the update. Press again.";
+
 impl Stored {
+    /// Why this queued run, read back at a start, may not start: its folder and prompt did not pass the check, or its prompt,
+    /// plain text again once stored, does not pass it now.
+    fn unchecked(&self) -> Option<String> {
+        match Cleared::check(&self.prompt) {
+            Ok(prompt) if self.checked && prompt.removed().is_empty() => None,
+            Err(failed) if self.checked => Some(failed.to_string()),
+            _ => Some(ASKED_BEFORE_UPDATE.into()),
+        }
+    }
+
     fn needs_fingerprint(&self) -> bool {
         matches!(self.kind, Kind::FirstMap | Kind::LawDraft) && !self.update
     }
@@ -1437,7 +1481,7 @@ fn run_check(stored: &Launched, deadline: Instant) -> Result<(), Status> {
     let mut check = Command::new(program);
     check.args(args);
     let left = deadline.saturating_duration_since(Instant::now());
-    let output = match studio_workbench::run::run_until_unless(&mut check, left, &stopped) {
+    let output = match studio_workbench::run::run_until_unless(&mut check, None, left, &stopped) {
         Ok(_) => return Ok(()),
         Err(RunError::TimedOut(_)) => return Err(timed_out()),
         Err(RunError::Start(e)) => return Err(down(e.to_string())),
@@ -1474,7 +1518,8 @@ fn make_private(tmp: Option<&Path>) -> Result<(), Status> {
 }
 
 /// Runs the project's setup command, outside any sandbox and with the network, before the agent starts: by `/bin/sh` on
-/// Unix, and by `cmd.exe` on Windows.
+/// Unix, and by `cmd.exe` on Windows. The project's `.npmrc` files, which the run's copy lacks, are there while it runs and
+/// only then ([`crate::run_copy::place_npmrc`]).
 fn run_setup(dir: &Path, stored: &Launched, deadline: Instant) -> Result<(), Status> {
     let Some(setup) = &stored.setup else {
         return Ok(());
@@ -1498,8 +1543,16 @@ fn run_setup(dir: &Path, stored: &Launched, deadline: Instant) -> Result<(), Sta
         setup_exit: Some(setup_exit),
         ..Status::default()
     };
-    match run_step(&mut command, deadline, &|_| {}) {
-        Ok(Some(0)) => Ok(()),
+    let never_started = |why| Status {
+        error: Some(why),
+        ..Status::default()
+    };
+    let placed = crate::run_copy::place_npmrc(dir, &stored.folder).map_err(never_started)?;
+    let ran = run_step(&mut command, deadline, &|_| {});
+    // Whatever the setup did, and all it started is gone by now.
+    let removed = crate::run_copy::remove_npmrc(&stored.folder, &placed);
+    match ran {
+        Ok(Some(0)) => removed.map_err(never_started),
         Ok(code) => Err(failed(code.unwrap_or(-1))),
         Err(RunOutcome::TimedOut) => Err(timed_out()),
         Err(RunOutcome::NotStarted(_)) => Err(failed(-1)),
@@ -1925,6 +1978,8 @@ struct State {
     /// Each First map batch allowed through a pause, with the runs already going at its latest press.
     /// Take that snapshot under the queue lock, so start order never depends on the wall clock.
     passes: BTreeMap<String, Vec<String>>,
+    /// The queued runs the start dropped, by id, each with why.
+    not_started: BTreeMap<String, String>,
     /// The ended runs whose folder a module is still reading, by id, with how many holds each has ([`Runner::hold`]).
     held: BTreeMap<String, usize>,
     /// The batches whose run's end is being told, by project and batch, once per end: each holds its project's slot as a
@@ -2213,7 +2268,7 @@ impl Runner {
             }
             Refusal {
                 line,
-                prompt: request.prompt.clone(),
+                prompt: request.prompt.text().to_owned(),
             }
         };
         if let Err(line) = self.require_sandbox(request.kind) {
@@ -2238,11 +2293,16 @@ impl Runner {
         if request.kind.shell() && settings.checks.is_empty() {
             return Err(refuse("Set this project's checks".into()));
         }
+        let checkouts = if request.kind.shell() {
+            crate::switchboard::project_folders(Path::new(&request.project)).map_err(refuse)?
+        } else {
+            Vec::new()
+        };
         let plan = Plan {
             kind: request.kind,
             project: &request.project,
             folder: &request.folder,
-            prompt: &request.prompt,
+            prompt: request.prompt.text(),
             model: settings
                 .model
                 .as_deref()
@@ -2250,6 +2310,7 @@ impl Runner {
                 .or_else(|| request.kind.default_model()),
             checks: &settings.checks,
             data: &self.config.data,
+            checkouts: &checkouts,
         };
         let mut command = self.config.harness.command(&plan).map_err(refuse)?;
         let warning = self
@@ -2261,12 +2322,25 @@ impl Runner {
         for name in ["CARGO_BUILD_JOBS", "NEXTEST_TEST_THREADS"] {
             command.env.insert(name.into(), cores.clone());
         }
+        let mut removed = request.prompt.removed().to_vec();
+        add_up(&mut removed, &crate::run_copy::removed_in(dir));
+        if !removed.is_empty() {
+            let kinds: Vec<String> = (removed.iter())
+                .map(|each| format!("{} {}", each.count, each.kind))
+                .collect();
+            log::info!(
+                "background run {id}: secrets removed before sending: {}",
+                kinds.join(", ")
+            );
+        }
         let stored = Stored {
             id: id.clone(),
             kind: request.kind,
             project: request.project.clone(),
             folder: request.folder.clone(),
-            prompt: request.prompt.clone(),
+            prompt: request.prompt.text().to_owned(),
+            checked: true,
+            removed,
             created_ms: millis(),
             timeout_secs: request.limits.timeout.as_secs().max(1),
             setup: settings.setup.filter(|_| request.kind.takes_setup()),
@@ -2914,7 +2988,8 @@ impl Runner {
     /// Picks the runs back up at a start, from the runs folder: a queued run waits its turn again, a run whose lock is
     /// held is still running and is waited for, and a run whose lock is free ended meanwhile: with no status it died. An
     /// ended run not yet recorded is recorded and listed; one already recorded is an orphan, and its folder is removed,
-    /// as is a folder that holds no run.
+    /// as is a folder that holds no run. A queued run made before the secret check is dropped, told as cancelled while its
+    /// folder is still there ([`Runner::not_started`]).
     pub fn pick_up(&self) {
         let mut state = self.state();
         // The file is the pause: one whose reason does not read still pauses.
@@ -2929,6 +3004,7 @@ impl Runner {
         let mut runs = Vec::new();
         let mut paused = None;
         let mut ended = Vec::new();
+        let mut dropped = Vec::new();
         for dir in folders
             .map(|entry| entry.path())
             .filter(|path| path.is_dir())
@@ -2970,6 +3046,12 @@ impl Runner {
                         since_ms: launch.at_ms,
                     };
                 }
+            } else if let Some(why) = run.stored.unchecked() {
+                self.record(&run.stored, "cancelled".into(), None, 0, None);
+                state.not_started.insert(run.stored.id.clone(), why);
+                ended.push(Self::ended_of(&run, End::Cancelled));
+                dropped.push(dir);
+                continue;
             }
             runs.push(run);
         }
@@ -2993,6 +3075,11 @@ impl Runner {
         self.advance(&mut state);
         drop(state);
         self.tell_ends(ended, telling);
+        for dir in dropped {
+            if let Err(e) = fs::remove_dir_all(&dir) {
+                log::warn!("background runs: {} was not removed: {e}", dir.display());
+            }
+        }
     }
 
     /// `project`'s runs as the map shows them, and the pause line.
@@ -3030,6 +3117,7 @@ impl Runner {
                     prompt: outcome
                         .filter(|outcome| outcome.end != End::Done)
                         .map(|_| stored.prompt.clone()),
+                    removed: stored.removed.clone(),
                     cost: outcome.and_then(|outcome| costs.actual(outcome.cost)),
                 }
             });
@@ -3083,6 +3171,11 @@ impl Runner {
         };
         drop(state);
         Ok(ended)
+    }
+
+    /// Why the last start dropped run `id` from the queue; none for any other run.
+    pub fn not_started(&self, id: &str) -> Option<String> {
+        self.state().not_started.get(id).cloned()
     }
 
     /// What ended run `id` gave back; none while it is queued or running, and once it is removed.

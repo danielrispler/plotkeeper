@@ -17,8 +17,9 @@ use studio_server::{
 };
 use studio_test_support::{git, repo_in};
 use studio_understanding::{
-    CardStore, CardWriter, Effects, FakeWriter, MapParts, Pick, RiskNotes, Round, RoundOption,
-    RoundQuestion, RoundStatus, RuledOutNote, RuledOutRequest, SummarySetup, Tag,
+    CallError, CardStore, CardWriter, Effects, FakeWriter, MapParts, Pick, RiskNotes, Round,
+    RoundOption, RoundQuestion, RoundStatus, RuledOutNote, RuledOutRequest, SummarySetup, Tag,
+    Written,
 };
 
 const LOG: &str = include_str!("../../core/tests/fixtures/two-sessions.jsonl");
@@ -580,7 +581,7 @@ fn stop_closes_the_page_and_stream_and_frees_the_port_while_a_command_waits() {
         release: Mutex<mpsc::Receiver<()>>,
     }
     impl CardWriter for SlowWriter {
-        fn ask(&self, _: &str, _: &[String], _: &str) -> Result<String, String> {
+        fn ask(&self, _: &str, _: &[String], _: &str) -> Result<Written, CallError> {
             self.started.send(()).unwrap();
             self.release.lock().unwrap().recv().ok();
             Ok(r#"{"answer":"done"}"#.into())
@@ -780,7 +781,7 @@ fn only_an_error_of_the_servers_own_reaches_the_page_as_server_error() {
     static KEPT: Kept = Kept(Mutex::new(Vec::new()));
     struct LimitedWriter;
     impl CardWriter for LimitedWriter {
-        fn ask(&self, _: &str, _: &[String], _: &str) -> Result<String, String> {
+        fn ask(&self, _: &str, _: &[String], _: &str) -> Result<Written, CallError> {
             Err("usage limit reached".into())
         }
     }
@@ -1286,13 +1287,13 @@ fn mapped(base: &std::path::Path, name: &str) -> std::path::PathBuf {
 struct Distiller(Mutex<Vec<RuledOutRequest>>);
 
 impl CardWriter for Distiller {
-    fn ruled_out(&self, _: &SummarySetup, request: &RuledOutRequest) -> Result<String, String> {
+    fn ruled_out(&self, _: &SummarySetup, request: &RuledOutRequest) -> Result<Written, CallError> {
         self.0.lock().unwrap().push(request.clone());
         let quote = &request.responses[0];
         let item = serde_json::json!({
             "text": format!("Ruled out: {quote}"), "tag": "agent", "quote": quote, "source": "agent", "parts": ["alpha"],
         });
-        Ok(serde_json::json!({ "items": [item] }).to_string())
+        Ok(serde_json::json!({ "items": [item] }).to_string().into())
     }
 }
 

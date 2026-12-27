@@ -32,7 +32,10 @@ enum Claim {
     /// Asked for by a press on a button that says what is sent, which holds whatever the project's answer.
     Pressed,
     Past(Stage),
-    Failed,
+    /// `not_sent`: the secret check stopped it.
+    Failed {
+        not_sent: bool,
+    },
 }
 
 #[derive(Clone, Hash, PartialEq, Eq)]
@@ -236,11 +239,12 @@ impl PrBriefs {
             })
         };
         for pr in ready {
+            let not_sent = seen.lock().unwrap().not_sent(pr.number, &pr.head);
             let latest = store.latest(pr.number);
             let claim = busy.get(&key(pr.number)).cloned();
             let writing = claim.as_ref().is_some_and(|c| *c != Claim::Looking);
             let asked = matches!(claim, Some(Claim::Asked | Claim::Pressed));
-            let failed = !writing && failed.get(&pr.number) == Some(&pr.head);
+            let failed = !writing && failed.get(&pr.number).is_some_and(|f| f.head == pr.head);
             let quiet = !writing
                 && !failed
                 && (quiet.get(&(pr.number, pr.head.clone()))).is_some_and(|by| by == judged_by());
@@ -255,6 +259,7 @@ impl PrBriefs {
                         chapters_read: vec![],
                         asked: false,
                         failed: false,
+                        not_sent: false,
                         note: None,
                         since: None,
                         since_chapters: vec![],
@@ -288,6 +293,7 @@ impl PrBriefs {
                 // With an older brief stored, nothing can replace it: the page says why and stops asking (#1485).
                 quiet,
                 failed,
+                not_sent: !writing && not_sent,
                 // An older brief a lookup left as it is, neither rewritten nor marked for it, has no such note (#1486).
                 note: (latest.as_ref())
                     .is_none_or(|b| b.stale || b.head == pr.head)
@@ -326,7 +332,9 @@ impl PrBriefs {
             Some(Claim::Past(stage)) => Some(PastState::Writing {
                 stage: stage.clone(),
             }),
-            Some(Claim::Failed) => Some(PastState::Failed),
+            Some(Claim::Failed { not_sent }) => Some(PastState::Failed {
+                not_sent: *not_sent,
+            }),
             _ => None,
         }
     }
@@ -334,7 +342,7 @@ impl PrBriefs {
     fn claim_target(&self, project: &str, target: Target, claim: Claim) -> Option<BusyGuard> {
         let key = (project.to_string(), target);
         match self.busy.lock().unwrap().entry(key.clone()) {
-            Entry::Occupied(mut previous) if *previous.get() == Claim::Failed => {
+            Entry::Occupied(mut previous) if matches!(previous.get(), Claim::Failed { .. }) => {
                 previous.insert(claim);
             }
             Entry::Occupied(_) => return None,
@@ -498,9 +506,12 @@ impl BusyGuard {
     }
 
     /// Replace the claim atomically. A retry can take it immediately.
-    pub(super) fn failed(mut self) {
+    pub(super) fn failed(mut self, not_sent: bool) {
         if let Some(key) = self.key.take() {
-            self.busy.lock().unwrap().insert(key, Claim::Failed);
+            self.busy
+                .lock()
+                .unwrap()
+                .insert(key, Claim::Failed { not_sent });
         }
     }
 

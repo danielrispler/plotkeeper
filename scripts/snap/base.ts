@@ -146,7 +146,7 @@ const setup = {
 export const base = {
   agent_summary: null,
   ask: "",
-  ask_anchor: "",
+  ask_anchor: { text: "" },
   ask_facts: null,
   ask_why_not: { facts: { sections: [] }, reasons: null },
   cards: { brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] },
@@ -257,6 +257,7 @@ export const base = {
   round_copied: "",
   round_follow_up: "What do you recommend for Q7?",
   plan_files: { root: "/w/plotkeeper", files: [] },
+  saved_diffs: { ask: false, found: false },
   settings_files: { settings: null, keymap: null },
   subagent_log: null,
   back_a_law: { kind: "run", id: "19a2f-9" },

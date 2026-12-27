@@ -2,8 +2,11 @@
 
 use super::{Did, JudgedBy, Push, Reading, Seen, carried, push_at};
 use std::sync::Mutex;
-use studio_understanding::pr_brief::{
-    BriefStore, BriefWriter, PrSource, StoredBrief, build_facts, short_brief, write_pr_brief,
+use studio_understanding::{
+    CallError,
+    pr_brief::{
+        BriefStore, BriefWriter, PrSource, StoredBrief, build_facts, short_brief, write_pr_brief,
+    },
 };
 
 /// What writes and keeps the briefs: the writer, the model of the "PR briefs" setting and the store.
@@ -25,21 +28,30 @@ impl Writing<'_> {
 }
 
 /// Writes the "Since you read" story of the push from `from` to `full`'s head (#497), stored apart (`BriefStore::since`); its
-/// failure is told to `log` and returned.
+/// failure is told to `log` and returned, and `seen` keeps whether the secret check stopped it.
 fn write_since(
     with: &Writing,
+    seen: &Mutex<Seen>,
     full: &PrSource,
     from: &str,
     mut log: impl FnMut(String),
-) -> Result<StoredBrief, String> {
+) -> Result<StoredBrief, CallError> {
     let written = with
         .reading
-        .ok_or_else(|| "no read to write a since story from".to_string())
-        .and_then(|reading| reading.since_source(full, from))
+        .ok_or_else(|| CallError::from("no read to write a since story from"))
+        .and_then(|reading| Ok(reading.since_source(full, from)?))
         .and_then(|source| write_brief(with, &source, &mut log));
     if let Err(why) = &written {
         log(format!("write the since story: {why}"));
     }
+    let not_sent = written.as_ref().is_err_and(CallError::not_sent);
+    let mut seen = seen.lock().unwrap();
+    if not_sent {
+        (seen.since_not_sent).insert(full.meta.number, full.meta.head.clone());
+    } else {
+        seen.since_not_sent.remove(&full.meta.number);
+    }
+    drop(seen);
     written
 }
 
@@ -55,7 +67,7 @@ pub fn on_open_since(
     source: impl FnOnce() -> Result<PrSource, String>,
     landed: impl FnOnce() -> bool,
     log: impl FnMut(String),
-) -> Option<Result<StoredBrief, String>> {
+) -> Option<Result<StoredBrief, CallError>> {
     if let Some((_, story)) = with.store.since(pr, head) {
         return Some(Ok(story));
     }
@@ -64,10 +76,10 @@ pub fn on_open_since(
     };
     let full = match source() {
         Ok(full) => full,
-        Err(why) => return Some(Err(why)),
+        Err(why) => return Some(Err(why.into())),
     };
     let mut log = log;
-    let story = write_since(with, &full, &from, &mut log);
+    let story = write_since(with, seen, &full, &from, &mut log);
     if story.is_ok() && landed() {
         // A failure is kept in `seen` (the tray row says so) and told to the log; the story still opens.
         on_open(with, seen, pr, head, move || Ok(full), log).ok();
@@ -94,7 +106,7 @@ pub fn write_brief(
     with: &Writing,
     source: &PrSource,
     log: impl FnMut(String),
-) -> Result<StoredBrief, String> {
+) -> Result<StoredBrief, CallError> {
     let writer = with
         .writer
         .ok_or("no writer: plotkeeper found no `claude` to ask")?;
@@ -108,7 +120,7 @@ pub(super) fn is_story(brief: &StoredBrief, writes: bool) -> bool {
 }
 
 /// Whether a PR touches no part whose fog would show at Daniel's tiers (the facts' required parts): such a PR gets no brief.
-pub(super) fn fogs_nothing(source: &PrSource) -> Result<bool, String> {
+pub(super) fn fogs_nothing(source: &PrSource) -> Result<bool, CallError> {
     Ok(build_facts(source)?.shape.required.is_empty())
 }
 
@@ -140,8 +152,8 @@ fn write_now(
     with: &Writing,
     source: impl FnOnce() -> Result<PrSource, String>,
     mut log: impl FnMut(String),
-) -> Result<Wrote, String> {
-    let written = source().and_then(|source| {
+) -> Result<Wrote, CallError> {
+    let written = source().map_err(CallError::from).and_then(|source| {
         let has_loosenings = !source.loosenings.is_empty();
         let short = if has_loosenings {
             with.writer.is_none()
@@ -219,7 +231,7 @@ pub fn on_lookup(
         && let Some(Push::Since(from)) = push_at(with, seen, pr, head)
     {
         // `write_since` tells `log` its failure; the full brief is written either way.
-        write_since(with, full, &from, &mut log).ok();
+        write_since(with, seen, full, &from, &mut log).ok();
     }
     match write_now(with, move || built, log) {
         Ok(Wrote::Brief(_)) => {
@@ -239,8 +251,8 @@ pub fn on_lookup(
         }
         // With no writer nothing was going to be written, so nothing failed: `gh` is asked again at the next lookup.
         Err(_) if !writes => Did::Kept,
-        Err(_) => {
-            seen.lock().unwrap().failed.insert(pr, head.to_string());
+        Err(why) => {
+            seen.lock().unwrap().brief_failed(pr, head, &why);
             Did::Failed
         }
     }
@@ -255,7 +267,7 @@ pub fn on_open(
     head: &str,
     source: impl FnOnce() -> Result<PrSource, String>,
     log: impl FnMut(String),
-) -> Result<StoredBrief, String> {
+) -> Result<StoredBrief, CallError> {
     match with.store.get(pr, head) {
         Some(stored) if !stored.stale && is_story(&stored, with.writer.is_some()) => Ok(stored),
         _ => {
@@ -265,8 +277,8 @@ pub fn on_open(
             }
             seen.lock().unwrap().failed.remove(&pr);
             let by = with.judged_by();
-            let wrote = write_now(with, source, log).inspect_err(|_| {
-                seen.lock().unwrap().failed.insert(pr, head.to_string());
+            let wrote = write_now(with, source, log).inspect_err(|why| {
+                seen.lock().unwrap().brief_failed(pr, head, why);
             })?;
             match wrote {
                 Wrote::Brief(brief) => {

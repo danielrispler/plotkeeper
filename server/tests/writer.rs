@@ -10,8 +10,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use studio_server::{App, Follower, Sink};
-use studio_test_support::{Behaviour, fake, git};
-use studio_understanding::{CardStore, ClaudeWriter, Effects, FakeWriter, RiskNotes};
+use studio_test_support::{Behaviour, calls, fake, git};
+use studio_understanding::{
+    CardStore, ClaudeWriter, Effects, FakeWriter, Fault, RiskNotes, fail_check_on,
+};
 
 struct NoEffects;
 
@@ -53,6 +55,17 @@ fn app_with(log: &Path, writer: studio_understanding::Writer) -> (Arc<App>, Arc<
 
 /// A repository whose one turn, with the trees the hook records, adds two logic files; its log has the turn ending at `ended`.
 fn log_with_turn(dir: &Path, ended: u64) -> std::path::PathBuf {
+    let text = "let v0 = 0;\nlet v1 = 1;\nlet v2 = 2;\n";
+    log_with(dir, ended, &[("a.rs", text), ("b.rs", text)], &[])
+}
+
+/// `log_with_turn`, whose turn adds `files` and has the events `during` it.
+fn log_with(
+    dir: &Path,
+    ended: u64,
+    files: &[(&str, &str)],
+    during: &[(&str, serde_json::Value)],
+) -> std::path::PathBuf {
     let repo = dir.join("repo");
     fs::create_dir(&repo).unwrap();
     git(&repo, &["init", "-q"]);
@@ -60,8 +73,8 @@ fn log_with_turn(dir: &Path, ended: u64) -> std::path::PathBuf {
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-qm", "Start"]);
     let (root, start) = studio_hook::record_tree(&repo).expect("a tree");
-    for path in ["a.rs", "b.rs"] {
-        fs::write(repo.join(path), "let v0 = 0;\nlet v1 = 1;\nlet v2 = 2;\n").unwrap();
+    for (path, text) in files {
+        fs::write(repo.join(path), text).unwrap();
     }
     let (_, end) = studio_hook::record_tree(&repo).expect("a tree");
     let line = |name: &str, at: u64, extra: serde_json::Value| {
@@ -72,14 +85,14 @@ fn log_with_turn(dir: &Path, ended: u64) -> std::path::PathBuf {
             .extend(extra.as_object().unwrap().clone());
         line.to_string()
     };
-    let text = [
-        line(
-            "UserPromptSubmit",
-            ended - 2,
-            json!({"studio_turn_start": {&root: start}}),
-        ),
-        line("Stop", ended, json!({"studio_turn_end": {&root: end}})),
-    ];
+    let start = json!({"studio_turn_start": {&root: start}});
+    let mut text = vec![line("UserPromptSubmit", ended - 2, start)];
+    text.extend((during.iter()).map(|(name, extra)| line(name, ended - 1, extra.clone())));
+    text.push(line(
+        "Stop",
+        ended,
+        json!({"studio_turn_end": {&root: end}}),
+    ));
     let log = dir.join("events");
     fs::create_dir_all(&log).unwrap();
     let day = studio_workbench::clock::utc_date(ended);
@@ -105,7 +118,9 @@ fn replaying_a_log_twice_over_a_store_changes_no_summary_and_writes_no_card() {
             ..Default::default()
         };
         let summary = serde_json::from_value(json!({"summary": "Added two files"})).unwrap();
-        store.add_summary_at(request, summary, ended + 10).unwrap();
+        store
+            .add_summary_at(request, summary, Vec::new(), ended + 10)
+            .unwrap();
     }
     drop(app);
     let summaries = || fs::read(dir.path().join("summaries.json")).unwrap();
@@ -456,4 +471,193 @@ fn with_no_claude_exe_the_other_writers_tests_pass_and_save_the_choice() {
             json!({ "writer": writer, "model": "gpt-6-luna", "effort": "low" })
         );
     }
+}
+
+/// A key of a fixed format that no one holds.
+fn planted() -> String {
+    format!("ghp_{}", "a1B2c3D4e5".repeat(4))[..40].to_string()
+}
+
+/// Keeps what is logged about what was removed.
+struct Removals(Mutex<Vec<String>>);
+
+static REMOVALS: Removals = Removals(Mutex::new(Vec::new()));
+
+impl log::Log for Removals {
+    fn enabled(&self, _: &log::Metadata) -> bool {
+        true
+    }
+    fn log(&self, record: &log::Record) {
+        let line = record.args().to_string();
+        if line.starts_with("removed before sending") {
+            self.0.lock().unwrap().push(line);
+        }
+    }
+    fn flush(&self) {}
+}
+
+/// 0.12.0 logged a search with its text, also one of a secret-named file. An Ask shows and sends the text of a search only when the
+/// log still has its line and the hook's rule keeps it.
+#[test]
+fn an_ask_sends_no_search_text_of_a_secret_named_file_or_of_a_search_the_log_no_longer_has() {
+    isolated_home::set();
+    let log = studio_hook::event_log(&std::env::home_dir().unwrap());
+    let data = log.parent().unwrap();
+    fs::create_dir_all(data).unwrap();
+    let search = |id: &str, input: serde_json::Value| {
+        let call = json!({ "tool_name": "Grep", "tool_use_id": id, "tool_input": input });
+        [("PreToolUse", call.clone()), ("PostToolUse", call)]
+    };
+    let edited = json!({ "tool_name": "Edit", "tool_use_id": "e1",
+        "tool_input": { "file_path": data.canonicalize().unwrap().join("repo/a.rs"), "old_string": "a", "new_string": "b" } });
+    let during: Vec<_> = search(
+        "g1",
+        json!({ "pattern": "KEY=planted-one", "glob": ".env*" }),
+    )
+    .into_iter()
+    .chain(search("g2", json!({ "pattern": "KEY=an-ordinary-search" })))
+    .chain([("PreToolUse", edited.clone()), ("PostToolUse", edited)])
+    .collect();
+    let log = log_with(data, now() - 60_000, &[("a.rs", "b\n")], &during);
+    let dir = tempfile::tempdir().unwrap();
+    let behaviour = Behaviour {
+        stdout: r#"{"answer": "It looked first."}"#.into(),
+        record: true,
+        ..Behaviour::default()
+    };
+    let claude = fake(dir.path(), "claude", &behaviour);
+    let writer = ClaudeWriter::new(claude.clone(), dir.path().into());
+    let (app, _) = app_with(&log, Arc::new(writer));
+    Follower::start(&app, &log).pass();
+    let root = studio_hook::record_tree(&data.join("repo")).unwrap().0;
+    let file = json!({ "kind": "file", "turn": 0, "root": root, "path": "a.rs" });
+    let asks = [
+        ("ask_facts", json!({ "session": "s1", "anchor": file })),
+        (
+            "ask_anchor",
+            json!({ "session": "s1", "anchor": file, "what": "this", "question": "why?" }),
+        ),
+        (
+            "ask_why_not",
+            json!({ "session": "s1", "turn": 0, "name": "KEY=" }),
+        ),
+    ];
+    for logged in [true, false] {
+        if !logged {
+            for day in studio_hook::day_files(&log).unwrap() {
+                fs::write(day, "").unwrap();
+            }
+        }
+        for (command, args) in &asks {
+            let before = calls(&claude).len();
+            let reply = studio_server::api::call(&app, &NoPage, command, args.clone()).unwrap();
+            let sent: String = calls(&claude)[before..]
+                .iter()
+                .map(|c| c.stdin.clone())
+                .collect();
+            assert_eq!(sent.is_empty(), *command == "ask_facts", "{command}");
+            let seen = format!("{reply}{sent}");
+            assert!(seen.contains("Grep"), "{command} {logged}: {seen}");
+            assert!(!seen.contains("planted-one"), "{command} {logged}: {seen}");
+            assert_eq!(
+                seen.contains("an-ordinary-search"),
+                logged,
+                "{command} {logged}: {seen}"
+            );
+        }
+    }
+}
+
+/// The page shows 40 lines of a file's hunk and of a check's output, and an Ask sends as much: a private key across that cut has
+/// one of its ends cut off, so each is checked before the cut.
+#[test]
+fn an_ask_checks_a_hunk_and_an_output_before_they_are_cut_and_its_answer_says_what_was_removed() {
+    isolated_home::set();
+    let log = studio_hook::event_log(&std::env::home_dir().unwrap());
+    let data = log.parent().unwrap();
+    fs::create_dir_all(data).unwrap();
+    let body = "a1B2c3D4e5".repeat(6);
+    let (begin, end) = (
+        concat!("-----BEGIN ", "PRIVATE KEY-----"),
+        concat!("-----END ", "PRIVATE KEY-----"),
+    );
+    let block = format!("{begin}\n{}{end}\n", format!("{body}\n").repeat(30));
+    let filler = |lines: usize| "one more line\n".repeat(lines);
+    let key = planted();
+    let file = format!("{}{block}{}{key}\n", filler(20), filler(20));
+    let output = format!("Exit code 1\n{key}\n{block}{}it broke", filler(20));
+    let command = json!({ "tool_name": "Bash", "tool_use_id": "b1", "tool_input": { "command": "npm run check" } });
+    let mut failed = command.clone();
+    failed["error"] = output.into();
+    let marker = "a-word-the-check-stops-on";
+    let named = json!({ "tool_name": "Bash", "tool_use_id": "b2", "tool_input": { "command": format!("echo {marker}") } });
+    let during = [
+        ("PreToolUse", command),
+        ("PostToolUseFailure", failed),
+        ("PreToolUse", named.clone()),
+        ("PostToolUse", named),
+    ];
+    let ended = now() - 60_000;
+    let log = log_with(data, ended, &[("a.rs", &file)], &during);
+    let dir = tempfile::tempdir().unwrap();
+    let behaviour = Behaviour {
+        stdout: r#"{"answer": "It broke."}"#.into(),
+        record: true,
+        ..Behaviour::default()
+    };
+    let claude = fake(dir.path(), "claude", &behaviour);
+    let writer = ClaudeWriter::new(claude.clone(), dir.path().into());
+    let (app, _) = app_with(&log, Arc::new(writer));
+    Follower::start(&app, &log).pass();
+    let root = studio_hook::record_tree(&data.join("repo")).unwrap().0;
+
+    log::set_logger(&REMOVALS).unwrap();
+    log::set_max_level(log::LevelFilter::Warn);
+    let anchors = [
+        (
+            json!({ "kind": "file", "turn": 0, "root": root, "path": "a.rs" }),
+            "more lines",
+        ),
+        (
+            json!({ "kind": "check", "agent": null, "call": "b1" }),
+            "it broke",
+        ),
+    ];
+    for (at, (anchor, after)) in anchors.into_iter().enumerate() {
+        let args = json!({ "session": "s1", "anchor": anchor, "what": "this", "question": "why?" });
+        let answer = studio_server::api::call(&app, &NoPage, "ask_anchor", args).unwrap();
+        assert_eq!(
+            answer,
+            json!({ "text": "It broke.", "removed": [
+                { "kind": "private key", "count": 1 }, { "kind": "GitHub token", "count": 1 }] }),
+            "{after}"
+        );
+        let sent = calls(&claude)[at].stdin.clone();
+        assert!(sent.contains(after), "{sent}");
+        assert!(!sent.contains(&body) && !sent.contains(&key), "{sent}");
+    }
+
+    let line = "removed before sending to the writer: 1 private key, 1 GitHub token";
+    assert_eq!(*REMOVALS.0.lock().unwrap(), [line; 2]);
+
+    // The check stops the press that asked, and its error says why.
+    fail_check_on(marker, Fault::Error);
+    for (command, args) in [
+        (
+            "ask_anchor",
+            json!({ "session": "s1", "anchor": { "kind": "headline", "turn": 0 }, "what": "this", "question": marker }),
+        ),
+        (
+            "ask_why_not",
+            json!({ "session": "s1", "turn": 0, "name": marker }),
+        ),
+    ] {
+        let reply = studio_server::api::call(&app, &NoPage, command, args);
+        let error = format!("{reply:?}");
+        assert!(
+            error.contains("Not sent: the secret check failed"),
+            "{command}: {error}"
+        );
+    }
+    assert_eq!(calls(&claude).len(), 2);
 }

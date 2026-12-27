@@ -261,6 +261,28 @@ export const whatsNewToast = (): Fixture => ({
   snapDone: "whats new ok",
 });
 /**
+ * The saved diffs' question: a notice with both buttons, neither focused, for the project on screen, which stays until answered. The
+ * screenshot is the question.
+ */
+export const savedDiffsQuestion = (): Fixture => ({
+  ...list(),
+  // A loaded map: the question waits while a first map's screen shows.
+  map_state: mapState(),
+  saved_diffs: { ask: true, found: true },
+  snapScript: `
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+      await wait(600);
+      const toast = document.getElementById("saved-diffs-toast");
+      if (!toast.matches(":popover-open")) return log("snap:fail the question is not open");
+      const said = toast.querySelector("p").textContent;
+      if (!said.startsWith("Delete the diffs plotkeeper saved in ")) return log("snap:fail the question says " + said);
+      const buttons = [...toast.querySelectorAll("button")].filter((button) => button.checkVisibility());
+      if (buttons.map((button) => button.textContent).join("/") !== "Delete saved diffs/Keep them") return log("snap:fail the buttons: " + buttons.map((button) => button.textContent));
+      if (buttons.includes(document.activeElement)) log("snap:fail a button was focused");
+      log("saved diffs ok");`,
+  snapDone: "saved diffs ok",
+});
+/**
  * The install line (#885): before Chrome says it can install (`beforeinstallprompt`) the top bar has none; after it, from the second day of use, one quiet line with
  * Install and ×. The screenshot is the line shown. Its presses are the page test's (`app-window.test.mjs`).
  */

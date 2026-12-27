@@ -73,6 +73,7 @@ const CATCH_UP: Offer = Offer::CatchUp {
     ready: false,
     writing: false,
     failed: false,
+    not_sent: false,
     stage: None,
     outline: None,
     older: None,
@@ -479,7 +480,7 @@ impl BriefWriter for Fake {
         &self,
         _model: &str,
         prompt: &str,
-    ) -> Result<studio_understanding::pr_brief::BriefReply, String> {
+    ) -> Result<studio_understanding::pr_brief::BriefReply, studio_understanding::CallError> {
         if let Some(drafts) = &self.probe {
             let stage = (drafts.lock().unwrap().values().next()).map(|d| d.stage.clone());
             self.seen.lock().unwrap().push(stage);
@@ -511,6 +512,7 @@ impl BriefWriter for Fake {
         Ok(studio_understanding::pr_brief::BriefReply {
             text,
             usage: Default::default(),
+            removed: vec![],
         })
     }
 }
@@ -850,8 +852,37 @@ fn a_write_that_panics_tells_the_page_and_marks_the_newest_fog_list_failed() {
     // The page hears the write ended, and the sheet offers a retry of the newest list.
     rig.wait(1);
     assert!(!rig.catch_ups.writing(&rig.rig.main, "a"));
-    assert!(rig.catch_ups.failed(&rig.rig.main, "a", &list));
+    assert_eq!(rig.catch_ups.failed(&rig.rig.main, "a", &list), Some(false));
     assert_eq!(*ends.lock().unwrap(), [false], "the story being read stops");
+}
+
+#[test]
+fn an_offer_says_its_write_was_not_sent_for_that_fog_list_alone() {
+    let rig = CatchUpRig::new();
+    let stopped = "a-diff-the-check-stops-on";
+    studio_understanding::fail_check_on(stopped, studio_understanding::Fault::Error);
+    rig.push("a", stopped);
+    let writer = Arc::new(Fake::default());
+    let said = |list: &[String]| {
+        let store = rig.store();
+        let main = &rig.rig.main;
+        match catch_up_offer(Some(&store), &rig.catch_ups, true, main, "a", list) {
+            Offer::CatchUp {
+                ready,
+                failed,
+                not_sent,
+                ..
+            } => (ready, failed, not_sent),
+            chapter => panic!("{chapter:?}"),
+        }
+    };
+    rig.press("a", &writer, false);
+    rig.wait(1);
+    assert_eq!(said(&rig.fog("a")), (false, true, true));
+    assert!(writer.wrote().is_empty(), "nothing was sent");
+    // The next push takes that text away, so the part's whole diff no longer holds it.
+    rig.push("a", "3");
+    assert_eq!(said(&rig.fog("a")), (false, false, false), "another list");
 }
 
 // ---- written at a turn's end ----

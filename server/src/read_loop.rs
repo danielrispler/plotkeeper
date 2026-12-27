@@ -99,7 +99,8 @@ fn see_projects(app: &App) {
 }
 
 /// The turns whose files the core asks for (danielrispler/plotkeeper#111): each is diffed by `git`
-/// with the core unlocked, then handed back. A final answer is also kept in `kept` (`turn-files.jsonl`, #1082), so a
+/// with the core unlocked, then handed back. An ended one's trees are saved first, unless a deletion of the saved
+/// diffs came after its start (`clean_up`). A final answer is also kept in `kept` (`turn-files.jsonl`, #1082), so a
 /// restart takes it instead of diffing the turn again. Returns whether any was asked, and what the stores asked for: a
 /// turn's round and summary, which its `Stop` held until its files were stored or given up on (spec #967).
 fn turn_files(app: &App, kept: &Path) -> (bool, Vec<Output>) {
@@ -111,6 +112,7 @@ fn turn_files(app: &App, kept: &Path) -> (bool, Vec<Output>) {
         (core.turn_diffs(millis(), PER_PASS), core.released())
     };
     for ask in &asks {
+        app.clean_up.save(state, ask);
         let diffs = diff_turn(state, ask, &mut warn_log);
         let found = found_files(state, ask, diffs, compute_turn_files);
         // Held until the line is written, so a deletion for good (`erase.rs`) comes before both or after.

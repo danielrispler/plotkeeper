@@ -831,6 +831,55 @@ fn draft_laws_spends_no_run_on_a_committed_map_whose_pr_cannot_open() {
 }
 
 #[test]
+fn a_reviewer_gets_its_writers_facts_through_the_check() {
+    let b = Bench::new();
+    fs::write(b.dir.path().join("hold-writer"), "").unwrap();
+    fs::write(b.dir.path().join("hold-reviewer"), "").unwrap();
+    b.drafts.start(&b.main, "app").unwrap();
+    let writer = b.view()["fills"][0]["id"].as_str().unwrap().to_owned();
+    // As a writer from before the check left them.
+    let runs = b.dir.path().join("runs");
+    let token = studio_test_support::made_up_token();
+    fs::write(
+        runs.join(&writer).join("group-facts.txt"),
+        format!("app.rs {token}"),
+    )
+    .unwrap();
+    fs::remove_file(b.dir.path().join("hold-writer")).unwrap();
+    let started = || {
+        let runs = b.runner.runs(&b.main).runs;
+        runs.into_iter().map(|run| run.id).find(|id| *id != writer)
+    };
+    b.wait(|_| started().is_some());
+    let reviewer = started().unwrap();
+    let facts = fs::read_to_string(runs.join(reviewer).join("group-facts.txt")).unwrap();
+    fs::remove_file(b.dir.path().join("hold-reviewer")).unwrap();
+    assert_eq!(facts, "app.rs [secret removed]");
+    b.wait(|v| v["fills"][0]["state"] == "ready");
+}
+
+#[test]
+fn a_run_queued_before_the_check_shows_why_it_did_not_start_and_a_new_press_works() {
+    let b = Bench::new();
+    let runs = b.dir.path().join("runs");
+    studio_test_support::pause_runs(&runs);
+    b.runner.pick_up();
+    b.drafts.start(&b.main, "app").unwrap();
+    assert_eq!(studio_test_support::queue_before_the_check(&runs), 1);
+    b.runner.pick_up();
+    b.drafts.pick_up();
+    let fill = &b.view()["fills"][0];
+    assert_eq!(fill["state"], "failed");
+    assert_eq!(
+        fill["why"],
+        "Not started: asked for before the update. Press again."
+    );
+    b.runner.resume();
+    b.drafts.start(&b.main, "app").unwrap();
+    b.wait(|v| v["fills"][0]["state"] == "ready");
+}
+
+#[test]
 fn pickup_settles_a_writer_whose_end_the_draft_missed() {
     let b = Bench::new();
     fs::write(b.dir.path().join("hold-writer"), "").unwrap();

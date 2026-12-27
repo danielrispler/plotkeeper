@@ -70,6 +70,7 @@ const cases = [
   { name: "a push that left nothing to explain keeps the row of the older brief", ready: [pr(7, "Docs", info({ stale: true, quiet: true }))], rows: [[7, "Docs", "#7 · nothing to explain at the newest push"]] },
   { name: "a failed write opens to try again", ready: [pr(7, "Fog", info({ chapters: [], failed: true }))], rows: [[7, "Fog", "#7 · the brief could not be written; open it to try again"]] },
   { name: "a failed rewrite of a stale brief opens to try again", ready: [pr(7, "Fog", info({ stale: true, failed: true }))], rows: [[7, "Fog", "#7 · it could not be rewritten; open it to try again"]] },
+  { name: "a write the secret check stopped says so", ready: [pr(7, "Fog", info({ chapters: [], failed: true, not_sent: true })), pr(8, "Laws", info({ stale: true, failed: true, not_sent: true }))], rows: [[7, "Fog", "#7 · Not sent: the secret check failed. Open it to try again"], [8, "Laws", "#8 · Not sent: the secret check failed. Open it to try again"]] },
   { name: "without claude, a PR with no stored brief says briefs need Claude and still opens", ready: [pr(7, "Fog")], briefs: false, rows: [[7, "Fog", "#7 · briefs need Claude"]] },
   { name: "without claude, a stored brief still opens", ready: [pr(8, "Fog", info())], briefs: false, rows: [[8, "Fog", "#8 · brief ready"]] },
   { name: "after a push the row says why: the read carried over", ready: [pr(7, "Fog", info({ read: true, note: "Rebased onto main, nothing new in the PR" }))], rows: [[7, "Fog", "#7 · Rebased onto main, nothing new in the PR"]] },

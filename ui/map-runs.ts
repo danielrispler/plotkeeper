@@ -10,8 +10,9 @@ import { resumeWords } from "./map-model.js";
 import { costHover, spentLine } from "./run-cost.js";
 import { copyOverturn, overturnReport } from "./ratify.js";
 import type { Figure, RunView, Runs } from "./types.js";
+import { removedLine } from "./words.js";
 
-export type RunRow = { id: string; state: RunView["state"]; title: string; note: string; warning: string | null; action: "Cancel" | "Dismiss"; denials: string[]; prompt: string | null; cost: Figure | null };
+export type RunRow = { id: string; state: RunView["state"]; title: string; note: string; warning: string | null; removed?: string | null; action: "Cancel" | "Dismiss"; denials: string[]; prompt: string | null; cost: Figure | null };
 /** What a copy left to show under its run's row: the line, and for a clipboard that refused, the prompt to copy by hand. */
 export type CopyNote = { id: string; line: string; manual: string | null };
 /**
@@ -44,7 +45,7 @@ export function runRows(runs: Runs | null | undefined): RunRow[] {
   return list.map((run) => {
     const waits = runs?.paused && run.held !== false ? "Queued, paused" : run.id === next ? "Queued, next" : "Queued";
     const note = run.state === "ended" ? (run.line ?? "Ended") : run.state === "running" ? `Running since ${clock(run.at)}` : waits;
-    return { id: run.id, state: run.state, title: kindWords[run.kind] ?? run.kind, note, warning: run.warning ?? null, action: run.state === "ended" ? "Dismiss" : "Cancel", denials: run.denials ?? [], prompt: run.prompt ?? null, cost: run.state === "ended" ? (run.cost ?? null) : null };
+    return { id: run.id, state: run.state, title: kindWords[run.kind] ?? run.kind, note, warning: run.warning ?? null, ...(run.removed?.length && { removed: removedLine(run.removed) }), action: run.state === "ended" ? "Dismiss" : "Cancel", denials: run.denials ?? [], prompt: run.prompt ?? null, cost: run.state === "ended" ? (run.cost ?? null) : null };
   });
 }
 
@@ -72,6 +73,7 @@ function rowNode(row: RunRow, act: RunActs, note: CopyNote | null): HTMLElement 
   node.append(text("span", row.title, "run-title"), text("span", row.note, "run-note"));
   const spent = spentLine(row.cost);
   if (spent) node.append(spent);
+  if (row.removed) node.append(text("p", row.removed, "removed-line"));
   // A warning is part of the row in every state, drawn anew with it, so it is plain text and never live (#774).
   if (row.warning !== null) node.append(text("p", row.warning, "run-warning"));
   if (row.denials.length) {

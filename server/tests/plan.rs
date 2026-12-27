@@ -217,7 +217,7 @@ fn first_map(runner: &Runner) -> runner::Request {
         kind: runner::Kind::FirstMap,
         project: "/p/app".into(),
         folder: runner.new_folder().unwrap(),
-        prompt: "draft".into(),
+        prompt: studio_understanding::Cleared::check("draft").unwrap(),
         limits: runner::Limits::of(runner::Kind::FirstMap),
         model: None,
         units: None,

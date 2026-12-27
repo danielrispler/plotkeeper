@@ -2,6 +2,44 @@
 
 All notable changes to plotkeeper's npm package. Newest first; each version's section is the notes of its GitHub Release.
 
+## 0.13.0
+
+### Security
+
+- plotkeeper keeps and sends less. It keeps and sends no contents of files whose name says they hold a secret, such as `.env` or `*.pem`; a file row, a permission request and the decisions history say so, and you answer a permission with its contents in your terminal. (#1737)
+- Secrets with a fixed format are replaced in what plotkeeper sends to an AI provider and in the files it copies for a background run. The page says how many were removed and of which kind. (#1737)
+- **Back a law** works in a copy of the newest commit, with no Git history. Your `setup` command still sees the project's `.npmrc`; the agent does not. (#1737)
+- You can delete the diffs plotkeeper saved in a repository, in Settings. After an update plotkeeper asks once for each repository that has some. (#1737)
+- When Codex writes a summary, it can no longer run commands, search the web or use your ChatGPT account's connected apps. (#1674)
+
+### Breaking
+
+- A session that has ended or is hidden moves to a file of its own after 7 days of silence. History still lists it and opens it. plotkeeper 0.12.0 and earlier, started on the same data folder, doesn't show those sessions. (#1529)
+
+### Added
+
+- History lists every session you had, however old, and search finds them all. (#1530, #1531)
+- **Hidden** in History lists the sessions you hid, each with **Unhide**. (#1536)
+- A turn that ended on an error says so, with the agent's own reason, for Claude Code, Antigravity and Qwen Code. A Claude Code session at its usage limit says it waits for the reset. (#1672)
+- Links between parts for Kotlin. (#1410)
+
+### Changed
+
+- The map shows within seconds of a start, and what takes longer arrives in its place. (#1683)
+- Old sessions no longer fill memory. The first start after the update moves them, and needs more memory than later ones. (#1529)
+- On the free map, each .NET project is a part of its own. (#1411)
+- Settings, costs and the privacy notice speak of the agents you have, not only of Claude Code. (#1673)
+- Without Claude Code, **Catch up** says what it needs, and setting up your agents makes an `AGENTS.md`. (#1671)
+- `summaries.json` no longer keeps a copy of each turn's diff. The next summary removes the ones it has. (#1546)
+
+### Fixed
+
+- A command that failed in Codex or Antigravity no longer shows as passed. When its result isn't known, its check says **Ran**. (#1670)
+- A permission you allowed in the terminal stays in the decisions history when its command fails. (#1670)
+- A hidden session no longer raises a notice. (#1536)
+- **Commit map** no longer leaves a map that fails its own check over the files that setting up your agents added. (#1671)
+- On Windows, git commands start faster, and none stays behind when its agent ends. (#1664)
+
 ## 0.12.0
 
 ### Breaking

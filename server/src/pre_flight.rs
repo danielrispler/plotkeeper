@@ -327,13 +327,15 @@ mod tests {
             &self,
             _: &str,
             _: &str,
-        ) -> Result<studio_understanding::pr_brief::BriefReply, String> {
-            self.0
-                .clone()
-                .map(|text| studio_understanding::pr_brief::BriefReply {
+        ) -> Result<studio_understanding::pr_brief::BriefReply, studio_understanding::CallError>
+        {
+            (self.0.clone()).map_err(Into::into).map(|text| {
+                studio_understanding::pr_brief::BriefReply {
                     text,
                     usage: Default::default(),
-                })
+                    removed: vec![],
+                }
+            })
         }
     }
 

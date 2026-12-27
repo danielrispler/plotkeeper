@@ -1,7 +1,7 @@
 //! Reading a reply: the writer, its envelope and its usage.
 
 use super::{Brief, cut_to};
-use crate::ClaudeWriter;
+use crate::{CallError, ClaudeWriter, Removed, Written};
 use serde::{Deserialize, Serialize};
 /// What a call cost.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -31,6 +31,8 @@ pub struct CallUsage {
 pub struct BriefReply {
     pub text: String,
     pub usage: CallUsage,
+    /// What the call's prompt and facts lost to the secret check.
+    pub removed: Vec<Removed>,
 }
 
 /// Which call of a write runs (#450): the writer's and the retry's write the brief and run at the brief effort
@@ -46,7 +48,7 @@ pub enum CallKind {
 /// What writes a brief: `ClaudeWriter` in the app, a canned reply in a test.
 pub trait BriefWriter {
     /// The reply to `prompt` at `model`, or one line for the log when the call failed.
-    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String>;
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError>;
 
     /// The reply to `prompt` with `facts`, a write's shared facts block, as the system text every call of the write shares
     /// (#450), for a call of kind `kind`. By default the two go as one prompt, the facts first.
@@ -56,7 +58,7 @@ pub trait BriefWriter {
         kind: CallKind,
         facts: &str,
         prompt: &str,
-    ) -> Result<BriefReply, String> {
+    ) -> Result<BriefReply, CallError> {
         let _ = kind;
         self.write(model, &format!("{facts}{prompt}"))
     }
@@ -69,7 +71,7 @@ pub trait BriefWriter {
         facts: &str,
         prompt: &str,
         heard: &mut dyn FnMut(&str),
-    ) -> Result<BriefReply, String> {
+    ) -> Result<BriefReply, CallError> {
         let reply = self.write_with_facts(model, CallKind::Write, facts, prompt)?;
         heard(&reply.text);
         Ok(reply)
@@ -135,7 +137,7 @@ pub fn timed_write(
     writer: &(impl BriefWriter + ?Sized),
     model: &str,
     prompt: &str,
-) -> Result<BriefReply, String> {
+) -> Result<BriefReply, CallError> {
     let started = std::time::Instant::now();
     let mut reply = writer.write(model, prompt)?;
     reply.usage.duration_ms = started.elapsed().as_millis() as u64;
@@ -149,7 +151,7 @@ pub fn timed_write_facts(
     kind: CallKind,
     facts: &str,
     prompt: &str,
-) -> Result<BriefReply, String> {
+) -> Result<BriefReply, CallError> {
     let started = std::time::Instant::now();
     let mut reply = writer.write_with_facts(model, kind, facts, prompt)?;
     reply.usage.duration_ms = started.elapsed().as_millis() as u64;
@@ -162,13 +164,13 @@ pub fn read_envelope(output: &str) -> Result<BriefReply, String> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(output) else {
         return Ok(BriefReply {
             text: output.to_string(),
-            usage: CallUsage::default(),
+            ..BriefReply::default()
         });
     };
     let Some(result) = v.get("result").and_then(|r| r.as_str()) else {
         return Ok(BriefReply {
             text: output.to_string(),
-            usage: CallUsage::default(),
+            ..BriefReply::default()
         });
     };
     if v["is_error"].as_bool() == Some(true) {
@@ -199,13 +201,21 @@ pub fn read_envelope(output: &str) -> Result<BriefReply, String> {
     Ok(BriefReply {
         text: result.to_string(),
         usage,
+        ..BriefReply::default()
+    })
+}
+
+/// `read_envelope` of what a call printed, with what its request lost.
+fn read_written(written: Written) -> Result<BriefReply, CallError> {
+    Ok(BriefReply {
+        removed: written.removed,
+        ..read_envelope(&written.text)?
     })
 }
 
 impl BriefWriter for ClaudeWriter {
-    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
-        let out = self.brief_stdout(model, CallKind::Plain, None, prompt)?;
-        read_envelope(&out)
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError> {
+        read_written(self.brief_stdout(model, CallKind::Plain, None, prompt)?)
     }
 
     fn write_with_facts(
@@ -214,9 +224,8 @@ impl BriefWriter for ClaudeWriter {
         kind: CallKind,
         facts: &str,
         prompt: &str,
-    ) -> Result<BriefReply, String> {
-        let out = self.brief_stdout(model, kind, Some(facts), prompt)?;
-        read_envelope(&out)
+    ) -> Result<BriefReply, CallError> {
+        read_written(self.brief_stdout(model, kind, Some(facts), prompt)?)
     }
 
     fn write_heard(
@@ -225,8 +234,8 @@ impl BriefWriter for ClaudeWriter {
         facts: &str,
         prompt: &str,
         heard: &mut dyn FnMut(&str),
-    ) -> Result<BriefReply, String> {
-        read_envelope(&self.brief_heard(model, facts, prompt, heard)?)
+    ) -> Result<BriefReply, CallError> {
+        read_written(self.brief_heard(model, facts, prompt, heard)?)
     }
 }
 

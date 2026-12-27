@@ -10,8 +10,18 @@ use std::{
 use studio_test_support::{Behaviour, calls, fake};
 use studio_understanding::{
     CardWriter, ClaudeWriter, FailureKind, SummarySetup, Usage, WriterKind, WriterRequest,
-    build_command, read_reply,
+    read_reply,
 };
+
+/// The command of `request` once cleared.
+fn build_command(
+    kind: WriterKind,
+    program: &Path,
+    folder: &Path,
+    request: &WriterRequest,
+) -> (Command, String) {
+    studio_understanding::build_command(kind, program, folder, &request.clear().unwrap())
+}
 
 fn exit(code: i32) -> ExitStatus {
     #[cfg(unix)]
@@ -28,6 +38,7 @@ fn request() -> WriterRequest {
         model: Some("m1".into()),
         effort: Some("low".into()),
         timeout: Duration::from_secs(150),
+        ..WriterRequest::default()
     }
 }
 
@@ -402,7 +413,7 @@ fn a_writer_set_to_agy_builds_agy_commands_for_every_call_and_back() {
     let dir = Path::new("/w/card-writer");
     let writer = ClaudeWriter::new("/bin/claude".into(), dir.into());
     writer.use_writer(WriterKind::Agy);
-    let (command, _) = writer.goal_command(&["a prompt"]);
+    let (command, _) = writer.goal_command(&["a prompt"]).unwrap();
     assert_eq!(command.get_program(), "agy");
     assert_eq!(
         command.get_current_dir(),
@@ -410,7 +421,7 @@ fn a_writer_set_to_agy_builds_agy_commands_for_every_call_and_back() {
     );
     assert!(args(&command).contains(&"--settings"));
     writer.use_writer(WriterKind::Claude);
-    let (command, _) = writer.goal_command(&["a prompt"]);
+    let (command, _) = writer.goal_command(&["a prompt"]).unwrap();
     assert_eq!(command.get_program(), "/bin/claude");
 }
 

@@ -146,6 +146,7 @@ fn main() {
         );
         match answer {
             Ok(answer) => {
+                let answer = answer.text;
                 answered += 1;
                 seconds.push(took);
                 let spans = answer

@@ -10,6 +10,7 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
+use studio_understanding::CallError;
 use studio_understanding::part_catch_up::{
     CatchUpSource, CatchUpStore, Draft, StoredCatchUp, gather_catch_up, write_part_catch_up,
 };
@@ -23,13 +24,15 @@ pub enum Offer {
     /// The one PR's brief has a chapter that lights the part: that chapter opens.
     Chapter { pr: u64, chapter: usize },
     /// A part catch-up: `ready` when one is stored for the part's current fog list, `writing` while one is written, `failed` when
-    /// the last write for this fog list failed. `stage`: which call of the write runs now (#450). `outline`, when `ready`: what the
+    /// the last write for this fog list failed, `not_sent` when the secret check stopped it, so nothing was sent. `stage`: which call of the write runs now (#450). `outline`, when `ready`: what the
     /// sheet's catch-up card shows of it (#636). `older`, while none is stored for the current list: the stored one Daniel can read
     /// meanwhile (#638). `muted`: why a press cannot write it, while none is stored for the current list (#1671).
     CatchUp {
         ready: bool,
         writing: bool,
         failed: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        not_sent: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         stage: Option<Stage>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -109,6 +112,7 @@ pub fn offer(
         ready: false,
         writing: false,
         failed: false,
+        not_sent: false,
         stage: None,
         outline: None,
         older: None,
@@ -174,8 +178,8 @@ pub enum Told<'a> {
 /// Told a project's name, and what came of a write's draft in it.
 type Tell = Arc<dyn Fn(&str, &Draft, Told) + Send + Sync>;
 
-/// The fog list whose write failed, by project and part.
-type Failed = HashMap<(String, String), Vec<String>>;
+/// The fog list whose write failed, by project and part, and whether the secret check stopped it.
+type Failed = HashMap<(String, String), (Vec<String>, bool)>;
 
 /// Per project and part being written: the fog list being written, and the one asked for meanwhile, written once that one ends.
 type Busy = HashMap<(String, String), (Vec<String>, Option<Vec<String>>)>;
@@ -228,7 +232,10 @@ impl Drop for Claim {
             let draft = self.drafts.lock().unwrap().remove(&self.key);
             if let Some((writing, queued)) = busy.remove(&self.key) {
                 let list = queued.unwrap_or(writing);
-                self.failed.lock().unwrap().insert(self.key.clone(), list);
+                self.failed
+                    .lock()
+                    .unwrap()
+                    .insert(self.key.clone(), (list, false));
             }
             drop(busy);
             self.ended(draft, None);
@@ -305,12 +312,13 @@ impl CatchUps {
             .cloned()
     }
 
-    fn failed(&self, project: &str, part: &str, fog: &[String]) -> bool {
+    /// Whether the write over `fog` failed: with whether the secret check stopped it.
+    fn failed(&self, project: &str, part: &str, fog: &[String]) -> Option<bool> {
         self.failed
             .lock()
             .unwrap()
             .get(&(project.to_string(), part.to_string()))
-            .is_some_and(|f| f == fog)
+            .and_then(|(list, not_sent)| (list == fog).then_some(*not_sent))
     }
 }
 
@@ -428,10 +436,12 @@ fn catch_up_offer(
 ) -> Offer {
     let stored = store.and_then(|s| fresh(s, part, list));
     let older = store.and_then(|s| earlier(s, part, list));
+    let failed = catch_ups.failed(project, part, list);
     Offer::CatchUp {
         ready: stored.is_some(),
         writing: catch_ups.writing(project, part),
-        failed: catch_ups.failed(project, part, list),
+        failed: failed.is_some(),
+        not_sent: failed == Some(true),
         stage: catch_ups.draft(project, part).map(|d| d.stage),
         outline: stored.as_ref().map(outline),
         older: older.map(|o| Older {
@@ -518,6 +528,7 @@ fn start(
             // Today's map places a range that ends before the first tracked map.
             let passed = crate::map::read_map(Path::new(&project)).source;
             let written = gather_catch_up(Path::new(&project), &part, &fog, passed.as_deref())
+                .map_err(CallError::from)
                 .and_then(|mut source| {
                     know(&mut source);
                     write_part_catch_up(
@@ -531,10 +542,11 @@ fn start(
                 });
             if let Err(why) = &written {
                 log::warn!("write the part catch-up of {part}: {why}");
+                let failure = (fog.clone(), why.not_sent());
                 failed
                     .lock()
                     .unwrap()
-                    .insert((project.clone(), part.clone()), fog.clone());
+                    .insert((project.clone(), part.clone()), failure);
             }
             match claim.next(written.as_ref().ok()) {
                 Some(next) => fog = next,

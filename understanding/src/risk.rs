@@ -2,7 +2,7 @@
 //! allowed, led by its risk level, written from the command and its folder alone.
 
 use crate::store::{Forgotten, forget_keys};
-use crate::{CardWriter, ClaudeWriter, WriterRequest, read_object};
+use crate::{CallError, CardWriter, CheckFailed, ClaudeWriter, WriterRequest, read_object};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -72,12 +72,16 @@ impl Risk {
 
 impl ClaudeWriter {
     /// `risk_request` as the process path runs it with the program that writes now.
-    pub fn risk_command(&self, command: &str, folder: &str) -> (Command, String) {
-        self.build(&self.risk_request(command, folder))
+    pub fn risk_command(
+        &self,
+        command: &str,
+        folder: &str,
+    ) -> Result<(Command, String), CheckFailed> {
+        Ok(self.build(&self.risk_request(command, folder).clear()?))
     }
 
     /// The `claude -p` run that judges `command`, asked to run in `folder`: the input holds the
-    /// command, fenced as data, and the folder, and nothing else.
+    /// command, fenced as data, and the folder, and nothing else. It has the judge's own time.
     pub fn risk_request(&self, command: &str, folder: &str) -> WriterRequest {
         // A fence longer than any run of backticks in the command, which so cannot close it.
         let longest = command
@@ -86,9 +90,12 @@ impl ClaudeWriter {
             .max()
             .unwrap_or_default();
         let fence = "`".repeat(longest.max(2) + 1);
-        self.request(&format!(
-            "{RISK}\nThe command, fenced:\n{fence}\n{command}\n{fence}\n\nThe folder it was asked to run in:\n{folder}\n"
-        ))
+        WriterRequest {
+            timeout: self.risk_timeout,
+            ..self.request(&format!(
+                "{RISK}\nThe command, fenced:\n{fence}\n{command}\n{fence}\n\nThe folder it was asked to run in:\n{folder}\n"
+            ))
+        }
     }
 
     /// The writer with the judge stopped after `timeout` instead of `RISK_TIMEOUT`.
@@ -100,9 +107,9 @@ impl ClaudeWriter {
     }
 
     /// The judge's note on `command` in `folder`, or one line for the log when it gave none.
-    pub fn risk(&self, command: &str, folder: &str) -> Result<Risk, String> {
-        let reply = self.text_within(self.risk_timeout, self.risk_request(command, folder))?;
-        Risk::from_reply(&reply)
+    pub fn risk(&self, command: &str, folder: &str) -> Result<Risk, CallError> {
+        let reply = self.text(Ok(self.risk_request(command, folder)))?;
+        Ok(Risk::from_reply(&reply.text)?)
     }
 }
 
@@ -318,7 +325,7 @@ pub fn judge(
     if notes.forgotten.since(&ask.session, since) {
         return;
     }
-    let kept = notes.keep(ask, outcome, at);
+    let kept = notes.keep(ask, outcome.map_err(String::from), at);
     drop(notes);
     if let Err(e) = kept {
         log(format!("save the risk notes: {e}"));

@@ -80,10 +80,12 @@ fn a_reply_that_does_not_parse_or_a_failed_call_gives_an_error() {
 #[test]
 fn the_real_call_runs_as_the_card_writer_does_with_tools_off_in_english() {
     let writer = ClaudeWriter::new("/opt/homebrew/bin/claude".into(), "/f".into());
-    let (card_run, _) = writer.goal_command(&["a prompt"]);
+    let (card_run, _) = writer.goal_command(&["a prompt"]).unwrap();
     let intentions = ["Then I look at the writer.".to_string()];
 
-    let (run, prompt) = writer.ask_command("The writer is fine.", &intentions, "Why first?");
+    let (run, prompt) = writer
+        .ask_command("The writer is fine.", &intentions, "Why first?")
+        .unwrap();
 
     assert!(run.get_args().eq(card_run.get_args()));
     assert!(run.get_envs().eq(card_run.get_envs()));
@@ -215,9 +217,9 @@ fn a_question_on_a_failed_check_gives_its_command_exit_code_and_output_tail() {
 
 #[test]
 fn why_didnt_it_touch_a_name_the_session_never_saw_says_so_with_no_model_call() {
-    let (studio, _log, _dir) = parse_session();
+    let (studio, log, _dir) = parse_session();
     let writer = asked(Ok("never"));
-    let facts = studio.ask_named(SESSION, 0, "lexer.rs").unwrap();
+    let facts = (studio.ask_named(SESSION, 0, "lexer.rs").unwrap()).read(&log, |_| true);
 
     let result = studio_understanding::why_not(&writer, &transcript(), "lexer.rs", facts).unwrap();
 
@@ -229,9 +231,9 @@ fn why_didnt_it_touch_a_name_the_session_never_saw_says_so_with_no_model_call() 
 #[test]
 fn why_didnt_it_touch_a_name_it_read_gives_the_writer_the_recorded_facts_and_returns_the_reasons_apart()
  {
-    let (studio, _log, _dir) = parse_session();
+    let (studio, log, _dir) = parse_session();
     let writer = asked(Ok(r#"{"answer": "Perhaps the prompt did not need it."}"#));
-    let facts = studio.ask_named(SESSION, 0, "parser").unwrap();
+    let facts = (studio.ask_named(SESSION, 0, "parser").unwrap()).read(&log, |_| true);
 
     let result = studio_understanding::why_not(&writer, &transcript(), "parser", facts).unwrap();
 

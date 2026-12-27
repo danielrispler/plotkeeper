@@ -153,6 +153,8 @@ async function afterStart(started: BackLawStarted, told: () => void) {
     await reloadMap();
     return;
   }
+  // No prompt when the secret check failed on it: the line alone, with nothing to copy.
+  if (!started.prompt) return showNotice(`The run did not start: ${started.line}`);
   const copied = await copyOverturn(started.prompt, navigator.clipboard?.writeText?.bind(navigator.clipboard));
   if (copied === "copied") return showNotice(`The run did not start: ${started.line}. ${overturnReport(copied, started.prompt).line}`);
   [shown, refused] = [null, { line: started.line, prompt: started.prompt }];

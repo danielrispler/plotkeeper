@@ -62,6 +62,7 @@ fn main() {
     let argv = |call| -> Vec<String> {
         writer
             .brief_command(&model, call, Some("FACTS"), "")
+            .unwrap()
             .0
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
@@ -125,7 +126,7 @@ fn main() {
                 match written {
                     Ok(stored) => (store.records().pop(), Some(stored.brief)),
                     Err(e) => {
-                        result["error"] = json!(e);
+                        result["error"] = json!(e.to_string());
                         (store.records().pop(), None)
                     }
                 }
@@ -157,7 +158,7 @@ fn main() {
                 match written {
                     Ok(stored) => (store.records().pop(), Some(stored.brief)),
                     Err(e) => {
-                        result["error"] = json!(e);
+                        result["error"] = json!(e.to_string());
                         (store.records().pop(), None)
                     }
                 }

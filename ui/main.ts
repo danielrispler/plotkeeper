@@ -6,6 +6,7 @@
 import "./transport.js";
 import { dropUnreachable, notRecording, setSettingsErrors, showError, showServerError } from "./notice.js";
 import { writerNotices } from "./writer-notice.js";
+import { savedDiffs } from "./saved-diffs.js";
 import { startWatching } from "./answer.js";
 import { otherAgent, drawConnect } from "./connect.js";
 import { forgetAsks } from "./ask.js";
@@ -28,7 +29,7 @@ import { openPreFlight, startPreFlight } from "./map-pre-flight.js";
 import { startMapAgents } from "./map-agents.js";
 import { refreshHereNow, startMapHere } from "./map-here.js";
 import { startMapLegend } from "./map-legend.js";
-import { drawSidebar, holdList, listedAway, listOrder, listUnread, showSessions, staleDots, startList } from "./list.js";
+import { drawSidebar, holdList, listedAway, listOrder, listUnread, sessionsRead, showSessions, staleDots, startList } from "./list.js";
 import { listSpace, secondLine, sessionName, sidebarSessions } from "./list-model.js";
 import { deselect, openTurn, pressSession, select, sessionKept, show } from "./selection.js";
 import { diffIn, logIn, startPanes } from "./panes.js";
@@ -470,8 +471,14 @@ window.addEventListener("keydown", () => void askOnce(), { once: true });
 listen<{ message: string; save: boolean }>("server-error", showServerError);
 // No card writer can run, or one can again (danielrispler/plotkeeper#51).
 const writerNotice = writerNotices(openSettings);
-// The gate follows the session list and the map's screens (spec #1499).
-const placeNotice = () => writerNotice.place(listOrder().length > 0, firstMapShows());
+// The saved diffs' question and its button in Settings, for the project on screen. Made after the writer's notice, under which it stacks.
+const diffs = savedDiffs(shownAnswer);
+// The gate follows the session list and the map's screens (spec #1499); the question waits for the sessions' read and the first map's screen.
+const placeNotice = () => {
+  const firstMap = firstMapShows();
+  writerNotice.place(listOrder().length > 0, firstMap);
+  diffs.place(sessionsRead() && firstMap === false);
+};
 onDraw(placeNotice);
 onUnread(placeNotice);
 listen<string | null>("writer-notice", writerNotice.report);
@@ -503,6 +510,7 @@ startWriters({
   texts: () => studio.texts,
   saved: (settings) => applySettings({ settings, keymap: studio.texts.keymap }),
   gate: writerNotice.gate,
+  savedDiffs: diffs.section,
 });
 // The `?` and `studio::ToggleExplanations` write `explanations` (#522); the returned text applies at once, as a passed Test's save does.
 startExplanations((settings) => applySettings({ settings, keymap: studio.texts.keymap }));
@@ -524,6 +532,8 @@ function readSessions(): Promise<void> {
 function readData(): Promise<Selection | null> {
   // What it reads is newer than what a hidden tab kept.
   unseen.clear();
+  // A `saved-diffs` event may have been missed.
+  diffs.again();
   invoke("settings_files").then(applySettings).catch(failure("settings_files"));
   invoke("projects").then(showProjects).catch(failure("projects"));
   const sessions = readSessions();

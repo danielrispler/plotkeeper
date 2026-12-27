@@ -2,17 +2,18 @@
 //! worktree a turn touches, at its start and end, and these read them.
 //!
 //! - `numstat`: the line counts of the files that differ between two trees. A rename is one row; a
-//!   binary file has no counts.
+//!   binary file has no counts, nor has one whose contents are not kept (`changed_files`).
 //! - `hunk`: one file's diff between two trees, which file rows, cards and the diff pane reuse.
-//! - `anchor`: a ref under `refs/plotkeeper/turns/` on each tree of an ended turn. The hook's trees
+//! - `anchor_turn`: a ref under `refs/plotkeeper/turns/` on each tree of an ended turn. The hook's trees
 //!   are loose, unreferenced objects, which `git gc` prunes after two weeks (at once with
 //!   `--prune=now`); a ref keeps the tree and every blob it holds, so a turn's hunks stay readable.
 //! - `TurnRefs`: deletes the refs of a session deleted for good, each only while it is that session's (#1541).
 
-use crate::fingerprint::{git, is_own, names, reflog};
+use crate::fingerprint::{GIT_LIMIT, git, is_own, names, reflog};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::{Condvar, Mutex, MutexGuard, PoisonError, mpsc},
@@ -23,7 +24,8 @@ use studio_core::{
     Facts, Numstat, RootDiff, Session, Studio, TurnDiff, TurnFiles, TurnFilesSnapshot,
     compute_turn_files,
 };
-use studio_workbench::run::{self, run_until};
+use studio_hook::secrets::{STAND_IN, Secret, secret_named};
+use studio_workbench::run::{self, RunError, run_until};
 
 /// The refs' namespace.
 const REFS: &str = "refs/plotkeeper/turns";
@@ -35,10 +37,274 @@ pub const MAX_TURN_FILES: usize = 2_000;
 /// The files that differ between trees `start` and `end` of the worktree at `root`, with their
 /// line counts; `None` when `git` fails, such as for a tree that was pruned.
 pub fn numstat(root: &Path, start: &str, end: &str) -> Option<Vec<Numstat>> {
-    let args = ["diff", "--numstat", "-z", "-M", "--no-ext-diff", start, end];
-    let out = String::from_utf8(git(root, &args)?).ok()?;
-    Some(parse_numstat(&out))
+    let read = |renames: &str| {
+        let args = [
+            "diff",
+            "--numstat",
+            "-z",
+            renames,
+            "--no-ext-diff",
+            start,
+            end,
+        ];
+        Some(parse_numstat(&String::from_utf8(git(root, &args)?).ok()?))
+    };
+    let kept = changed_files(root, start, end)?;
+    let not_kept = |path: &str| kept.get(path) == Some(&false);
+    // A rename that either side's contents are not kept of is two rows, each with counts of its own if it has any.
+    let (split, mut files): (Vec<_>, Vec<_>) = read("-M")?.into_iter().partition(|file| {
+        (file.from.as_deref()).is_some_and(|from| not_kept(from) || not_kept(&file.path))
+    });
+    if !split.is_empty() {
+        let halves: HashSet<_> = (split.into_iter())
+            .flat_map(|file| file.from.into_iter().chain([file.path]))
+            .collect();
+        files.extend((read("--no-renames")?.into_iter()).filter(|f| halves.contains(&f.path)));
+    }
+    for file in &mut files {
+        if not_kept(&file.path) {
+            (file.added, file.removed, file.not_kept) = (None, None, true);
+        }
+    }
+    Some(files)
 }
+
+/// A file that differs between two trees, as `git diff --raw` gives it.
+struct Row<'a> {
+    path: &'a str,
+    status: &'a str,
+    /// The objects of its two sides, all zeros for none.
+    older: &'a str,
+    newer: &'a str,
+    secret: bool,
+}
+
+/// The files that differ between trees `start` and `end`, no two paired as a rename, each with whether its contents are
+/// kept. Those of a secret-named file are not. Nor are those of a file that may hold the same text under another name: a
+/// deleted one where a secret-named one came or changed, a new one where one went, and one whose newer side has the size of
+/// a secret-named file's older text, or its older side that of a newer one, whichever line ends either has. Older versions
+/// recorded the text of such files, so this goes by the names and not only by the stand-ins.
+/// A limit: a file moved over or away and then edited in the same turn has another size, so its lines can show.
+fn changed_files(root: &Path, start: &str, end: &str) -> Option<HashMap<String, bool>> {
+    let args = [
+        "diff",
+        "--raw",
+        "--no-abbrev",
+        "-z",
+        "--no-renames",
+        "--no-ext-diff",
+        start,
+        end,
+    ];
+    let out = String::from_utf8(git(root, &args)?).ok()?;
+    let mut fields = out.split('\0').filter(|f| !f.is_empty());
+    let mut rows = Vec::new();
+    // `:mode mode id id status NUL path NUL`
+    while let (Some(change), Some(path)) = (fields.next(), fields.next()) {
+        let [_, _, older, newer, status] = change.split(' ').collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        rows.push(Row {
+            path,
+            status,
+            older,
+            newer,
+            secret: secret_named(path).is_some(),
+        });
+    }
+    let ids = |secret: bool| {
+        let rows = rows.iter().filter(move |row| row.secret == secret);
+        rows.flat_map(|row| [row.older, row.newer])
+    };
+    // Of each file with a secret name, one that turns out to be none included.
+    let named = texts(root, ids(true))?;
+    let may_show: Vec<(&str, &str)> = (rows.iter())
+        .filter(|row| secret_named(row.path) == Some(Secret::UntilCommitted) && row.status != "A")
+        .filter(|row| !named.get(row.newer).is_some_and(|text| text.stands_in))
+        .map(|row| (row.path, row.older))
+        .collect();
+    let shows = committed(root, &may_show);
+    for row in &mut rows {
+        row.secret &= !shows.contains(row.path);
+    }
+    let came = rows.iter().any(|row| row.secret && row.status != "D");
+    let went = rows.iter().any(|row| row.secret && row.status == "D");
+    let secret_sizes = |side: for<'r> fn(&Row<'r>) -> &'r str| -> HashSet<u64> {
+        let sides = rows.iter().filter(|row| row.secret).map(side);
+        let sizes = sides.filter_map(|id| Some(named.get(id)?.size));
+        sizes.filter(|size| *size > 0).collect()
+    };
+    let older_texts = secret_sizes(|row| row.older);
+    let newer_texts = secret_sizes(|row| row.newer);
+    let ordinary = || rows.iter().filter(|row| !row.secret);
+    let sizes = if older_texts.is_empty() && newer_texts.is_empty() {
+        HashMap::new()
+    } else {
+        sizes(root, ordinary().flat_map(|row| [row.older, row.newer]))?
+    };
+    // A text of `size` bytes has at most that many line ends, each a byte longer or shorter on the other side.
+    let near = |id: &&str, secret: &HashSet<u64>| {
+        let size = sizes.get(*id).copied().unwrap_or_default();
+        let mut others = secret.iter().filter(|other| **other != size);
+        size > 0 && others.any(|other| *other <= 2 * size && size <= 2 * other)
+    };
+    let near = ordinary().flat_map(|row| {
+        let newer = Some(row.newer).filter(|id| near(id, &older_texts));
+        let older = Some(row.older).filter(|id| near(id, &newer_texts));
+        newer.into_iter().chain(older)
+    });
+    let read = texts(root, near)?;
+    let as_long = |id: &str, secret: &HashSet<u64>| {
+        let written = read.get(id).map_or([0; 2], |text| text.other_sizes);
+        let size = sizes.get(id).copied().unwrap_or_default();
+        written
+            .iter()
+            .chain([&size])
+            .any(|size| secret.contains(size))
+    };
+    let kept = rows.iter().map(|row| {
+        let moved = came && row.status == "D"
+            || went && row.status == "A"
+            || as_long(row.newer, &older_texts)
+            || as_long(row.older, &newer_texts);
+        (row.path.to_owned(), !row.secret && !moved)
+    });
+    Some(kept.collect())
+}
+
+/// `ids`, a line each, as `git cat-file` reads them, with no line for a side that has no object.
+fn listed<'a>(ids: impl Iterator<Item = &'a str>) -> String {
+    ids.filter(|id| id.bytes().any(|b| b != b'0'))
+        .fold(String::new(), |ids, id| ids + id + "\n")
+}
+
+/// The size of each object in `ids`; a missing one has none.
+fn sizes<'a>(root: &Path, ids: impl Iterator<Item = &'a str>) -> Option<HashMap<String, u64>> {
+    let ids = listed(ids);
+    if ids.is_empty() {
+        return Some(HashMap::new());
+    }
+    let mut command = run::git(root);
+    command.args(["cat-file", "--batch-check"]);
+    let out = run::run_until_with_input(&mut command, ids.as_bytes(), GIT_LIMIT).ok()?;
+    let out = String::from_utf8(out.stdout).ok()?;
+    // `id type size`; a missing object's line ends in no size.
+    let size = |line: &str| {
+        let (id, rest) = line.split_once(' ')?;
+        Some((id.to_owned(), rest.rsplit(' ').next()?.parse().ok()?))
+    };
+    Some(out.lines().filter_map(size).collect())
+}
+
+/// What is read of a blob's text.
+struct Text {
+    /// Its size, or the size of the text it stands for.
+    size: u64,
+    stands_in: bool,
+    /// Its size with each line end as LF, and as CRLF: `core.autocrlf` and `.gitattributes` have Git store other line ends
+    /// than the file has.
+    other_sizes: [u64; 2],
+}
+
+/// The text of each blob in `ids`; a missing one has none.
+fn texts<'a>(root: &Path, ids: impl Iterator<Item = &'a str>) -> Option<HashMap<String, Text>> {
+    let mut texts = HashMap::new();
+    let ids = listed(ids);
+    if ids.is_empty() {
+        return Some(texts);
+    }
+    let mut command = run::git(root);
+    command.args(["cat-file", "--batch"]);
+    let out = run::run_until_with_input(&mut command, ids.as_bytes(), GIT_LIMIT).ok()?;
+    let mut rest = &out.stdout[..];
+    // `id type size`, the text and a line break; a missing object's line ends in no size.
+    while let Some(end) = rest.iter().position(|b| *b == b'\n') {
+        let header = String::from_utf8_lossy(&rest[..end]).into_owned();
+        rest = &rest[end + 1..];
+        let mut fields = header.split(' ');
+        let (id, size) = (fields.next()?, fields.nth(1).and_then(|s| s.parse().ok()));
+        let Some(size) = size else { continue };
+        let text = rest.get(..usize::try_from(size).ok()?)?;
+        rest = rest.get(text.len() + 1..)?;
+        let lines = text.iter().filter(|b| **b == b'\n').count() as u64;
+        let returns = text.windows(2).filter(|pair| pair == b"\r\n").count() as u64;
+        let text = Text {
+            size: stood_for(text).unwrap_or(size),
+            stands_in: text.starts_with(STAND_IN.as_bytes()),
+            other_sizes: [size - returns, size - returns + lines],
+        };
+        texts.insert(id.to_owned(), text);
+    }
+    Some(texts)
+}
+
+/// The size of the text that `text` stands for, when it is a stand-in.
+fn stood_for(text: &[u8]) -> Option<u64> {
+    let text = std::str::from_utf8(text).ok()?;
+    let rest = text.strip_prefix(STAND_IN)?.strip_prefix("\nsize ")?;
+    rest.lines().next()?.parse().ok()
+}
+
+/// How many paths one `git` is asked about, so that its command line fits every platform.
+const PATHS: usize = 50;
+
+/// The paths among `files`, each with an object, whose object is a version of that file that `HEAD` or another commit of a
+/// branch or a tag has.
+fn committed<'a>(root: &Path, files: &[(&'a str, &str)]) -> HashSet<&'a str> {
+    let mut found: HashSet<&str> = HashSet::new();
+    for files in files.chunks(PATHS) {
+        let paths = files.iter().map(|(path, _)| *path);
+        let head = ["--literal-pathspecs", "ls-tree", "-z", "HEAD", "--"];
+        let args: Vec<&str> = head.into_iter().chain(paths).collect();
+        let out = git(root, &args).unwrap_or_default();
+        let out = String::from_utf8_lossy(&out);
+        // `mode type id TAB path NUL`
+        let entries = out.split('\0').filter_map(|entry| entry.split_once('\t'));
+        let now: HashSet<_> = (entries)
+            .filter_map(|(entry, path)| Some((path, entry.rsplit(' ').next()?)))
+            .collect();
+        let (known, rest): (Vec<_>, Vec<_>) = files.iter().partition(|file| now.contains(*file));
+        found.extend(known.into_iter().map(|(path, _)| path));
+        if rest.is_empty() {
+            continue;
+        }
+        let finds = rest.iter().map(|(_, id)| format!("--find-object={id}"));
+        let finds: Vec<String> = finds.collect();
+        let log = [
+            "--literal-pathspecs",
+            "log",
+            "--root",
+            "--format=",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "-z",
+            "--branches",
+            "--tags",
+            "--remotes",
+        ];
+        let args: Vec<&str> = (log.into_iter())
+            .chain(finds.iter().map(String::as_str))
+            .chain(["HEAD", "--"])
+            .chain(rest.iter().map(|(path, _)| *path))
+            .collect();
+        let out = git(root, &args).unwrap_or_default();
+        let out = String::from_utf8_lossy(&out);
+        let mut fields = out.split('\0').filter(|f| !f.is_empty());
+        while let (Some(change), Some(path)) = (fields.next(), fields.next()) {
+            let ids: Vec<_> = change.split(' ').skip(2).take(2).collect();
+            let file = rest.iter().find(|(asked, _)| *asked == path);
+            found.extend(
+                file.filter(|(_, id)| ids.contains(id))
+                    .map(|(path, _)| *path),
+            );
+        }
+    }
+    found
+}
+
+/// How a hunk starts that says a file's contents are not kept, before its path. No `git diff` starts so.
+pub(crate) const NOT_KEPT: &str = "Contents not kept: ";
 
 /// How many files differ between trees `start` and `end`, counted with no rename detection, which
 /// is what costs on a large diff; `None` when `git` fails.
@@ -79,14 +345,42 @@ pub fn parse_numstat(out: &str) -> Vec<Numstat> {
             from,
             added,
             removed,
+            not_kept: false,
         });
     }
     files
 }
 
-/// `path`'s diff between trees `start` and `end`, as `git diff` shows it; `from` is a renamed
-/// file's old path. `None` when `git` fails; empty when the file is the same in both.
+/// `path`'s diff between trees `start` and `end`, as `git diff` shows it, with no other file's; `from` is a renamed
+/// file's old path. `None` when `git` fails; empty when the file is the same in both. One line for a file whose contents are
+/// not kept.
 pub fn hunk(root: &Path, start: &str, end: &str, path: &str, from: Option<&str>) -> Option<String> {
+    hunk_of(
+        root,
+        (start, end),
+        path,
+        from,
+        &changed_files(root, start, end)?,
+    )
+}
+
+/// [`hunk`] of a file among `kept`, the changed files between the trees `start` and `end`, which a turn's hunks share.
+fn hunk_of(
+    root: &Path,
+    (start, end): (&str, &str),
+    path: &str,
+    from: Option<&str>,
+    kept: &HashMap<String, bool>,
+) -> Option<String> {
+    let asked: Vec<&str> = from.into_iter().chain([path]).collect();
+    if asked.iter().any(|path| kept.get(*path) == Some(&false)) {
+        // One line whatever the path, as the check passes no other.
+        let path = path.replace('\n', "\\n");
+        return Some(format!("{NOT_KEPT}{path}\n"));
+    }
+    if !kept.contains_key(path) {
+        return Some(String::new());
+    }
     let mut args = vec![
         "diff",
         "-M",
@@ -96,8 +390,17 @@ pub fn hunk(root: &Path, start: &str, end: &str, path: &str, from: Option<&str>)
         end,
         "--",
     ];
-    args.extend(from);
-    args.push(path);
+    // `git` takes a path for a folder's files too, and a file may have been one, or be one now.
+    let within = |file: &str| {
+        let mut asked = asked.iter().filter_map(|path| file.strip_prefix(path));
+        asked.any(|rest| rest.starts_with('/'))
+    };
+    let named = asked.iter().map(|path| format!(":(literal){path}"));
+    let others = kept.keys().filter(|file| within(file));
+    let specs: Vec<String> = named
+        .chain(others.map(|file| format!(":(exclude,literal){file}")))
+        .collect();
+    args.extend(specs.iter().map(String::as_str));
     String::from_utf8(git(root, &args)?).ok()
 }
 
@@ -112,6 +415,8 @@ pub struct Hunk {
     pub left_out: usize,
     /// A binary file has a line saying so and no lines to show.
     pub binary: bool,
+    /// Its contents are not kept: it is secret-named, or its text may come from such a file.
+    pub not_kept: bool,
     /// The line of the first changed line in the new file; 1 when there is none.
     pub first_line: u32,
 }
@@ -121,11 +426,13 @@ pub fn hunk_view(diff: &str, all: bool) -> Hunk {
     let shown = if all { usize::MAX } else { SHOWN };
     let lines: Vec<&str> = diff.lines().collect();
     let binary = lines.iter().any(|l| l.starts_with("Binary files "));
-    if binary {
+    let not_kept = diff.starts_with(NOT_KEPT);
+    if binary || not_kept {
         return Hunk {
             text: String::new(),
             left_out: 0,
             binary,
+            not_kept,
             first_line: 1,
         };
     }
@@ -136,6 +443,7 @@ pub fn hunk_view(diff: &str, all: bool) -> Hunk {
             .fold(String::new(), |t, l| t + l + "\n"),
         left_out: lines.len().saturating_sub(shown),
         binary,
+        not_kept,
         first_line: first_changed(&lines),
     }
 }
@@ -212,7 +520,61 @@ pub fn turn_refs(session: &Session) -> impl Iterator<Item = (&str, TurnRef)> {
     })
 }
 
+/// Saves the trees of the ended turn `ask` from `git gc`, in each of its worktrees `saves` says yes to.
+/// Only the read loop's pass over an ended turn calls it, so nothing that reads a turn brings back a deleted ref. A turn of a
+/// session that was deleted for good since saves none; one that began after the deletion, of the session resumed, does.
+pub fn anchor_turn(state: &Mutex<Studio>, ask: &TurnDiff, saves: impl Fn(&Path) -> bool) {
+    if !ask.ended || !studio_hook::answer::is_file_safe(&ask.session_id) {
+        return;
+    }
+    let (began, _) = ask.window;
+    let stays = || {
+        let core = state.lock().unwrap();
+        (core.erased().get(&ask.session_id)).is_none_or(|at| began > *at)
+    };
+    for trees in &ask.trees {
+        let root = Path::new(&trees.root);
+        let Some(end) = trees.end.as_ref().filter(|_| saves(root)) else {
+            continue;
+        };
+        // Said before it looks, so a deletion either waits for these refs or is seen here (`anchors_made`).
+        let _making = Anchoring::of(&ask.session_id);
+        if !stays() {
+            return;
+        }
+        for (side, tree) in [("start", &trees.start), ("end", end)] {
+            anchor(root, &ask.session_id, ask.turn, side, tree);
+        }
+    }
+}
+
+/// The Git folder that the checkout at `root` shares with every other worktree of its repository, or `None` when `root`
+/// is no checkout. It is read from the files, so the read loop can ask without starting `git`.
+pub fn shared_git_folder(root: &Path) -> Option<PathBuf> {
+    // A relative one would be looked up from the program's own folder.
+    if !root.is_absolute() {
+        return None;
+    }
+    let mut git = root.join(".git");
+    if !git.is_dir() {
+        // A linked worktree's, or a submodule's: a file that names its Git folder.
+        let text = fs::read_to_string(&git).ok()?;
+        git = root.join(
+            text.strip_prefix("gitdir: ")?
+                .trim_end_matches(['\r', '\n']),
+        );
+    }
+    match fs::read_to_string(git.join("commondir")) {
+        Ok(shared) => git.push(shared.trim_end_matches(['\r', '\n'])),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(_) => return None,
+    }
+    git.join("HEAD").symlink_metadata().ok()?;
+    git.canonicalize().ok()
+}
+
 /// The shared Git directory of a checkout with saved turn diffs. Linked worktrees share one set of refs.
+#[derive(PartialEq)]
 pub struct SavedDiffs {
     common: PathBuf,
     deletes: Vec<u8>,
@@ -260,7 +622,7 @@ fn common_dir(root: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 /// The refs that `patterns` name in the Git directory `common`, a line of `format` each.
-fn listed(common: &Path, format: &str, patterns: &[&str]) -> Result<Output, String> {
+fn refs_listed(common: &Path, format: &str, patterns: &[&str]) -> Result<Output, String> {
     let format = format!("--format={format}");
     let mut command = refs_command(common);
     command
@@ -270,14 +632,13 @@ fn listed(common: &Path, format: &str, patterns: &[&str]) -> Result<Output, Stri
 }
 
 /// Runs the `git update-ref` commands `input` in the Git directory `common`, all of them or none. It never follows a symbolic ref.
-fn update(common: &Path, input: &[u8]) -> Result<(), String> {
+fn update(common: &Path, input: &[u8]) -> Result<(), RunError> {
     run::run_until_with_input(
         refs_command(common).args(["--git-dir=.", "update-ref", "--no-deref", "-z", "--stdin"]),
         input,
         REFS_LIMIT,
     )
     .map(drop)
-    .map_err(|e| e.to_string())
 }
 
 impl SavedDiffs {
@@ -286,7 +647,7 @@ impl SavedDiffs {
         let Some(common) = common_dir(root)? else {
             return Ok(None);
         };
-        let refs = listed(&common, "%(refname) %(objectname)", &[&format!("{REFS}/")])?;
+        let refs = refs_listed(&common, "%(refname) %(objectname)", &[&format!("{REFS}/")])?;
         // Git can exit successfully while warning that it skipped a broken ref.
         if !refs.stderr.is_empty() {
             return Err(String::from_utf8_lossy(&refs.stderr).trim().to_owned());
@@ -311,7 +672,7 @@ impl SavedDiffs {
 
     /// Delete just the refs found before consent, in one transaction. Never follow a symbolic
     /// ref to a branch, and refuse the transaction if a tree has since changed.
-    pub fn delete(self) -> Result<(), String> {
+    pub fn delete(&self) -> Result<(), RunError> {
         update(&self.common, &self.deletes)
     }
 
@@ -382,7 +743,7 @@ impl TurnRefs {
             tries += 1;
             match update(&self.common, deletes.as_bytes()) {
                 Ok(()) => break (there, unread),
-                Err(why) if tries == TRIES => return Err(why),
+                Err(why) if tries == TRIES => return Err(why.to_string()),
                 Err(_) => {}
             }
         };
@@ -394,7 +755,7 @@ impl TurnRefs {
                 let made = update(&self.common, format!("create {name}\0{tree}\0").as_bytes());
                 // Its turn may have made it by now.
                 if made.is_err() && !self.read(&old)?.0.contains_key(name) {
-                    made?;
+                    made.map_err(|e| e.to_string())?;
                 }
             }
             again?;
@@ -419,7 +780,7 @@ impl TurnRefs {
             return Ok((BTreeMap::new(), None));
         }
         let sessions: Vec<&str> = sessions.iter().map(String::as_str).collect();
-        let out = listed(
+        let out = refs_listed(
             &self.common,
             "%(refname) %(objectname) %(symref)",
             &sessions,
@@ -486,19 +847,8 @@ fn hash(root: &Path) -> u32 {
 
 /// The numstat of each worktree `ask` names, for the core's `set_turn_files`: `None` when none
 /// could be diffed, or every one held more than `MAX_TURN_FILES` files, which `warn` hears of (with
-/// no file's path). A running turn's end is the worktree's tree now. An ended turn's trees are
-/// anchored first, so they outlive `git gc`.
+/// no file's path). A running turn's end is the worktree's tree now. It only reads: `anchor_turn` saves an ended turn's trees.
 pub fn turn_diffs(ask: &TurnDiff, warn: &mut dyn FnMut(String)) -> Option<Vec<RootDiff>> {
-    diffs_of(ask, &|| true, warn)
-}
-
-/// `turn_diffs`, whose refs are made only while `anchors` says so.
-fn diffs_of(
-    ask: &TurnDiff,
-    anchors: &dyn Fn() -> bool,
-    warn: &mut dyn FnMut(String),
-) -> Option<Vec<RootDiff>> {
-    let safe = studio_hook::answer::is_file_safe(&ask.session_id);
     let diffs: Vec<RootDiff> = ask
         .trees
         .iter()
@@ -508,16 +858,6 @@ fn diffs_of(
                 Some(end) => end.clone(),
                 None => studio_hook::record_tree(root)?.1,
             };
-            if ask.ended && safe {
-                // Said before it looks, so a deletion either waits for these refs or is seen here (`anchors_made`).
-                let making = Anchoring::of(&ask.session_id);
-                if anchors() {
-                    for (side, tree) in [("start", &trees.start), ("end", &end)] {
-                        anchor(root, &ask.session_id, ask.turn, side, tree);
-                    }
-                }
-                drop(making);
-            }
             let count = changed(root, &trees.start, &end)?;
             if count > MAX_TURN_FILES {
                 warn(format!(
@@ -572,6 +912,8 @@ pub(crate) fn moved(root: &Path, window: (u64, u64)) -> Vec<String> {
 
 /// Fills the hunk of each file in `facts` from the trees `ask` names, for the turn writer.
 pub fn add_hunks(ask: &TurnDiff, facts: &mut Facts) {
+    // The changed files of each worktree, read once: `None` when `git` fails.
+    let mut changed = HashMap::new();
     for fact in &mut facts.files {
         let file = &fact.file;
         let trees = ask.trees.iter().find(|t| t.root == file.root);
@@ -579,26 +921,25 @@ pub fn add_hunks(ask: &TurnDiff, facts: &mut Facts) {
             continue;
         };
         let root = Path::new(&file.root);
-        let hunk = hunk(root, &trees.start, end, &file.path, file.from.as_deref());
+        let kept =
+            (changed.entry(&trees.root)).or_insert_with(|| changed_files(root, &trees.start, end));
+        let hunk = kept.as_ref().and_then(|kept| {
+            let trees = (trees.start.as_str(), end);
+            hunk_of(root, trees, &file.path, file.from.as_deref(), kept)
+        });
         fact.hunk = hunk.unwrap_or_default();
     }
 }
 
 /// `ask`'s worktrees diffed by `git` with the core unlocked. A turn skipped for holding too many
-/// files is warned of through `warn` and settled, so no pass asks for it again. A turn of a session that was deleted for good
-/// since makes no ref; one that began after the deletion, of the session resumed, does.
+/// files is warned of through `warn` and settled, so no pass asks for it again.
 pub fn diff_turn(
     state: &Mutex<Studio>,
     ask: &TurnDiff,
     warn: &mut dyn FnMut(String),
 ) -> Option<Vec<RootDiff>> {
     let mut skipped = false;
-    let began = ask.window.0;
-    let stays = || {
-        let core = state.lock().unwrap();
-        (core.erased().get(&ask.session_id)).is_none_or(|at| began > *at)
-    };
-    let diffs = diffs_of(ask, &stays, &mut |warning| {
+    let diffs = turn_diffs(ask, &mut |warning| {
         warn(warning);
         skipped = true;
     });

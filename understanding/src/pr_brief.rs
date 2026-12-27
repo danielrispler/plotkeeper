@@ -11,7 +11,8 @@
 //! - `BriefStore` keeps briefs and the records in the data folder;
 //! - `write_pr_brief` does all of it with a `BriefWriter`, which `ClaudeWriter` is and a test fakes.
 
-use crate::millis;
+use crate::outgoing::add_up;
+use crate::{CallError, log_removed, millis};
 
 mod brief;
 mod build;
@@ -113,14 +114,14 @@ Checks (at most one per brief; omit when none fits):
 
 /// Writes the brief of `source`'s PR at its head (since and past stories stored apart): builds the facts, asks the writer once, parses and checks the
 /// reply, runs the claim check and the one retry (`pr_brief_check`), stores the brief and appends its one
-/// record line. `log` hears one line per problem that does not stop the write.
+/// record line. When the secret check fails on any of its calls, nothing is stored. `log` hears one line per problem that does not stop the write.
 pub fn write_pr_brief(
     writer: &(impl BriefWriter + ?Sized),
     model: &str,
     source: &PrSource,
     store: &BriefStore,
     log: impl FnMut(String),
-) -> Result<StoredBrief, String> {
+) -> Result<StoredBrief, CallError> {
     write_pr_brief_staged(writer, model, source, store, log, |_| {})
 }
 
@@ -132,8 +133,10 @@ pub fn write_pr_brief_staged(
     store: &BriefStore,
     mut log: impl FnMut(String),
     mut stage: impl FnMut(crate::pr_brief_check::Stage),
-) -> Result<StoredBrief, String> {
-    let facts = build_facts(source)?;
+) -> Result<StoredBrief, CallError> {
+    let (source, removed) = source.cleared()?;
+    let facts = facts_of(&source, removed)?;
+    log_removed(&facts.removed);
     let reply = timed_write_facts(
         writer,
         model,
@@ -157,11 +160,13 @@ pub fn write_pr_brief_staged(
         shape: facts.shape.label(),
         budget: facts.budget.clone(),
         flags: code_flags,
+        removed: facts.removed.clone(),
         ..BriefRecord::default()
     };
     let mut usage = reply.usage;
     usage.role = "writer".into();
     record.calls.push(usage);
+    add_up(&mut record.removed, &reply.removed);
     crate::pr_brief_check::claim_check_and_retry(
         writer,
         model,
@@ -171,7 +176,7 @@ pub fn write_pr_brief_staged(
         &mut record,
         &mut log,
         &mut stage,
-    );
+    )?;
     let stored = StoredBrief {
         version: STORED_VERSION,
         pr: source.meta.number,
@@ -190,6 +195,7 @@ pub fn write_pr_brief_staged(
         map_problems: source.map_problems.clone(),
         loosenings: source.loosenings.clone(),
         short: false,
+        removed: record.removed.clone(),
     };
     match &source.story {
         Story::Since(from) => store.put_since(from, &stored),

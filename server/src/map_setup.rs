@@ -334,7 +334,7 @@ fn setup_changes(root: &Path) -> Result<SetupChanges, String> {
         // As committed, whole: `map::git` trims what git prints, which would drop a trailing blank line or spaces. Line ends are read
         // alike on both sides, as git with `core.autocrlf` writes CRLF over an LF blob.
         let before = run_until(
-            run::git(root).args(["show", &format!("HEAD:{file}")]),
+            &mut run::git_args(root, &["show", &format!("HEAD:{file}")]),
             crate::map::GIT_READ_LIMIT,
         )
         .ok()
