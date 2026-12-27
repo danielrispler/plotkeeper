@@ -1141,7 +1141,9 @@ impl MapReviews {
         {
             return;
         }
-        if self.own(project, pr) {
+        // Another program may have written the brief, with no Claude Code to review it (#1774).
+        let found = || (self.runner.upgrade()).is_none_or(|runner| runner.harness_found());
+        if self.own(project, pr) && found() {
             self.start(project, pr, head, items, false);
         }
     }

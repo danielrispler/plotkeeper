@@ -2,6 +2,7 @@
 // stored brief and its Ratify rows, and its one open, which plays a chapter when given one.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { writtenBy } from "./brief-writers.mjs";
 import { El, Live, connect, fakeDocument, tauri } from "./dom.mjs";
 
 const { prPanelView, writesOnOpen } = await import("../../dist/pr-panel-model.js");
@@ -20,7 +21,7 @@ const decided = (id, status) => ({ pr: 955, kind: "decision", id, text: id, chan
 // `info`: the ready PR's brief info from the map's state, null once merged; `briefs`: whether `claude` writes briefs; `consent`: the
 // project's answer to automatic briefs; `asking`: the panel asked for a write the map has not shown yet.
 // `review`: the PR's Map text review, null when its head changed no map text.
-const view = ({ panel = answer(), brief = stored(), rows = [], review = null, playing = null, info = null, briefs = true, consent = /** @type {"on" | "off" | "ask"} */ ("on"), asking = false, gh = null, map = null } = {}) => prPanelView({ panel, brief, rows, review, playing, nameOf, info, briefs, consent, asking, gh, map });
+const view = ({ panel = answer(), brief = stored(), rows = [], review = null, playing = null, info = null, who = writtenBy("claude"), consent = /** @type {"on" | "off" | "ask"} */ ("on"), asking = false, gh = null, map = null } = {}) => prPanelView({ panel, brief, rows, review, playing, nameOf, info, who, consent, asking, gh, map });
 // The live map's state as Guard with a law reads it: its source, with `laws`, and the project's law patches.
 const mapOf = (laws = [], patches = []) => ({ source: JSON.stringify({ parts: [], actors: [], links: [], laws }), law_patches: /** @type {any[]} */ (patches) });
 const elsewhere = { id: "server-law", on: "server", backing: "check", text: "On a part the PR did not touch." };
@@ -73,8 +74,8 @@ const cases = [
   ["writing, none stored: the waiting card, no chapters", { brief: null, panel: answer({ brief_head: null }), info: info({ writing: true, asked: true }) }, (got) => [got.wait, got.chapters, got.next], [{ kind: "writing", line: "Writing the brief…" }, [], null]],
   ["a write the panel asked for waits before the map says so, past a failure", { brief: null, panel: answer({ brief_head: null }), info: info({ failed: true }), asking: true }, (got) => got.wait, { kind: "writing", line: "Writing the brief…" }],
   ["stale, rewritten: the waiting card, the stored chapters readable beside it", { panel: answer({ chapters_read: [0] }), info: info({ stale: true, writing: true, chapters: titles }) }, (got) => [got.wait, got.chapters.map((c) => [c.title, c.read]), got.next], [{ kind: "writing", line: "Writing the brief again for the newest push…" }, [["Hook reads names as text", true], ["Linux code named Linux", false], ["Keys over rustls", false]], { chapter: 1, label: "Continue reading" }]],
-  ["no claude, none stored: briefs need Claude, its files and Map changes still shown", { brief: null, briefs: false, panel: answer({ brief_head: null, files: [{ path: "a.rs", added: 1, removed: 0 }], map_changes: "1 part edited." }), info: info() }, (got) => [got.wait, got.files.total, got.map], [{ kind: "needs-claude", line: "PR briefs need Claude: they are written by `claude`, which was not found." }, "1 file · +1 −0", "1 part edited."]],
-  ["no claude, stale: the stored brief readable, marked behind", { briefs: false, info: info({ stale: true, chapters: titles }) }, (got) => [got.wait, got.chapters.length], [{ kind: "behind", line: "This brief is of an older push; PR briefs need Claude to write it again." }, 3]],
+  ["its writer missing, none stored: what explanations need, its files and Map changes still shown", { brief: null, who: writtenBy("claude", ["codex"]), panel: answer({ brief_head: null, files: [{ path: "a.rs", added: 1, removed: 0 }], map_changes: "1 part edited." }), info: info() }, (got) => [got.wait, got.files.total, got.map], [{ kind: "needs-writer", line: "PR explanations need Claude Code, which was not found. Install it, then restart plotkeeper." }, "1 file · +1 −0", "1 part edited."]],
+  ["no claude, stale: the stored brief readable, marked behind", { who: writtenBy("claude", ["codex"]), info: info({ stale: true, chapters: titles }) }, (got) => [got.wait, got.chapters.length], [{ kind: "behind", line: "This brief is of an older push. PR explanations need Claude Code, which was not found. Install it, then restart plotkeeper." }, 3]],
   ["a quiet PR has no brief, and says why", { brief: null, panel: answer({ brief_head: null }), info: info({ quiet: true }) }, (got) => got.wait, { kind: "none", line: "Nothing you track changed in this PR, so it has no brief." }],
   ["no stored brief: no chapters and nothing to continue, its files and map still shown", { brief: null, panel: answer({ brief_head: null, files: [{ path: "a.rs", added: 1, removed: 0 }] }) }, (got) => [got.chapters, got.read, got.next, got.decisions, got.files.total], [[], null, null, [], "1 file · +1 −0"]],
 ];
@@ -82,6 +83,7 @@ const cases = [
 // #1487: an open PR with no current story shows, by the project's answer, the question or its first button alone, with what a press uses
 // and sends. The words are the spec's (#1485, "The question").
 const SENT = "Sends Claude Code the PR's description, linked issue and check results, up to 64 KB of its diff, and your map. They go to the provider your Claude Code uses, normally Anthropic.";
+const SENT_CODEX = "Sends Codex the PR's description, linked issue and check results, up to 64 KB of its diff, and your map. They go to OpenAI.";
 const SENT_COMMIT = "Sends Claude Code the commit's message, up to 64 KB of its diff, and your map. They go to the provider your Claude Code uses, normally Anthropic.";
 const usage = { text: "1–3% of the 5-hour window", measured: "2026-12-01" };
 const openPr = (extra = {}) => answer({ brief_head: null, usage: { estimate: usage, median_ms: 60000 }, ...extra });
@@ -102,13 +104,15 @@ const askCases = [
   ["only the Since you read story was not sent: said on that story, not on the brief", { info: info({ chapters: titles, not_sent: true }), consent: "on" }, (got) => [got.ask, got.wait, got.sinceNotSent], [null, null, "Not sent: the secret check failed."]],
   ["what the secret check took out of the stored brief's requests", { brief: stored({}, { removed: [{ kind: "GitHub token", count: 1 }, { kind: "private key", count: 1 }] }), info: info({ chapters: titles }) }, (got) => got.removed, "2 secrets removed before sending: GitHub token, private key"],
   ["a law-loosening PR's short brief is not its story: the question above it", { ...loosened, consent: "ask" }, (got) => [got.ask, got.chapters.length], [block(), 1]],
-  ["without claude that short brief stands in for the story", { ...loosened, consent: "ask", briefs: false }, (got) => got.ask, null],
+  ["without claude that short brief stands in for the story", { ...loosened, consent: "ask", who: writtenBy("claude", ["codex"]) }, (got) => got.ask, null],
   ...["on", "off", "ask"].map((consent) => /** @type {any} */ ([`${consent}: nothing to explain at the newest push: it says why and asks nothing, the older brief readable`, { ...behind, info: info({ stale: true, quiet: true, chapters: titles }), consent }, (got) => [got.ask, got.wait, got.chapters.length], [null, { kind: "none", line: "Nothing you track changed in this PR as of the newest push. The brief below is of an older push." }, 3]])),
   ["a law-loosening PR's short brief of an older push: explained again", { ...loosened, info: { ...loosened.info, stale: true }, consent: "off" }, (got) => got.ask?.label, "Explain it again"],
   ["another short brief is all the PR gets", { ...loosened, brief: { ...loosened.brief, brief: { ...loosened.brief.brief, loosenings: [] } }, consent: "ask" }, (got) => got.ask, null],
   ["a current brief: no question", { info: info({ chapters: titles }), consent: "ask" }, (got) => got.ask, null],
   ["a quiet PR: no question", { ...unwritten, info: info({ quiet: true }), consent: "ask" }, (got) => got.ask, null],
-  ["without claude: no question", { ...unwritten, info: info(), briefs: false, consent: "ask" }, (got) => [got.ask, got.wait?.kind], [null, "needs-claude"]],
+  ["without claude: no question", { ...unwritten, info: info(), who: writtenBy("claude", ["codex"]), consent: "ask" }, (got) => [got.ask, got.wait?.kind], [null, "needs-writer"]],
+  ["Codex writes: the press names it and OpenAI, with no figure", { ...unwritten, info: info(), consent: "ask", who: writtenBy("codex"), panel: openPr({ usage: { estimate: null, median_ms: null } }) }, (got) => got.ask, block({ cost: { figure: null, ms: null }, sent: SENT_CODEX })],
+  ["Codex chosen and missing: it is named, and nothing is offered to Claude Code by itself", { ...unwritten, info: info(), who: writtenBy("codex", ["claude"]), consent: "on" }, (got) => [got.ask, got.wait], [null, { kind: "needs-writer", line: "PR explanations need Codex, which was not found. Install it, then restart plotkeeper." }]],
   ["a merged PR: no question", { ...unwritten, panel: openPr({ merged: true }), info: null, consent: "ask" }, (got) => got.ask, null],
   ...["ask", "off"].map((consent) => /** @type {any} */ ([`${consent}: a write nobody pressed for is not said to run`, { ...unwritten, info: info({ writing: true }), consent }, (got) => [got.wait, got.ask?.label], [null, "Explain this PR"]])),
   ["off: a write he pressed for shows as today", { ...unwritten, info: info({ writing: true, asked: true }), consent: "off" }, (got) => [got.wait, got.ask], [{ kind: "writing", line: "Writing the brief…" }, null]],
@@ -133,9 +137,10 @@ const storyCases = [
   ["gh has no account: said before the press", { ...merged(offer()), gh: "installed" }, (got) => [got.story?.note, got.story?.sent], ["From the commit and diff only: gh isn't signed in", SENT_COMMIT]],
   ["gh has an account: nothing said of it", { ...merged(offer()), gh: "account" }, (got) => [got.story?.note, got.story?.sent], [null, SENT]],
   ["gh could not be asked: nothing claimed about it", { ...merged(offer()), gh: "failed" }, (got) => [got.story?.note, got.story?.sent], [null, SENT]],
-  ...[["no-claude", "Stories need Claude Code"], ["no-part", "None of its files belong to a part on today's map"], ["untracked", "It changed nothing you track"], ["map-only", "Only the map changed, see Map changes"], ["moved", "Most files have moved since this PR"]].map(([reason, why]) => /** @type {any} */ ([
+  ...[["no-writer", "Stories need another writer"], ["no-part", "None of its files belong to a part on today's map"], ["untracked", "It changed nothing you track"], ["map-only", "Only the map changed, see Map changes"], ["moved", "Most files have moved since this PR"]].map(([reason, why]) => /** @type {any} */ ([
     `muted, never hidden, for ${reason}: its reason beside it, no cost, nothing sent, nothing said of gh`, { ...merged(offer({ reason })), gh: "missing" }, (got) => got.story, button({ why, cost: null, sent: null }),
   ])),
+  ["the writer is missing: the story says which", { ...merged(offer({ reason: "no-writer" })), who: writtenBy("codex", []) }, (got) => got.story?.why, "Stories need Codex, which was not found. Install it, then restart plotkeeper."],
   ["writing: the waiting card, the stage's words", { ...merged(offer({ state: "writing", stage: { kind: "writing" } })) }, (got) => [got.story, got.wait], [{ kind: "writing", line: "Writing the story…" }, null]],
   ["checking claims", { ...merged(offer({ state: "writing", stage: { kind: "checking" } })) }, (got) => got.story?.line, "Checking claims…"],
   ["fixing problems", { ...merged(offer({ state: "writing", stage: { kind: "fixing", claims: 2 } })) }, (got) => got.story?.line, "Fixing 2 problems…"],
@@ -200,6 +205,8 @@ const answers = (command, args) =>
   command === "map_state" ? state(args.project, trayReady) : command === "pr_panel" ? answer({ number: args.number }) : command === "pr_ratify" ? [] : command === "map_history" ? { history: null, cursor: null, stop: "start", reached: 100, entries: [{ placement: "own", commit: "2".repeat(40), short: "2222222", label: "Merge #8", fogged: false, pr: 8, brief: 8 },
     { placement: "today", commit: "1".repeat(40), short: "1111111", label: "#8 Earlier", fogged: false, pr: 8 }] } : null;
 const find = (node) => [node, ...(node.childNodes ?? []).flatMap(find)];
+// Who writes explanations, as the server says it now (#1774).
+let writers = writtenBy("claude");
 const page = (async () => {
   const get = (id) => {
     if (!els.has(id)) els.set(id, connect(Object.assign(new Live("div"), { hidden: false })));
@@ -219,7 +226,7 @@ const page = (async () => {
   // A brief played on the page listens for the window's resize.
   globalThis.addEventListener = /** @type {any} */ (() => {});
   globalThis.CSS = /** @type {any} */ ({ escape: (/** @type {string} */ id) => id });
-  tauri(calls, (command, args) => reply(command, args));
+  tauri(calls, (command, args) => (command === "brief_writers" ? writers : reply(command, args)));
   const window = /** @type {any} */ (globalThis.window);
   Object.assign(window, { addEventListener() {}, innerWidth: 1900, setTimeout, clearTimeout });
   window.__TAURI__.event = {
@@ -239,6 +246,7 @@ const page = (async () => {
   startMapTray();
   // A brief played on the page paints the sessions' badges, of which there are none.
   const { startMapAgents } = await import("../../dist/map-agents.js");
+  (await import("../../dist/brief-writer.js")).startBriefWriter();
   startMapAgents({ sessions: () => [], select() {}, briefOpen: () => false, name: () => "", line: () => null, placed() {} });
   return { openMap, openPrPanel, panelShown, box: () => get("panel-body") };
 })();
@@ -432,7 +440,7 @@ for (const way of waysIn) {
       await later();
       const add = find(els.get("map-brief")).find((node) => node.textContent === "Add a new law");
       add.click();
-      assert.deepEqual(asked("guard_draft"), [target]);
+      assert.deepEqual(asked("guard_draft"), [{ ...target, writer: "claude" }]);
     }
     player.close();
   });
@@ -576,7 +584,7 @@ test("Try again on a failed write writes it again and moves the focus to the Cha
   heading.focus = () => (focused = heading);
   again.click();
   await later();
-  assert.deepEqual(asked("pr_brief"), [{ project: "/s", number: 14, full: true, press: true }], "Try again presses for the full brief");
+  assert.deepEqual(asked("pr_brief"), [{ project: "/s", number: 14, full: true, press: true, writer: "claude" }], "Try again presses for the full brief");
   assert.ok(box().querySelector(".brief-writing"), "the waiting card takes the button's place");
   assert.equal(focused, heading, "the focus moves to the Chapters heading");
   assert.equal(heading.getAttribute("tabindex"), "-1", "the heading takes the focus without joining the tab order");
@@ -840,7 +848,7 @@ const askPage = async (project, { consent = "ask", brief = info(), story = null,
 };
 const EXPLAIN = "Explain this PR", AUTO = "Explain PRs automatically", NOT_NOW = "Not now";
 const shortStory = stored({ chapters: [chapter("The map in this PR", step("Now", ["hook"]))] }, { short: true, loosenings: [{ problem: "p", owners: [] }] });
-const written = (project, press) => ["pr_brief", { project, number: 40, full: true, ...(press && { press: true }) }];
+const written = (project, press) => ["pr_brief", { project, number: 40, full: true, ...(press && { press: true, writer: "claude" }) }];
 const saved = (project, on, expected = null) => ["set_pr_briefs_auto", { project, on, expected }];
 
 for (const [name, opts] of /** @type {[string, any][]} */ ([
@@ -886,6 +894,43 @@ test("the question says what a press sends, to whom and what it uses, and each b
   assert.equal(new Set(ask.querySelectorAll("button").map((each) => each.dataset.key)).size, 3, "a key each, so a redraw keeps the focus");
   assert.equal(ask.getAttribute("role"), "group");
   assert.equal(ask.getAttribute("aria-labelledby"), nodes[0].id);
+});
+
+test("with only Codex installed the panel offers it, says that OpenAI gets the code, and a press picks it and explains nothing", async () => {
+  writers = writtenBy("claude", ["codex"]);
+  (await import("../../dist/brief-writer.js")).startBriefWriter();
+  const { box, button, press, sent } = await askPage("/instead/acme-web");
+  assert.equal(button(EXPLAIN), undefined);
+  assert.match(box().textContent, /PR explanations need Claude Code, which was not found\./);
+  const use = button("Use Codex instead");
+  const says = box().querySelectorAll("p").find((line) => line.id && use.getAttribute("aria-describedby") === line.id);
+  assert.match(says.textContent, /^Codex gets the PR's .* go to OpenAI\. Projects that explain PRs automatically use it too/);
+  const before = reply;
+  reply = (command, args) => {
+    if (command !== "set_brief_writer") return before(command, args);
+    writers = writtenBy("codex", ["codex"]);
+    return "SAVED";
+  };
+  await press("Use Codex instead");
+  await later();
+  assert.deepEqual(asked("set_brief_writer"), [{ writer: "codex", model: "gpt-6.2-sol", expected: null }]);
+  assert.deepEqual(sent(), [], "picking sends nothing");
+  assert.ok(box().textContent.includes(SENT_CODEX));
+  assert.ok(button(EXPLAIN));
+  assert.equal(button("Use Codex instead"), undefined);
+  // A refused save says so and changes nothing.
+  writers = writtenBy("codex", ["claude"]);
+  const { startBriefWriter } = await import("../../dist/brief-writer.js");
+  startBriefWriter();
+  reply = (command, args) => (command === "set_brief_writer" ? Promise.reject(new Error("settings.json changed")) : before(command, args));
+  await later();
+  await press("Use Claude Code instead");
+  await later();
+  assert.match(box().textContent, /Not saved: settings\.json changed/);
+  assert.equal(button("Use Claude Code instead").getAttribute("aria-disabled"), null);
+  writers = writtenBy("claude");
+  startBriefWriter();
+  await later();
 });
 
 for (const [words, calls_] of /** @type {const} */ ([
@@ -1197,7 +1242,7 @@ test("the story button writes only when pressed, with the landed commit, and the
   story(box()).click();
   state_ = "writing";
   await later();
-  assert.deepEqual(asked("write_past_story"), [{ project: "/p1", number: 310, landed: SHA }]);
+  assert.deepEqual(asked("write_past_story"), [{ project: "/p1", number: 310, landed: SHA, writer: "claude" }]);
   assert.equal(box().querySelector(".brief-writing-stage")?.textContent, "Writing the story…");
   assert.equal(story(box()), undefined, "the card replaces the button");
   assert.equal(focused, heading);
@@ -1297,5 +1342,5 @@ test("a story from the commit only says so under its title, and offers Write it 
   assert.equal(again.textContent, "Write it again with the PR's description");
   again.click();
   await later();
-  assert.deepEqual(asked("write_past_story"), [{ project: "/p6", number: 315, landed: SHA }]);
+  assert.deepEqual(asked("write_past_story"), [{ project: "/p6", number: 315, landed: SHA, writer: "claude" }]);
 });

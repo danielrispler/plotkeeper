@@ -265,40 +265,57 @@ pub fn past_story(
     plan: PlanKind,
     model: &str,
 ) -> (Estimate, Option<u64>) {
-    use studio_understanding::pr_brief::BriefKind;
     let family = Family::assumed(&[], Some(model));
-    for kind in [BriefKind::Past, BriefKind::Full] {
-        let mut sample: Vec<_> = records
-            .iter()
-            .filter(|r| {
-                r.kind() == kind
-                    && r.calls.first().and_then(|c| Family::of(&c.model)) == Some(family)
-            })
-            .map(|r| {
-                (
-                    r.at,
-                    r.calls.iter().map(|c| c.cost_usd).sum::<f64>(),
-                    r.calls.iter().map(|c| c.duration_ms).sum::<u64>(),
-                )
-            })
-            .filter(|&(_, cost, _)| cost > 0.0)
-            .collect();
-        if sample.len() < MIN_RECORDS {
-            continue;
-        }
-        sample.sort_by_key(|r| std::cmp::Reverse(r.0));
-        sample.truncate(LAST_RECORDS);
-        let mut costs: Vec<_> = sample.iter().map(|r| r.1).collect();
-        costs.sort_by(f64::total_cmp);
-        sample.sort_by_key(|r| r.2);
-        let n = sample.len();
-        let ms = u64::midpoint(sample[n / 2].2, sample[(n - 1) / 2].2);
-        return (
-            times((quantile(&costs, 1), quantile(&costs, 3)), 1., plan),
-            (ms > 0).then_some(ms),
-        );
-    }
-    (times((0.19, 0.34), 1., plan), None)
+    let sample = recent_stories(records, |writer, cost| {
+        Family::of(writer) == Some(family) && cost > 0.0
+    });
+    let Some(sample) = sample else {
+        return (times((0.19, 0.34), 1., plan), None);
+    };
+    let mut costs: Vec<_> = sample.iter().map(|r| r.0).collect();
+    costs.sort_by(f64::total_cmp);
+    (
+        times((quantile(&costs, 1), quantile(&costs, 3)), 1., plan),
+        median_ms(&sample),
+    )
+}
+
+/// How long a story takes with `model`, one whose writer tells no cost: it has no other figure.
+pub fn past_story_ms(
+    records: &[studio_understanding::pr_brief::BriefRecord],
+    model: &str,
+) -> Option<u64> {
+    median_ms(&recent_stories(records, |writer, _| writer == model)?)
+}
+
+/// The cost and the time of the newest past stories, else full briefs, that `counts`, asked with the writer's model and the cost.
+fn recent_stories(
+    records: &[studio_understanding::pr_brief::BriefRecord],
+    counts: impl Fn(&str, f64) -> bool,
+) -> Option<Vec<(f64, u64)>> {
+    use studio_understanding::pr_brief::BriefKind;
+    [BriefKind::Past, BriefKind::Full]
+        .into_iter()
+        .find_map(|kind| {
+            let mut sample: Vec<_> = (records.iter().filter(|r| r.kind() == kind))
+                .filter_map(|r| {
+                    let cost = r.calls.iter().map(|c| c.cost_usd).sum::<f64>();
+                    let ms = r.calls.iter().map(|c| c.duration_ms).sum::<u64>();
+                    counts(&r.calls.first()?.model, cost).then_some((r.at, cost, ms))
+                })
+                .collect();
+            sample.sort_by_key(|r| std::cmp::Reverse(r.0));
+            sample.truncate(LAST_RECORDS);
+            (sample.len() >= MIN_RECORDS)
+                .then(|| sample.into_iter().map(|(_, cost, ms)| (cost, ms)).collect())
+        })
+}
+
+fn median_ms(sample: &[(f64, u64)]) -> Option<u64> {
+    let mut ms: Vec<_> = sample.iter().map(|r| r.1).collect();
+    ms.sort_unstable();
+    let n = ms.len();
+    Some(u64::midpoint(ms[n / 2], ms[(n - 1) / 2])).filter(|ms| *ms > 0)
 }
 
 /// What Update map costs for `parts` parts (#1195), from its own earlier presses alone, the first one on; none with no press of

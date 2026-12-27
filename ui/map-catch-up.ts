@@ -1,8 +1,9 @@
 // The part catch-up's pure logic (spec #378, ticket #391; spec #548 Group 4). Split from `map-model.ts` by concern.
 
+import { sentLine } from "./brief-writer-model.js";
 import { counted, own } from "./map-model.js";
 import { NOT_SENT } from "./words.js";
-import type { BriefStep, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, UnreadCommit, FogListEntry, MapState, StoredCatchUp, WhichMap } from "./types.js";
+import type { BriefStep, BriefWriters, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, UnreadCommit, FogListEntry, MapState, StoredCatchUp, WhichMap } from "./types.js";
 
 // ---- The part catch-up (spec #378, ticket #391): what a fogged part's sheet offers, from the server's `catch_ups`.
 
@@ -10,10 +11,10 @@ import type { BriefStep, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, UnreadCo
  * The catch-up card's buttons (#636), the main one first: the part catch-up (or, for a part fogged by one PR whose brief lights it, that
  * chapter), then the quiet "Mark as caught up". A ready catch-up's says how many steps its outline has. A catch-up being written stays pressable:
  * the call that runs now (`stageLabel`) never blocks the sheet or the map. `why`: the reason the button is muted, when no catch-up can be
- * written and none is stored (#1671); the note says it too.
+ * written and none is stored (#1671); the note says it too. The title of one a press would write says what is sent, to `who`.
  */
 export type FogAction = { label: string; title: string; note: string | null; why: string | null; open: { kind: "catch-up" } | { kind: "chapter"; pr: number; chapter: number } };
-export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined): { main: FogAction | null; second: "Mark as caught up" | null } {
+export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined, who: BriefWriters | null = null): { main: FogAction | null; second: "Mark as caught up" | null } {
   if (!fog) return { main: null, second: null };
   if (!offer) return { main: null, second: "Mark as caught up" };
   const main: FogAction =
@@ -21,7 +22,7 @@ export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined
       ? { label: `Read #${offer.pr}'s brief`, title: "Open the chapter of this PR's brief that covers this part", note: null, why: null, open: { kind: "chapter", pr: offer.pr, chapter: offer.chapter } }
       : {
           label: offer.outline ? `Catch up · ${counted(offer.outline.steps.length, "step", "steps")}` : "Catch up",
-          title: "One story of what changed here since you caught up. Reading it to the end takes the mist off.",
+          title: `One story of what changed here since you caught up. Reading it to the end takes the mist off.${who && !offer.ready && !offer.writing && !offer.muted ? ` ${sentLine(who, "these commits' text, up to 64 KB of their diff, and your map")}` : ""}`,
           note: offer.muted ?? (offer.writing ? stageLabel(offer.stage)
             : offer.failed ? (offer.not_sent ? `${NOT_SENT} Press to try again` : "The last write failed; press to try again")
             : !offer.ready && !offer.older ? "the story starts in a few seconds" : null),

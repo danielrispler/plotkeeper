@@ -89,7 +89,7 @@ fn catch_ups() -> BTreeMap<String, studio_server::part_catch_ups::Offer> {
                     outline: outline(),
                     fog: vec![COMMIT.into()],
                 }),
-                muted: Some("Catch up needs Claude Code, which was not found."),
+                muted: Some("Catch up needs Claude Code, which was not found.".into()),
             },
         ),
         (
@@ -802,7 +802,21 @@ fn history() -> [Sample; 2] {
 // @law: wire-types-agree
 #[test]
 fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
-    use studio_server::{WriterTest, Writers, plan::Detected, run_cost::PlanKind, settings::Plan};
+    use studio_server::{
+        WriterTest, Writers,
+        plan::Detected,
+        pr_briefs::{BriefWriterRow, BriefWriters},
+        run_cost::PlanKind,
+        settings::Plan,
+    };
+    let codex = BriefWriterRow {
+        kind: studio_understanding::WriterKind::Codex,
+        name: "Codex",
+        provider: "OpenAI",
+        model: "gpt-6.2-sol".into(),
+        effort: "medium".into(),
+        found: false,
+    };
     let writers =
         studio_server::writer_choices(true, &[], Some("http://localhost:11434/v1"), |_| true);
     let samples: Vec<Sample> = vec![
@@ -811,10 +825,26 @@ fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
             json(Writers {
                 writers,
                 summaries_on: false,
-                briefs: true,
                 keys: vec![],
                 base_url: Some("http://localhost:11434/v1".into()),
                 key_store: "the Windows Credential Manager",
+            }),
+        ),
+        (
+            "BriefWriters",
+            json(BriefWriters {
+                by: Some(codex.clone()),
+                needs: Some("Codex, which was not found.".into()),
+                choices: vec![codex.clone()],
+            }),
+        ),
+        (
+            // The settings name a writer that writes none.
+            "BriefWriters",
+            json(BriefWriters {
+                by: None,
+                needs: None,
+                choices: vec![],
             }),
         ),
         (
@@ -1372,8 +1402,9 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             // An open PR's panel (spec #957): its brief partly read, a two-chapter story since the read, the map changed, and a binary file.
             json(PrPanel {
                 past: None,
+                // Codex's, which tells no cost.
                 usage: Some(ExplainUsage {
-                    estimate: figure("$0.19–$0.34", false),
+                    estimate: None,
                     median_ms: Some(42000),
                 }),
                 number: 334,
@@ -1411,7 +1442,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                     },
                     reason: None,
                     rewrite_with_gh: false,
-                    estimate: figure("$0.19–$0.34", false),
+                    estimate: Some(figure("$0.19–$0.34", false)),
                     median_ms: Some(42000),
                 }),
                 usage: None,
@@ -1434,7 +1465,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 state: PastState::Failed { not_sent: true },
                 reason: None,
                 rewrite_with_gh: false,
-                estimate: figure("$0.19–$0.34", false),
+                estimate: Some(figure("$0.19–$0.34", false)),
                 median_ms: None,
             }),
         ),
@@ -1444,7 +1475,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 state: PastState::Failed { not_sent: false },
                 reason: Some(PastReason::NoPart),
                 rewrite_with_gh: false,
-                estimate: figure("$0.19–$0.34", false),
+                estimate: Some(figure("$0.19–$0.34", false)),
                 median_ms: None,
             }),
         ),

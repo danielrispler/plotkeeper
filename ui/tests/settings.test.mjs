@@ -1,6 +1,7 @@
 // Settings and keymap (danielrispler/Falinks#524), run on the `tsc` output. Run: `npm test`.
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
+import { writtenBy } from "./brief-writers.mjs";
 import { fakeDocument, tauri } from "./dom.mjs";
 import { initial, reload } from "../../dist/settings.js";
 
@@ -222,7 +223,7 @@ const within = (node, tag) => descend(node).filter((n) => n.tag === tag);
 test("the Switchboard section's select shows the saved editor and saves a pick through set_open_files_in", async () => {
   calls.length = 0;
   const saved = [];
-  const section = switchboardSection({ openFilesIn: () => "cursor", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
+  const section = switchboardSection({ who: () => null, onWho() {}, openFilesIn: () => "cursor", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
   const [pick] = within(section, "select");
   assert.equal(pick.value, "cursor");
   assert.deepEqual(within(pick, "option").map((o) => o.textContent), ["Automatic", "Zed", "Cursor", "VS Code", "JetBrains IDE"]);
@@ -239,7 +240,7 @@ test("the status-line snippet is shown; its Copy copies it and says Copied or Co
   const written = [];
   const writeText = (words) => (refuse ? Promise.reject(new Error("denied")) : Promise.resolve(void written.push(words)));
   Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText } }, configurable: true });
-  const section = switchboardSection({ openFilesIn: () => "auto", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: null, keymap: null }), saved: () => {} });
+  const section = switchboardSection({ who: () => null, onWho() {}, openFilesIn: () => "auto", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: null, keymap: null }), saved: () => {} });
   const snippet = '"statusLine": { "type": "command", "command": "plotkeeper statusline" }';
   assert.ok(descend(section).some((n) => n.textContent === snippet), "the snippet is on show");
   assert.match(section.textContent, /Claude Code only\. It replaces a status line you already have; to keep yours, call both from one script\./);
@@ -271,10 +272,12 @@ test("the status-line snippet is shown; its Copy copies it and says Copied or Co
 });
 
 // The automatic-explanations switch over a map state the test moves: the project shown and its answer, `redraw` as each draw of the map.
-function autoSwitch(shown) {
+function autoSwitch(shown, writers = writtenBy("claude")) {
   const draws = [];
   const map = { shown, reloads: 0, saved: [] };
   const section = switchboardSection({
+    who: () => writers,
+    onWho() {},
     openFilesIn: () => "auto",
     answer: () => map.shown,
     onMap: (run) => draws.push(run),
@@ -331,6 +334,8 @@ test("the switch's help says what automatic covers, the read-only copy of the fi
   for (const covered of [/whoever wrote/, /after each push/, /linked issue/, /64 KB of its diff/, /your map/, /It uses your Claude Code login: your plan's limits, or your API credit\. /, /read-only copy of the project's files/])
     assert.match(help.textContent, covered);
   assert.doesNotMatch(help.textContent, /subscription/);
+  const codex = within(autoSwitch(shownAs("app", "ask"), writtenBy("codex")).section, "p").find((n) => n.id === "pr-briefs-auto-help");
+  assert.match(codex.textContent, /Sends Codex the PR's description.* They go to OpenAI\. It uses your Codex login and its limits\. /);
   assert.ok(descend(help).some((n) => n.href === "https://plotkeeper.dev/privacy.html"));
   assert.ok(map.box.getAttribute("aria-describedby").split(" ").includes(help.id));
 });

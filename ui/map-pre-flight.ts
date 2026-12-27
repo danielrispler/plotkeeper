@@ -6,12 +6,14 @@
 // A brief of a PR that closes the pre-flighted issue, or a ticket under it, carries `expectedLine` (`map-brief.ts`).
 
 import { drawWithStatus, element, failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
+import { briefWriters, namedWriter } from "./brief-writer.js";
+import { sentLine } from "./brief-writer-model.js";
 import { currentMap, onDraw, onPlate, onZone, registerLayer, reloadMap, shownProject, shownWhich, type LoadedMap } from "./map.js";
 import { own } from "./map-model.js";
 import { staleWords } from "./refresher.js";
 import { logStop } from "./stop-rules.js";
 import { holdsFocus, overlayFocus } from "./overlay-focus.js";
-import type { Expected, Fog, MapState, OpenIssue, PreFlight } from "./types.js";
+import type { BriefWriters, Expected, Fog, MapState, OpenIssue, PreFlight } from "./types.js";
 
 /** A predicted part as the overlay lists it: its name, the texts of its laws on trust, its fog, and its staleness band. */
 export type PreFlightRow = { id: string; name: string; trust: string[]; fog: string | null; stale: string | null };
@@ -31,7 +33,8 @@ export type Phase =
 
 /** What the overlay's buttons do. */
 export type PreFlightActs = {
-  predict: (issue: number | null, text: string) => void;
+  /** `who`: who writes, as the button said. */
+  predict: (issue: number | null, text: string, who: BriefWriters | null) => void;
   byHand: () => void;
   pick: (parts: string[]) => void;
   clear: () => void;
@@ -100,11 +103,12 @@ function statusWords(phase: Phase): string {
 }
 
 function startNodes(issues: Issues, act: PreFlightActs): HTMLElement[] {
+  const who = briefWriters();
   const list = text("div", "", "pre-flight-issues");
   if (issues === null) list.append(statusLine("loading", statusWords({ kind: "start", issues })));
   else if ("failed" in issues) list.append(statusLine("error", statusWords({ kind: "start", issues })));
   else if (!issues.length) list.append(statusLine("empty", "No open issues"));
-  else list.append(...issues.map((issue) => button(`#${issue.number} ${issue.title}`, "Predict the parts this issue will cross", () => act.predict(issue.number, ""), "quiet pre-flight-issue")));
+  else list.append(...issues.map((issue) => button(`#${issue.number} ${issue.title}`, `Predict the parts this issue will cross. ${sentLine(who, "its text and your map")}`, () => act.predict(issue.number, "", who), "quiet pre-flight-issue")));
   const field = document.createElement("textarea");
   field.className = "pre-flight-text";
   field.rows = 2;
@@ -113,9 +117,9 @@ function startNodes(issues: Issues, act: PreFlightActs): HTMLElement[] {
   field.autocomplete = "off";
   field.placeholder = "Or one or two lines of what you are about to build…";
   field.setAttribute("aria-label", "What you are about to build");
-  const predict = button("Predict", "Predict the parts these lines will cross", () => {
+  const predict = button("Predict", `Predict the parts these lines will cross. ${sentLine(who, "them and your map")}`, () => {
     const words = field.value.trim();
-    if (words) act.predict(null, words);
+    if (words) act.predict(null, words, who);
   }, "primary");
   const foot = text("div", "", "pre-flight-foot");
   foot.append(predict, button("Pick parts by hand", "Choose the parts yourself", act.byHand, "quiet"));
@@ -227,6 +231,10 @@ function show(next: Phase | null) {
   paint();
 }
 
+// The prediction, asked of the writer the button named.
+const predicted = async (project: string, issue: number | null, words: string, who: BriefWriters | null) =>
+  invoke("pre_flight_predict", { project, which: shownWhich(), issue, text: issue === null ? words : null, writer: namedWriter(who) });
+
 // A pre-flight framed: logged for the stop rules, and the map read again, so its plates are marked.
 function framed(pre: PreFlight, project: string) {
   logStop("pre-flight-run", project);
@@ -235,11 +243,11 @@ function framed(pre: PreFlight, project: string) {
 }
 
 const acts: PreFlightActs = {
-  predict: (issue, words) => {
+  predict: (issue, words, who) => {
     const project = shownProject();
     if (project === null) return;
     show({ kind: "predicting" });
-    void settle(invoke("pre_flight_predict", { project, which: shownWhich(), issue, text: issue === null ? words : null }).then((pre) => framed(pre, project))).then((next) => {
+    void settle(predicted(project, issue, words, who).then((pre) => framed(pre, project))).then((next) => {
       if (phase?.kind === "predicting" && shownProject() === project) show(next);
     });
   },

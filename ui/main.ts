@@ -50,6 +50,7 @@ import { askAboutNewest, askHide, drawFeed, forgetStories, lastHeadline, showCar
 import { startRailBriefs } from "./rail-brief.js";
 import { barKeyDown } from "./story-bar.js";
 import { claudeFound, startWriters } from "./writers.js";
+import { onBriefWriters, startBriefWriter } from "./brief-writer.js";
 import { jumpToTerminal } from "./jump.js";
 import { jumpToNeedsYou, showToast, showWhatsNewToast, watchToasts } from "./toast.js";
 import { askOnce, notifyIfAway, type Alert } from "./alerts.js";
@@ -497,6 +498,9 @@ const checkWired = () =>
     })
     .catch(failure("wired"));
 window.addEventListener("focus", checkWired);
+// Who writes PR explanations and Catch up (#1774): the map's state says what a catch-up needs, so a change reads it again.
+onBriefWriters(() => void reloadMap().catch(failure("map")));
+startBriefWriter();
 // The writer section in the Settings panel (spec #320, #387): its gate shares the writer toast, and a passed Test's save applies as one.
 startWriters({
   summaries: () => studio.files.settings.summaries,

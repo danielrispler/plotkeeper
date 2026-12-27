@@ -676,6 +676,12 @@ fn past_story_estimates_use_one_recent_sample_for_cost_and_time() {
         record(None, 7, "opus"),
         record(Some(Full), 8, "opus"),
     ];
+    // Codex's, which tell no cost: never in Claude's figures.
+    for i in 1..=5 {
+        let mut free = record(Some(Past), 100 + i, "gpt-6.2-sol");
+        free.calls.iter_mut().for_each(|call| call.cost_usd = 0.0);
+        records.push(free);
+    }
     for i in 1..=2 {
         records.push(record(Some(Past), i, "claude-opus-4-1"));
     }
@@ -701,4 +707,12 @@ fn past_story_estimates_use_one_recent_sample_for_cost_and_time() {
             )
         );
     }
+    assert_eq!(
+        studio_server::run_cost::past_story_ms(&records, "gpt-6.2-sol"),
+        Some(103100)
+    );
+    assert_eq!(
+        studio_server::run_cost::past_story_ms(&records, "gpt-7"),
+        None
+    );
 }

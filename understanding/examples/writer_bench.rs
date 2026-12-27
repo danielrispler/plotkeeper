@@ -19,13 +19,15 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use studio_understanding::ClaudeWriter;
+use std::sync::Arc;
 use studio_understanding::part_catch_up::{
     CatchUpStore, build_catch_up_facts, gather_catch_up, write_part_catch_up,
 };
 use studio_understanding::pr_brief::{
-    Brief, BriefRecord, BriefStore, CallKind, build_facts, fetch_meta, gather, write_pr_brief,
+    Brief, BriefRecord, BriefStore, BriefsBy, CallKind, build_facts, fetch_meta, gather,
+    write_pr_brief,
 };
+use studio_understanding::{ClaudeWriter, WriterKind};
 
 #[allow(
     clippy::too_many_lines,
@@ -53,15 +55,16 @@ fn main() {
     let dry = opts.get("dry").is_some_and(|d| d == "1");
     let data = out.join(&label);
     std::fs::create_dir_all(&data).expect("the bench's folder");
-    let writer = {
-        let effort = effort.clone();
-        ClaudeWriter::beside(&out.join("writer-log"))
-            .expect("the writer's folder")
-            .with_brief_effort(move || effort.clone())
+    let writer = BriefsBy {
+        writer: Arc::new(
+            ClaudeWriter::beside(&out.join("writer-log")).expect("the writer's folder"),
+        ),
+        kind: WriterKind::Claude,
+        effort: effort.clone(),
     };
     let argv = |call| -> Vec<String> {
-        writer
-            .brief_command(&model, call, Some("FACTS"), "")
+        (writer.writer)
+            .brief_command((&model, &effort), call, Some("FACTS"), "")
             .unwrap()
             .0
             .get_args()
