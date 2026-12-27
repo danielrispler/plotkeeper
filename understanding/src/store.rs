@@ -910,7 +910,7 @@ impl CardStore {
 /// Writes `value` as `path` by the workbench's atomic write, so an app that dies mid-write leaves the previous
 /// file whole.
 fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
-    studio_workbench::write_atomic(path, &serde_json::to_vec(value)?)
+    studio_workbench::write_json(path, value)
 }
 
 /// Removes the entries of `kept` under one of `ids`, and writes the rest as `path` when there were any; returns whether there were.

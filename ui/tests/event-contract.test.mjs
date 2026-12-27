@@ -1,6 +1,6 @@
 // The event contract (spec #548, Group 3): every event the page listens for is one the server emits, and every event the
-// server emits is one the page listens for. Every server `emit` takes its name as a string literal (`server/src/lib.rs`,
-// `Events::emit`), so the names are read from the source; a `#[cfg(test)]` module's emits, inline or in its `tests.rs`, are the tests' own.
+// server emits is one the page listens for. Every server `emit` and `emit_rows` takes its name as a string literal
+// (`server/src/lib.rs`, `Events`), so the names are read from the source; a `#[cfg(test)]` module's emits, inline or in its `tests.rs`, are the tests' own.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -24,7 +24,7 @@ function names(files, pattern) {
 function mismatches({ page, server }) {
   const listened = names(page, /\blisten(?:<[^(]*>)?\(\s*"([^"]+)"/g);
   const shipped = server.map(({ file, source }) => ({ file, source: source.split("#[cfg(test)]")[0] }));
-  const emitted = names(shipped, /\bemit\(\s*"([^"]+)"/g);
+  const emitted = names(shipped, /\bemit(?:_rows)?\(\s*"([^"]+)"/g);
   return [
     ...[...listened]
       .filter(([name]) => !emitted.has(name))
@@ -48,11 +48,12 @@ test("an event the server emits and the page never listens for is named", () => 
   const server = [
     {
       file: "server/src/read_loop.rs",
-      source: 'app.events.emit("notice", n);\napp.events.emit(\n    "orphan",\n    json!(1),\n);',
+      source: 'app.events.emit("notice", n);\napp.events.emit(\n    "orphan",\n    json!(1),\n);\napp.events.emit_rows("orphans", &rows);',
     },
   ];
   assert.deepEqual(mismatches({ page, server }), [
     'the server emits "orphan" (server/src/read_loop.rs), which the page never listens for',
+    'the server emits "orphans" (server/src/read_loop.rs), which the page never listens for',
   ]);
 });
 

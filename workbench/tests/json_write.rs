@@ -1,7 +1,7 @@
 //! The one atomic write of a whole JSON file (#728): a temporary file beside the target, then a rename over it.
 
 use std::{fs, path::Path};
-use studio_workbench::{write_atomic, write_checked};
+use studio_workbench::{write_atomic, write_checked, write_json};
 
 /// The names in `dir`, sorted.
 fn names(dir: &Path) -> Vec<String> {
@@ -35,7 +35,31 @@ fn a_write_leaves_the_file_holding_exactly_the_contents_and_nothing_beside_it() 
         let held = fs::read_to_string(&file).ok();
         assert_eq!(held.as_deref(), Some(new), "{case}");
         assert_eq!(names(dir.path()), ["state.json"], "{case}");
+
+        fs::write(&file, old.unwrap_or("another write's")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(new).unwrap();
+        write_json(&file, &value).unwrap();
+
+        let held = fs::read_to_string(&file).unwrap();
+        assert_eq!(held, new, "{case}, as a value");
+        assert_eq!(names(dir.path()), ["state.json"], "{case}, as a value");
     }
+}
+
+/// The value goes to the temporary file as it is serialized (#1718), so one that fails has written a part of it by then.
+#[test]
+fn a_value_that_fails_part_way_leaves_the_old_file_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("state.json");
+    fs::write(&file, "old").unwrap();
+    let long = "x".repeat(100_000);
+    // A JSON object has no list as a key.
+    let fails = (long, std::collections::HashMap::from([(vec![1], 1)]));
+
+    assert!(write_json(&file, &fails).is_err());
+
+    assert_eq!(fs::read_to_string(&file).unwrap(), "old");
+    assert_eq!(names(dir.path()), ["state.json"]);
 }
 
 // Unix only: a read-only folder is a mode.
