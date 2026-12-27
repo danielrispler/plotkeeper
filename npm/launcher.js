@@ -42,22 +42,25 @@ try {
   );
 }
 
-// `inherit` hands plotkeeper the launcher's own stdin, stdout and stderr, so it sees the same terminal.
 let child;
+// A Ctrl+C in a terminal reaches both processes; a signal sent to the launcher alone reaches plotkeeper only through
+// this. plotkeeper stops once however many it gets. On Windows the console tells both, and `child.kill` would end
+// plotkeeper at once, cutting its clean stop short: the launcher only stays alive until plotkeeper exits.
+// The listeners come before the spawn: a signal between the two would end the launcher and leave plotkeeper running
+// (#1771). They run only once this script has, so `child` is set by then.
+const forward = (signal) => () => {
+  if (!windows) child.kill(signal);
+};
+const forwarders = SIGNALS.map((signal) => [signal, forward(signal)]);
+for (const [signal, listener] of forwarders) process.on(signal, listener);
+
+// `inherit` hands plotkeeper the launcher's own stdin, stdout and stderr, so it sees the same terminal.
 try {
   child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
 } catch (error) {
   // Node throws here, rather than emit "error", when Windows blocks the program.
   notStarted(error);
 }
-// A Ctrl+C in a terminal reaches both processes; a signal sent to the launcher alone reaches plotkeeper only through
-// this. plotkeeper stops once however many it gets. On Windows the console tells both, and `child.kill` would end
-// plotkeeper at once, cutting its clean stop short: the launcher only stays alive until plotkeeper exits.
-const forward = (signal) => () => {
-  if (!windows) child.kill(signal);
-};
-const forwarders = SIGNALS.map((signal) => [signal, forward(signal)]);
-for (const [signal, listener] of forwarders) process.on(signal, listener);
 child.on("error", notStarted);
 child.on("exit", (code, signal) => {
   if (signal === null) process.exit(code ?? 1);

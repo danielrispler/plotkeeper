@@ -34,6 +34,7 @@
 
 use crate::map::PendingFile;
 use crate::map_review::{self, ItemKind, Judged, ReviewItem, VERDICTS, Verdict, Wording};
+use crate::personal_map::Which;
 use crate::records::Notice;
 use crate::runner::{self, End, Kind, Limits, Outcome, Request, Runner};
 use serde::{Deserialize, Serialize};
@@ -66,9 +67,12 @@ const NO_UPDATE: &str = "There is no Update map run";
 /// Why Update map is refused while a First map draft from before the map is kept (`UpdateScope::leftover`).
 const LEFTOVER: &str =
     "A First map draft from before this map is still kept: discard it, then start Update map";
-/// Why a First map command is refused on an Update map run.
 /// Why a build's save was refused: a map came into the project meanwhile, and it wins.
 const APPEARED: &str = "A map appeared in this project, so yours was not saved";
+/// Why Keep of an Update map run's text is refused while the project shows its other map.
+const OTHER_MAP: &str =
+    "Update map wrote this for the other map of this project: show that map, then keep the text";
+/// Why a First map command is refused on an Update map run.
 const IS_UPDATE: &str = "This is an Update map run: keep or undo each text it wrote";
 /// The tiers a part may be set to.
 const TIERS: [&str; 3] = ["core", "interface", "black-box"];
@@ -84,6 +88,8 @@ pub(crate) enum Instead {
     Edits,
     /// Draft laws on the default branch's map, which has no button beside it.
     Laws,
+    /// Share with the team, beside Write to my checkout.
+    Share,
 }
 
 impl Instead {
@@ -92,6 +98,7 @@ impl Instead {
             Instead::ClosedPr => "Write system-map.json",
             Instead::Edits => "Write to checkout",
             Instead::Laws => "your own agent",
+            Instead::Share => "Write to my checkout",
         }
     }
 }
@@ -107,9 +114,12 @@ pub trait CheckoutIo: Send + Sync {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         fs::read(path)
     }
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        fs::remove_file(path)
+    }
 }
 
-struct Disk;
+pub(crate) struct Disk;
 impl CheckoutIo for Disk {}
 
 /// Where the Map drafts are kept.
@@ -302,11 +312,26 @@ struct Update {
     /// The parts whose text the person kept or undid.
     #[serde(default)]
     resolved: BTreeSet<String>,
+    /// The map it began on (`personal_map::mark`), the only one it writes to, whichever shows.
+    #[serde(default)]
+    map: Option<Which>,
+}
+
+impl Draft {
+    /// The map an Update map run is about. Version 0.13.0 kept no word of it, and ran on the default branch's map whenever there was one.
+    fn on(&self) -> Which {
+        let root = Path::new(&self.project);
+        let teams = |update: &Update| crate::history::map_text(root, &update.tip).is_some();
+        let mark = (self.update.as_ref())
+            .and_then(|update| (update.map).or_else(|| teams(update).then_some(Which::Team)));
+        crate::personal_map::marked(root, mark)
+    }
 }
 
 impl Update {
-    fn new(tip: String, parts: Vec<ScopedPart>) -> Self {
+    fn new(tip: String, map: Option<Which>, parts: Vec<ScopedPart>) -> Self {
         Self {
+            map,
             tip,
             new: parts
                 .iter()
@@ -390,7 +415,7 @@ pub struct MapDraftView {
     pub loose: Vec<String>,
     /// Whether all groups are done or set aside, including the zone group.
     pub ready: bool,
-    /// Where Ready saves the map: `system-map.json` at the main checkout's root.
+    /// Where Ready saves the map: the Personal map's place in the repository's Git folder.
     pub path: String,
     /// What the draft's runs cost together, writers, reviewers, redrafts and retries, found by the draft's id on their records once
     /// they are dismissed; none while none recorded a cost.
@@ -527,14 +552,14 @@ impl Gh {
 /// Every project's Map draft and the runs that fill it.
 pub struct MapDrafts {
     pub law_drafts: Arc<crate::law_draft::LawDrafts>,
-    config: Config,
+    pub(crate) config: Config,
     runner: Weak<Runner>,
     /// Serialises the read, change and write of a Map draft, and of the map waiting on a draft PR.
     writing: Mutex<()>,
-    saved: Mutex<BTreeMap<String, MapDraftView>>,
-    checkout: Box<dyn CheckoutIo>,
+    pub(crate) saved: Mutex<BTreeMap<String, MapDraftView>>,
+    pub(crate) checkout: Box<dyn CheckoutIo>,
     /// One Open a draft PR at a time, held across its push, so the Map draft's lock is not.
-    opening: Mutex<()>,
+    pub(crate) opening: Mutex<()>,
     gh: Arc<Gh>,
     changed: Notice,
 }
@@ -588,7 +613,7 @@ impl MapDrafts {
         self.changed.set(changed);
     }
 
-    fn lock(&self) -> MutexGuard<'_, ()> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, ()> {
         self.writing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -599,7 +624,7 @@ impl MapDrafts {
     }
 
     /// The Map draft's file of the main checkout `main`: its path with each character but a letter or digit made `_`.
-    fn file(&self, main: &str) -> PathBuf {
+    pub(crate) fn file(&self, main: &str) -> PathBuf {
         self.config.store.join(format!("{}.json", file_name(main)))
     }
 
@@ -629,7 +654,7 @@ impl MapDrafts {
     }
 
     /// Whether `main` has a Map draft or an Update map run.
-    fn has_draft(&self, main: &str) -> bool {
+    pub(crate) fn has_draft(&self, main: &str) -> bool {
         self.has_first_draft(main) || self.update_file(main).exists()
     }
 
@@ -642,7 +667,7 @@ impl MapDrafts {
 
     /// The file of the map waiting on a draft PR of the main checkout `main`, beside its Map draft's: where the Map view reads it
     /// (`map::pending_file`).
-    fn pending(&self, main: &str) -> PathBuf {
+    pub(crate) fn pending(&self, main: &str) -> PathBuf {
         self.config
             .store
             .join(format!("{}.pending.json", file_name(main)))
@@ -663,17 +688,19 @@ impl MapDrafts {
         let _draft = self.lock();
         let _checkout = crate::map_edits::lock();
         let shown = crate::map::read_map(root);
-        let path = root.join(system_map::MAP_FILE);
-        if shown.from != Some(crate::map::ReadFrom::Checkout)
-            || shown.source.as_deref() != Some(source)
-            || path.is_symlink()
-        {
-            return Err("The checkout map changed. Open it again before starting over.".into());
-        }
+        let path = (shown.file)
+            .filter(|path| shown.source.as_deref() == Some(source) && !path.is_symlink())
+            .ok_or("Your map changed. Open it again before starting over.")?;
         if self.has_draft(&main) {
             return Err("Stop the current run first".into());
         }
-        crate::personal_map::set_aside(&crate::personal_map::backup_file(&self.file(&main)))?;
+        if crate::personal_map::backs_up(root, &path) {
+            // The backup may be of the map this one replaced.
+            let map = crate::map_edits::checkout_text(&path)?;
+            let backup = crate::personal_map::backup_file(&self.file(&main));
+            crate::personal_map::set_aside(&backup, &map)?;
+        }
+        crate::personal_map::keep_left(root, &path)?;
         fs::remove_file(path).map_err(|e| format!("Could not remove system-map.json: {e}"))?;
         self.saved
             .lock()
@@ -697,32 +724,38 @@ impl MapDrafts {
         let copy =
             crate::personal_map::read_backup(&file)?.ok_or("There is no backup to restore")?;
         crate::map::readable(&copy.map)?;
-        let path = root.join(system_map::MAP_FILE);
-        let ((), exclude_failed) = crate::personal_map::write_personal(root, |_| {
-            match write_checkout(&path, &copy.map, None, self.checkout.as_ref(), || Ok(()))? {
-                Accepted::Written { .. } => Ok(()),
-                _ => Err(HAS_MAP.into()),
-            }
-        })?;
+        let path = crate::personal_map::make_place(root)?;
+        match write_checkout(&path, &copy.map, None, self.checkout.as_ref(), || Ok(()))? {
+            Accepted::Written { .. } => {}
+            Accepted::Replace { .. } => return Err(HAS_MAP.into()),
+        }
         crate::personal_map::backup(&file, &copy.map)?;
-        Ok(Save::Saved { exclude_failed })
+        Ok(Save::Saved {
+            exclude_failed: false,
+        })
     }
 
-    pub fn track_map(&self, project: &str) -> Result<(), String> {
+    pub fn setup_agents(
+        &self,
+        project: &str,
+        ticked: crate::map_setup::Ticked,
+    ) -> Result<crate::map_setup::Setup, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let _checkout = crate::map_edits::lock();
-        crate::personal_map::track(Path::new(&main))
+        crate::map_setup::setup_agents(Path::new(&main), &self.config.install, ticked)
     }
 
-    pub fn setup_agents(&self, project: &str) -> Result<crate::map_setup::Setup, String> {
-        let main = studio_workbench::main_checkout(Path::new(project))?;
-        let _checkout = crate::map_edits::lock();
-        crate::map_setup::setup_agents(Path::new(&main), &self.config.install)
-    }
-
+    /// `map_setup`: what sharing the map would write. It writes nothing.
     pub fn setup(&self, project: &str) -> Result<crate::map_setup::Setup, String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;
-        crate::map_setup::setup(Path::new(&main), &self.config.install)
+        let root = Path::new(&main);
+        let mut found = crate::map_setup::setup(root, &self.config.install)?;
+        let shown = crate::map::read_map(root);
+        let on_disk = shown.from == Some(crate::map::ReadFrom::Checkout);
+        if shown.personal || on_disk && !crate::personal_map::tracked(root) {
+            found.pr_muted = self.pr_muted(&main, Instead::Share);
+        }
+        Ok(found)
     }
 
     /// `main`'s Map draft, or else its Update map run; none when neither reads.
@@ -789,11 +822,12 @@ impl MapDrafts {
         if self.has_draft(&main) {
             return Err("A Map draft is there already: let it finish or stop it first".into());
         }
-        if root.join(system_map::MAP_FILE).is_symlink()
+        if crate::personal_map::team_file(root).is_symlink()
             || crate::map::read_map(root).status != crate::map::Status::None
         {
             return Err(HAS_MAP.into());
         }
+        crate::personal_map::free_place(root)?;
         let skeleton = match skeleton {
             Some(skeleton) => skeleton,
             None => crate::map_scan::scan_of(root)?.map,
@@ -977,10 +1011,9 @@ impl MapDrafts {
             save: draft.save.clone(),
             ms_per_part: history.as_ref().and_then(|h| h.ms_per_part),
             loose,
-            path: Path::new(main)
-                .join(system_map::MAP_FILE)
-                .display()
-                .to_string(),
+            path: crate::personal_map::place(Path::new(main))
+                .map(|place| place.display().to_string())
+                .unwrap_or_default(),
             cost: costs
                 .zip(draft.batch.as_deref())
                 .and_then(|(costs, id)| costs.spent(Kind::FirstMap, main, id)),
@@ -1089,7 +1122,7 @@ impl MapDrafts {
             edits: BTreeMap::new(),
             settled: BTreeSet::new(),
             published: None,
-            update: Some(Update::new(scope.tip, scope.parts)),
+            update: Some(Update::new(scope.tip, scope.mark, scope.parts)),
         };
         self.begin(guard, &runner, &draft)
     }
@@ -1119,6 +1152,9 @@ impl MapDrafts {
         let edited = {
             let _guard = self.lock();
             let (draft, rewrite) = self.proposed(&main, part)?;
+            if draft.on() != crate::map_drift::whose(&main) {
+                return Err(OTHER_MAP.into());
+            }
             // SetText trims a field before putting it on the map.
             let kept_hash = rewrite
                 .text
@@ -1250,7 +1286,7 @@ impl MapDrafts {
         let costs = runner.costs();
         let estimate = (n > 0).then(|| costs.update_estimate(n, false)).flatten();
         Ok(UpdateScope {
-            prompt: update_prompt(&scope),
+            prompt: update_prompt(&main, &scope),
             parts: scope.parts,
             estimate,
             plan: costs.plan,
@@ -1304,11 +1340,13 @@ impl MapDrafts {
                 if draft.groups[at].asked.is_empty() {
                     self.redraft_round(&runner, &mut draft, at);
                 } else {
+                    let on = draft.on();
                     let group = &mut draft.groups[at];
                     if matches!(outcome.end, End::Done | End::Denied)
                         && !group.verdicts.is_empty()
                         && let Err(why) = crate::map_drift::record_verdicts(
                             main,
+                            on,
                             &draft.skeleton,
                             &group.verdicts,
                         )
@@ -1672,9 +1710,13 @@ impl MapDrafts {
             return;
         }
         let passes = map_review::still_true_passes(&group.asked, result);
-        if let Err(why) =
-            crate::map_drift::record_passes(&draft.project, &update.tip, &draft.skeleton, &passes)
-        {
+        if let Err(why) = crate::map_drift::record_passes_of(
+            &draft.project,
+            draft.on(),
+            &update.tip,
+            &draft.skeleton,
+            &passes,
+        ) {
             log::warn!(
                 "update map: the passes of {} were not recorded: {why}",
                 draft.project
@@ -1940,44 +1982,41 @@ impl MapDrafts {
         let mut view = self
             .read_view(main)
             .ok_or("The Map draft could not be read")?;
-        let path = Path::new(&view.path);
         let _checkout = crate::map_edits::lock();
         let appeared = APPEARED;
-        if path.is_symlink() || self.pending(main).exists() {
+        if crate::personal_map::team_file(root).is_symlink() || self.pending(main).exists() {
             return Err(appeared.into());
         }
         let read = crate::map::read_map(root);
-        let earlier = read.from == Some(crate::map::ReadFrom::Checkout);
-        let (map, exclude_failed) = if earlier {
-            draft.published.clone().ok_or(appeared)?
+        let earlier = read.file.is_some();
+        let (path, map, exclude_failed) = if let Some(path) = read.file {
+            let (map, exclude_failed) = draft.published.clone().ok_or(appeared)?;
+            (path, map, exclude_failed)
         } else {
             if read.status != crate::map::Status::None {
                 return Err(appeared.into());
             }
-            let map = accepted_map(root, &view.map, &[], false)?;
-            let ((), exclude_failed) =
-                crate::personal_map::write_personal(root, |exclude_failed| {
-                    let result = write_checkout(path, &map, None, self.checkout.as_ref(), || {
-                        // Record the synced bytes before the rename. On restart a matching checkout
-                        // can finish verification without overwriting a file that appeared meanwhile.
-                        draft.published = Some((map.clone(), exclude_failed));
-                        self.write(draft)
-                    });
-                    if matches!(result, Ok(Accepted::Written { .. })) {
-                        return Ok(());
-                    }
-                    draft.published = None;
-                    Err(if path.exists() || path.is_symlink() {
-                        appeared.to_owned()
-                    } else {
-                        result.err().unwrap_or_else(|| appeared.into())
-                    })
-                })?;
-            (map, exclude_failed)
+            let map = accepted_map(root, &view.map)?;
+            let path = crate::personal_map::make_place(root)?;
+            let result = write_checkout(&path, &map, None, self.checkout.as_ref(), || {
+                // Record the synced bytes before the rename. On restart a matching map
+                // can finish verification without overwriting a file that appeared meanwhile.
+                draft.published = Some((map.clone(), false));
+                self.write(draft)
+            });
+            if !matches!(result, Ok(Accepted::Written { .. })) {
+                draft.published = None;
+                return Err(if path.exists() || path.is_symlink() {
+                    appeared.to_owned()
+                } else {
+                    result.err().unwrap_or_else(|| appeared.into())
+                });
+            }
+            (path, map, false)
         };
         let differs =
             "The saved map read back differently, so it may not have reached the disk. Try again.";
-        match self.checkout.read(path) {
+        match self.checkout.read(&path) {
             Ok(back) if back == map.as_bytes() => {}
             // Not the bytes an earlier attempt wrote: the person may have edited them, so they are never overwritten.
             Ok(_) if earlier => return Err(appeared.into()),
@@ -1988,6 +2027,8 @@ impl MapDrafts {
             }
         }
         crate::personal_map::backup(&crate::personal_map::backup_file(&self.file(main)), &map)?;
+        // What an earlier map left goes, as for one taken in.
+        crate::map_drift::start_new(main, &map)?;
         crate::map_drift::record_build(main, build_marks(draft, &view))?;
         // Ready may finish with no page open. Publish both levels together,
         // only after the checkout is verified and before retiring the draft.
@@ -1999,6 +2040,7 @@ impl MapDrafts {
             })?;
         }
         view.map = map;
+        view.path = path.display().to_string();
         let mut saved = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
         if let Err(e) = fs::remove_file(self.file(main)) {
             log::warn!("first map: the saved draft of {main} was not deleted: {e}");
@@ -2030,13 +2072,13 @@ impl MapDrafts {
         view.ok_or("There is no Map draft".into())
     }
 
-    /// Opens the draft PR of `proposal` from the default branch as it is now, by Back a law's flow: First map's accepted map (the Map
-    /// draft's, or a closed PR's) as `check` passes it on that branch's files (`accepted_map`), refused once that branch has a map; or
+    /// Opens the draft PR of `proposal` from the default branch as it is now, by Back a law's flow: a repository's first map (a
+    /// Personal one to share, or a closed PR's) as `check` passes it on that branch's files (`shared_map`), refused once that branch has a map; or
     /// pending map edits made on that branch's map (`map_edits::replay`), refused while it has none. An `earlier` press that pushed and
     /// stopped short is recovered as Back a law recovers one (`back_a_law::earlier_pr`): the PR it opened is the one, with the map it
     /// pushed, else its branch is pushed anew. Before the push, `note` keeps this press's branch and map with what it opens from. Its
     /// answer: the PR, and the branch and map it pushed.
-    fn open_draft(
+    pub(crate) fn open_draft(
         &self,
         root: &Path,
         proposal: Proposal<'_>,
@@ -2133,7 +2175,7 @@ impl MapDrafts {
     }
 
     /// Keeps `pending` as `main`'s map waiting on a draft PR; else why not, naming the PR `opened` opened.
-    fn keep_pending(
+    pub(crate) fn keep_pending(
         &self,
         main: &str,
         pending: &PendingFile,
@@ -2238,14 +2280,20 @@ impl MapDrafts {
     }
 
     /// The map waiting on a draft PR of `main` once that PR closed unmerged; else why there is nothing to recover.
-    fn closed_pending(&self, main: &str) -> Result<PendingFile, String> {
-        let found = crate::map::read_pending(&self.pending(main))
+    pub(crate) fn closed_pending(&self, main: &str) -> Result<PendingFile, String> {
+        let mut found = crate::map::read_pending(&self.pending(main))
             .ok_or("There is no map waiting on a PR")?;
         if !found.closed {
             return Err(format!(
                 "The map's PR #{} is still open: plotkeeper shows its copy until the PR merges or closes",
                 found.number
             ));
+        }
+        // A map that does not read can still be discarded.
+        if let Ok(map) = crate::map::checkout_files(Path::new(main))
+            .and_then(|files| without_gone_setup(&found.map, &files))
+        {
+            found.map = map;
         }
         Ok(found)
     }
@@ -2258,13 +2306,23 @@ impl MapDrafts {
         let found = self.closed_pending(&main)?;
         let accepted = {
             let _checkout = crate::map_edits::lock();
-            write_checkout(
-                &Path::new(&main).join(system_map::MAP_FILE),
+            // plotkeeper wrote it, so it is no map to ask about.
+            crate::personal_map::answer(&main, found.map.as_bytes())?;
+            let mut revealed = None;
+            let accepted = write_checkout(
+                &crate::personal_map::team_file(Path::new(&main)),
                 &found.map,
                 replace,
                 &Disk,
-                || Ok(()),
-            )?
+                || {
+                    revealed = Some(crate::personal_map::unhide(Path::new(&main))?);
+                    Ok(())
+                },
+            )?;
+            if let Some(revealed) = revealed {
+                revealed.stays();
+            }
+            accepted
         };
         if matches!(accepted, Accepted::Replace { .. }) {
             return Ok(accepted);
@@ -2405,6 +2463,8 @@ impl MapDrafts {
 struct Scope {
     /// The shown map, version 2.
     map: String,
+    /// Which map that is (`personal_map::mark`).
+    mark: Option<Which>,
     /// The default branch's commit, or `HEAD` in a repository with no default branch: what the still-true check reads.
     tip: String,
     /// The new and drifted parts, in the map's order.
@@ -2418,6 +2478,7 @@ struct Scope {
 fn scope_of(root: &Path, main: &str) -> Result<Scope, String> {
     use crate::map::{ReadFrom, Status};
     let state = crate::map::read_shown(root);
+    let mark = crate::personal_map::mark(root, &state);
     let map = match (state.from, state.status, state.source) {
         (Some(ReadFrom::PendingPr), ..) => {
             return Err("The map waits on its draft PR: update it once the PR merges".into());
@@ -2466,14 +2527,19 @@ fn scope_of(root: &Path, main: &str) -> Result<Scope, String> {
         .collect();
     Ok(Scope {
         map,
+        mark,
         tip,
         parts,
         drifted,
     })
 }
 
-/// Update map's copy-prompt for the person's own agent, scoped to `scope`'s parts.
-fn update_prompt(scope: &Scope) -> String {
+/// Update map's copy-prompt for the person's own agent, scoped to `scope`'s parts of the map of the main checkout `main`. A Personal
+/// map's names the copy an agent may write (`map_import.rs`). That copy is in the main checkout alone, so the prompt gives its path: an
+/// agent can be at work in a linked worktree.
+fn update_prompt(main: &str, scope: &Scope) -> String {
+    let copy = crate::map_import::FILE;
+    let personal = scope.mark == Some(Which::Mine);
     let named = |include: fn(&ScopedPart) -> bool| {
         (scope.parts.iter())
             .filter(|part| include(part))
@@ -2484,8 +2550,14 @@ fn update_prompt(scope: &Scope) -> String {
     let new = named(|part| part.new);
     let unverified = named(|part| part.not_verified);
     let drifted = named(|part| !part.new && !part.not_verified);
-    let mut prompt =
-        "Update system-map.json, this repository's system map, in its main checkout. ".to_string();
+    let mut prompt = if personal {
+        format!(
+            "Update `{copy}`, the copy of this repository's system map that plotkeeper put in its main checkout, `{main}`. Work in that folder, \
+also when your session is in a linked worktree: every path here starts there. "
+        )
+    } else {
+        "Update system-map.json, this repository's system map, in its main checkout. ".to_string()
+    };
     if !new.is_empty() {
         // Writing to a `String` cannot fail.
         write!(
@@ -2506,16 +2578,28 @@ check that its name, caption, purpose and held items are still true; rewrite onl
         )
         .ok();
     }
-    prompt += "Change no other part, and keep every id, path, zone, link and law. Then run `plotkeeper map check`, or \
-`npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes. If neither can run in your \
-sandbox, say so and ask the user to run it. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
+    let (map, instead) = if personal {
+        (format!(" --map {copy}"), "to the user")
+    } else {
+        (String::new(), "in the PR")
+    };
+    write!(
+        prompt,
+        "Change no other part, and keep every id, path, zone, link and law. Then run `plotkeeper map check{map}`, or \
+`npx -y --fetch-retries=0 plotkeeper map check{map}` if plotkeeper is not installed, and fix what it reports until it passes. If neither can run in your \
+sandbox, say so and ask the user to run it. Never remove or loosen a law, or add a link, only to make it pass: say so {instead} instead."
+    )
+    .ok();
+    if personal {
+        prompt += " plotkeeper takes the map in by itself once your turn ends, and removes the folder it is in.";
+    }
     prompt
 }
 
 /// Why a `system-map.json` in `project`'s main checkout keeps Open a draft PR from opening; none when there is none.
 fn checkout_file(project: &str) -> Option<String> {
     let main = studio_workbench::main_checkout(Path::new(project)).ok()?;
-    let path = Path::new(&main).join(system_map::MAP_FILE);
+    let path = crate::personal_map::team_file(Path::new(&main));
     fs::symlink_metadata(&path).ok()?;
     let problem = match fs::read_to_string(&path) {
         Ok(text) => match crate::map::readable(&text) {
@@ -2965,40 +3049,68 @@ fn map_with(skeleton: &str, text: &BTreeMap<String, PartText>) -> String {
     map.to_string()
 }
 
-/// Recompute import links over the latest edits and leave laws and flows empty.
-/// Ready needs a readable map. A reopened PR still needs a clean check over the files it will propose.
-fn accepted_map(
-    root: &Path,
-    map: &str,
-    setup: &[crate::map_setup::Planned],
-    require_clean: bool,
-) -> Result<String, String> {
+/// Recompute import links over the latest edits and leave laws and flows empty. Ready needs a readable map.
+fn accepted_map(root: &Path, map: &str) -> Result<String, String> {
     let mut map: Value =
         serde_json::from_str(map).map_err(|e| format!("The Map draft does not read: {e}"))?;
     map["links"] = Value::Array(Vec::new());
     map["laws"] = Value::Array(Vec::new());
     map["flows"] = Value::Array(Vec::new());
-    let mut ignored = ignored_of(&map);
+    map["ignored"] = ignored_of(&map).into();
     // An unreadable exclude file can also break ls-files --others. The tracked files still give the build its links.
-    let mut files = match crate::map::checkout_files(root) {
-        Err(_) if !require_clean => system_map::tracked_files(root)?,
-        files => files?,
-    };
-    for planned in setup {
-        if !ignored.contains(&planned.file) {
-            ignored.push(planned.file.clone());
-        }
-        files.push(planned.file.clone());
-    }
-    map["ignored"] = ignored.into();
-    let report = system_map::check_text(root, files.clone(), &map.to_string());
+    let files = crate::map::checkout_files(root).or_else(|_| system_map::tracked_files(root))?;
+    let report = system_map::check_text(root, files, &map.to_string());
     map["links"] = crate::map_scan::import_links(&report, &map);
     let text = ordered(&map)?;
-    if !require_clean {
-        crate::map::readable(&text)?;
+    crate::map::readable(&text)?;
+    Ok(text)
+}
+
+/// The map `text` with no setup file in its `ignored` that is not in `files`: a draft PR put the ones it wrote there, and the check
+/// refuses one that is gone with a closed PR. As it is when there is none.
+fn without_gone_setup(text: &str, files: &[String]) -> Result<String, String> {
+    let mut map: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let mut ignored = ignored_of(&map);
+    let before = ignored.len();
+    ignored
+        .retain(|path| !crate::map_setup::FILES.contains(&path.as_str()) || files.contains(path));
+    if ignored.len() == before {
+        return Ok(text.into());
+    }
+    map["ignored"] = ignored.into();
+    ordered(&map)
+}
+
+/// The map `text` as a draft PR adds it to the files of the default branch in `root`, beside the files `setup` writes: as it is when it
+/// passes its check there, else with its import links computed again over those files. Its laws, flows and other links stay.
+fn shared_map(
+    root: &Path,
+    text: &str,
+    setup: &[crate::map_setup::Planned],
+) -> Result<String, String> {
+    let setup: Vec<String> = setup.iter().map(|planned| planned.file.clone()).collect();
+    let mut files = crate::map::checkout_files(root)?;
+    files.extend(setup.iter().cloned());
+    let mut text = without_gone_setup(&crate::map::readable(text)?, &files)?;
+    let mut map: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let loose = crate::map_scan::loose_of(&map, &setup);
+    if !loose.is_empty() {
+        let mut ignored = ignored_of(&map);
+        ignored.extend(loose);
+        map["ignored"] = ignored.into();
+        text = ordered(&map)?;
+    }
+    let check = |text: &str| system_map::check_text(root, files.clone(), text).problems;
+    if check(&text).is_empty() {
         return Ok(text);
     }
-    let problems = system_map::check_text(root, files, &text).problems;
+    let parts: Vec<String> = parts_of(&map)
+        .map(|part| str_of(part, "id").into())
+        .collect();
+    let touched = parts.iter().map(String::as_str).collect();
+    crate::map_edits::relink(root, &mut map, files.clone(), &touched);
+    let text = ordered(&map)?;
+    let problems = check(&text);
     if problems.is_empty() {
         return Ok(text);
     }
@@ -3085,8 +3197,8 @@ fn file_name(main: &str) -> String {
 }
 
 /// What Open a draft PR proposes (`MapDrafts::open_draft`).
-enum Proposal<'a> {
-    /// First map's accepted map, with the setup files the boxes tick.
+pub(crate) enum Proposal<'a> {
+    /// A repository's first map: a Personal one to share, or the one of a closed PR. With the setup files the boxes tick.
     First {
         map: &'a str,
         setup: crate::map_setup::Ticked,
@@ -3105,12 +3217,11 @@ impl Proposal<'_> {
                     .unwrap_or_default();
                 (
                     "Add the system map",
-                    "Drafted by plotkeeper's First map and accepted.",
+                    "Shared from plotkeeper.",
                     format!(
-                        "Adds `system-map.json`, this repository's first system map: its {parts} parts, drafted by plotkeeper's First map and \
-                     accepted in plotkeeper, with the imports its readers found as links. It passes `system-map check`.\n\n\
+                        "Adds `system-map.json`, this repository's first system map, with {parts} parts. It passes `system-map check`.\n\n\
                      Until this PR merges, plotkeeper shows the map from its own copy; once it merges, the map on the default branch takes over.\n\n\
-                     Opened as a draft by plotkeeper's First map.\n"
+                     Opened as a draft by plotkeeper.\n"
                     ),
                 )
             }
@@ -3142,7 +3253,7 @@ impl Proposal<'_> {
             Proposal::First { map, setup } => {
                 // The setup files as the default branch has them, the ones the boxes ticked write.
                 let planned = crate::map_setup::planned(work, install, setup)?;
-                let text = accepted_map(work, map, &planned, true)?;
+                let text = shared_map(work, map, &planned)?;
                 crate::map_setup::write(work, &planned)?;
                 let files: Vec<String> = planned.into_iter().map(|one| one.file).collect();
                 (text, files, Vec::new())
@@ -3164,7 +3275,7 @@ impl Proposal<'_> {
 }
 
 /// The map waiting on the draft PR `opened`, which pushed `opening`.
-fn waiting(opened: &OpenedPr, opening: Opening) -> PendingFile {
+pub(crate) fn waiting(opened: &OpenedPr, opening: Opening) -> PendingFile {
     PendingFile {
         number: opened.number,
         branch: opening.branch,
@@ -3294,6 +3405,7 @@ fn write_checkout(
     }
     // A rename: what is at the path is replaced, never written through.
     let temp = temp()?;
+    before_publish()?;
     temp.persist(path)
         .map_err(|e| format!("system-map.json could not be written: {}", e.error))?;
     Ok(written())

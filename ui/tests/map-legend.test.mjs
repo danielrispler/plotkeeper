@@ -48,6 +48,7 @@ test("the legend says the agents' marks first, then what only its map draws", ()
     ["the live map", "live", liveOf(), [], true, [...agents, ...laws, mist, thick]],
     ["a personal map with nothing misted", "live", liveOf({ state: { personal: true, fog: {} } }), [], true, [...agents, ...laws]],
     ["a personal map with a misted part", "live", liveOf({ state: { personal: true, fog: { app: {} } } }), [], true, [...agents, ...laws, mist]],
+    ["a team's map beside a Personal one, which gets thin mist only", "live", liveOf({ state: { personal: false, other_map: "mine", fog: {} } }), [], true, [...agents, ...laws, mist]],
     ["a past commit, where no agent stands", "live", liveOf({ scrub: {} }), [], false, [...laws, mist, thick]],
     ["the free map", "scan", null, [], true, agents],
     ["the free map with a language it draws no links for", "scan", null, ["Ruby", "HTML"], true, [...agents, "Ruby: parts only, no links yet."]],

@@ -182,3 +182,16 @@ refs were looked up; then, gzipped, a list of the session's copies, here the one
 `deletion-v1-2/` holds one that waits for its git refs alone (#1541), also at version 1: its step is `data`, its project is empty, its
 one repository has the two refs of a turn, and the list of copies is empty. The build before #1541 reads it too, with the same
 fields. `server/tests/erase.rs` loads it.
+
+`law-draft-v1/` holds `law-draft.json`, a project's Law draft (`law-drafts/<project>.json`) as written once each fill and law keeps the map it was
+drafted on (`map`, and `drafted` on a law; spec #1713): a fill of the team's map and a failed one of the Personal map, a law of each and one
+with no map, and a Keep whose pull request did not open. `server/tests/law_draft.rs` loads it; an older build's file, which that suite makes by
+taking the two fields away, reads with none.
+
+`map-update-v1/` holds `update.json`, an unfinished Update map run (`first-map/<project>.update.json`) as written once it keeps the map it began
+on (`map` in `update`, spec #1713): a check, a rewrite and a new part's text, both waiting to be kept. `server/tests/map_draft.rs` loads it, and
+an older build's, with no `map`.
+
+`map-shown-v1/` holds `shown.json`, what is kept about a project's two maps (`first-map/<project>.shown.json`, spec #1713), every field set:
+the one that shows, that it moved, the answers, a sharing under way, what the agent's copy is compared with, and the hidden map Start over left at the root.
+`server/tests/personal_map.rs` loads it.

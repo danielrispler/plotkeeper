@@ -511,12 +511,12 @@ const mapAgentTop = (lined = false): Fixture => {
       const same = (when) => { if (seen() !== found) log("snap:fail " + when + " left the view at " + seen() + ", not " + found); };
       document.getElementById("map-more").click();
       await wait(80);
-      document.getElementById("keep-current-button").click();
+      document.getElementById("map-share").click();
       await wait(300);
-      if (!document.getElementById("map-keep").offsetHeight) log("snap:fail Set up your agents did not open");
-      [...document.querySelectorAll("#map-keep button")].find((one) => one.textContent === "Close").click();
+      if (!document.getElementById("share-dialog").matches(":modal")) log("snap:fail Share did not open");
+      document.getElementById("share-cancel").click();
       await wait(300);
-      same("Set up your agents");
+      same("the share dialog");
       plateOf("d1").click();
       await wait(300);
       await fit();

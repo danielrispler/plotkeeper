@@ -443,8 +443,13 @@ impl Bench {
             .collect()
     }
 
-    /// `system-map.json` in the main checkout, where Ready saves.
+    /// The Personal map in the repository's Git folder, where Ready saves.
     fn map_file(&self) -> PathBuf {
+        Path::new(&self.main()).join(".git/plotkeeper/system-map.json")
+    }
+
+    /// `system-map.json` in the main checkout, which a team commits.
+    fn root_map(&self) -> PathBuf {
         Path::new(&self.main()).join("system-map.json")
     }
 
@@ -708,10 +713,8 @@ fn the_zone_run_writes_each_zones_text_from_its_parts_once_every_writer_lands_an
             "flows"
         ]
     );
-    assert_eq!(
-        system_map::check(Path::new(&bench.main())).problems,
-        Vec::<String>::new()
-    );
+    let shown = studio_server::map::read_shown(Path::new(&bench.main()));
+    assert_eq!(shown.problems, Vec::<String>::new());
 }
 
 /// The skeleton with no zone: one writer group of its three parts, and no zone group.
@@ -1747,11 +1750,6 @@ fn stop_before_the_first_group_returns_to_the_scan_with_its_choices() {
     assert!(!bench.file().exists());
     assert!(!bench.map_file().exists());
     assert!(!bench.file().with_extension("backup.json").exists());
-    assert!(
-        !bench
-            .checkout(".git/info/exclude")
-            .contains("/system-map.json")
-    );
     assert_eq!(
         map_scan(&bench.runner, &bench.drafts, bench.project())
             .unwrap()
@@ -2105,13 +2103,7 @@ fn stop_racing_a_writer_end_publishes_the_landed_text_once() {
         }
         let copy: serde_json::Value = serde_json::from_slice(&fs::read(backup).unwrap()).unwrap();
         assert_eq!(copy["map"], live);
-        assert_eq!(
-            bench
-                .checkout(".git/info/exclude")
-                .matches("/system-map.json")
-                .count(),
-            1
-        );
+        assert!(!bench.root_map().exists());
         assert!(!bench.file().exists());
     }
 }
@@ -2633,9 +2625,8 @@ fn ready_saves_a_personal_map_with_import_links_and_no_setup_or_law_draft() {
             .unwrap();
     assert_eq!(backup["map"], fs::read_to_string(&path).unwrap());
     assert!(backup["at"].as_u64().unwrap() > 0);
-    assert!(bench.checkout(".git/info/exclude").ends_with(
-        "# plotkeeper: Personal map (Track with Git removes these two lines)\n/system-map.json\n"
-    ));
+    assert!(!bench.checkout(".git/info/exclude").contains("system-map"));
+    assert!(!bench.root_map().exists());
     assert!(
         bench
             .drafts
@@ -2684,9 +2675,8 @@ fn ready_saves_a_personal_map_with_import_links_and_no_setup_or_law_draft() {
     assert_eq!(map["laws"], serde_json::json!([]));
     assert_eq!(map["flows"], serde_json::json!([]));
     assert_eq!(map["ignored"], serde_json::json!(["vendor/"]));
-    let report = system_map::check(Path::new(&bench.main()));
-    assert_eq!(report.problems, Vec::<String>::new());
-    // It is left uncommitted, for the person to commit.
+    let shown = studio_server::map::read_shown(Path::new(&bench.main()));
+    assert_eq!(shown.problems, Vec::<String>::new());
     assert_eq!(
         git(Path::new(&bench.main()), &["status", "--porcelain"]),
         ""
@@ -2761,6 +2751,7 @@ fn loose_files_show_as_problems_after_ready() {
 #[test]
 fn existing_maps_refuse_the_build_and_maps_that_appear_win() {
     for case in [
+        "personal",
         "checkout",
         "unreadable",
         "symlink",
@@ -2774,9 +2765,17 @@ fn existing_maps_refuse_the_build_and_maps_that_appear_win() {
                 bench.hold("reviewer-zones");
                 bench.begin_build();
             }
-            let path = bench.map_file();
+            let path = if case == "personal" {
+                bench.map_file()
+            } else {
+                bench.root_map()
+            };
             let outside = bench.root().join("outside");
             match case {
+                "personal" => {
+                    fs::create_dir(path.parent().unwrap()).unwrap();
+                    fs::write(&path, SKELETON).unwrap();
+                }
                 "checkout" => fs::write(&path, SKELETON).unwrap(),
                 "unreadable" => fs::write(&path, "broken").unwrap(),
                 "symlink" | "dangling" => {
@@ -2993,8 +2992,8 @@ fn a_merged_first_map_starts_no_law_draft() {
     )
     .unwrap();
     for fetched in [false, true, true] {
-        if fetched && !bench.map_file().exists() {
-            fs::write(bench.map_file(), map.to_string()).unwrap();
+        if fetched && !bench.root_map().exists() {
+            fs::write(bench.root_map(), map.to_string()).unwrap();
             git(&bench.work, &["add", "system-map.json"]);
             git(&bench.work, &["commit", "-qm", "Merge First map"]);
             git(&bench.work, &["push", "-q", "origin", "trunk"]);
@@ -3021,8 +3020,8 @@ fn a_merged_first_map_starts_no_law_draft() {
 #[test]
 fn an_unreadable_system_map_json_is_replaced_only_on_a_yes_to_the_file_as_it_was_asked_about() {
     let (bench, _) = closed_bench();
-    let path = bench.map_file().display().to_string();
-    fs::write(bench.map_file(), "{ \"parts\": 1").unwrap();
+    let path = bench.root_map().display().to_string();
+    fs::write(bench.root_map(), "{ \"parts\": 1").unwrap();
     // Write asks first, naming the file's first problem as the Map view says it.
     let asked = bench.drafts.pending_write(&bench.project(), None).unwrap();
     let Accepted::Replace {
@@ -3050,7 +3049,7 @@ fn an_unreadable_system_map_json_is_replaced_only_on_a_yes_to_the_file_as_it_was
         "{stale:?}"
     );
     // The file changed between the question and the yes: it is asked about again.
-    fs::write(bench.map_file(), "not a map").unwrap();
+    fs::write(bench.root_map(), "not a map").unwrap();
     let changed = bench
         .drafts
         .pending_write(&bench.project(), Some(&seen))
@@ -3079,7 +3078,7 @@ fn from_a_closed_pr_write_open_a_draft_pr_and_discard_each_work() {
     let (bench, _) = closed_bench();
     let map = bench.pending_json()["map"].as_str().unwrap().to_string();
     let written = bench.drafts.pending_write(&bench.project(), None).unwrap();
-    let path = bench.map_file().display().to_string();
+    let path = bench.root_map().display().to_string();
     assert_eq!(written, Accepted::Written { path: path.clone() });
     assert_eq!(fs::read_to_string(&path).unwrap(), map);
     assert!(!bench.pending().exists());
@@ -3088,6 +3087,9 @@ fn from_a_closed_pr_write_open_a_draft_pr_and_discard_each_work() {
         git(Path::new(&bench.main()), &["status", "--porcelain"]),
         "?? system-map.json"
     );
+    // plotkeeper wrote it, so it is no map found there to ask about.
+    let shown = studio_server::map::read_shown(Path::new(&bench.main()));
+    assert_eq!(shown.root_map, None);
 
     // Open a draft PR opens a new one on a new branch, and the map waits on it; the checkout stays as it was.
     let (bench, origin) = closed_bench();
@@ -3144,7 +3146,7 @@ fn a_map_whose_pr_is_still_open_is_not_written_reopened_or_discarded() {
         assert!(why.contains("PR #12 is still open"), "{why}");
     }
     assert_eq!(fs::read(bench.pending()).unwrap(), before);
-    assert!(!bench.map_file().exists());
+    assert!(!bench.root_map().exists());
 }
 
 /// The line Finish's agent box appends, which the Keep it current card shows.
@@ -3187,44 +3189,44 @@ impl Bench {
 fn setup_adds_the_line_to_claude_md_when_claude_code_is_wired_or_claude_md_exists_else_to_agents_md_reading_only_installs_record()
  {
     /// A case: its name, the agent files the checkout holds and their texts, whether install's record says Claude Code is wired,
-    /// and the file chosen, whether it exists and whether the line is there.
+    /// and the file chosen and whether the line is there.
     type Case = (
         &'static str,
         &'static [(&'static str, &'static str)],
         bool,
-        (&'static str, bool, bool),
+        (&'static str, bool),
     );
     let cases: [Case; 7] = [
         (
             "CLAUDE.md only",
             &[("CLAUDE.md", "# Rules\n")],
             false,
-            ("CLAUDE.md", true, false),
+            ("CLAUDE.md", false),
         ),
         (
             "AGENTS.md only",
             &[("AGENTS.md", "# Rules\n")],
             false,
-            ("AGENTS.md", true, false),
+            ("AGENTS.md", false),
         ),
         (
             "both",
             &[("CLAUDE.md", "# Claude\n"), ("AGENTS.md", "# Agents\n")],
             false,
-            ("CLAUDE.md", true, false),
+            ("CLAUDE.md", false),
         ),
-        ("neither", &[], false, ("AGENTS.md", false, false)),
+        ("neither", &[], false, ("AGENTS.md", false)),
         (
             "neither, with Claude Code wired",
             &[],
             true,
-            ("CLAUDE.md", false, false),
+            ("CLAUDE.md", false),
         ),
         (
             "Claude Code wired",
             &[("AGENTS.md", "# Rules\n")],
             true,
-            ("CLAUDE.md", false, false),
+            ("CLAUDE.md", false),
         ),
         (
             "the line there already",
@@ -3233,10 +3235,10 @@ fn setup_adds_the_line_to_claude_md_when_claude_code_is_wired_or_claude_md_exist
                 "# Rules\nRun `npx -y plotkeeper map check` before you hand off.\n",
             )],
             false,
-            ("AGENTS.md", true, true),
+            ("AGENTS.md", true),
         ),
     ];
-    for (name, files, wired, (file, exists, present)) in cases {
+    for (name, files, wired, (file, present)) in cases {
         let bench = bench();
         // Claude Code's own settings name plotkeeper's plugin: plotkeeper never reads them, so they change nothing.
         let home = std::env::home_dir().unwrap();
@@ -3253,17 +3255,13 @@ fn setup_adds_the_line_to_claude_md_when_claude_code_is_wired_or_claude_md_exist
         }
         let setup = bench.drafts.setup(&bench.project()).unwrap();
         assert_eq!(
-            (
-                setup.agent.file.as_str(),
-                setup.agent.exists,
-                setup.agent.present
-            ),
-            (file, exists, present),
+            (setup.agent.file.as_str(), setup.agent.present),
+            (file, present),
             "{name}"
         );
         assert_eq!(setup.agent.preview.trim(), AGENT_LINE, "{name}");
         // No origin, so no GitHub and no CI box.
-        assert_eq!((setup.github, setup.ci.is_none()), (false, true), "{name}");
+        assert!(setup.ci.is_none(), "{name}");
     }
 }
 
@@ -3345,7 +3343,7 @@ fn commit_map_commits_only_the_map_and_its_setup_files_with_the_persons_identity
 
     // An edit of the committed map: its changes are committed alone, as an update.
     let map = bench.checkout("system-map.json").replace("A part", "Alpha");
-    fs::write(bench.map_file(), map).unwrap();
+    fs::write(bench.root_map(), map).unwrap();
     let edited = MapGit {
         in_head: true,
         changed: true,
@@ -3383,7 +3381,7 @@ fn commit_map_commits_only_the_map_and_its_setup_files_with_the_persons_identity
     let map = bench
         .checkout("system-map.json")
         .replace("Alpha", "Alpha again");
-    fs::write(bench.map_file(), map).unwrap();
+    fs::write(bench.root_map(), map).unwrap();
     assert_eq!(map_setup::commit(&project).unwrap(), clean);
 }
 
@@ -4118,14 +4116,208 @@ fn update_map_rechecks_flagged_text_it_cannot_rewrite_without_starting_a_writer(
 }
 
 #[test]
+fn a_part_of_a_first_map_drifts_once_its_file_changes_and_update_maps_keep_clears_it() {
+    let bench = bench();
+    let change = |file: &str| {
+        write(&bench.work, file, "export const x = 2;\n");
+        git(&bench.work, &["commit", "-qam", file]);
+    };
+    bench.ready();
+    change("c/z.ts");
+    assert_eq!(drifted_now(&bench), ["c"]);
+    // A new First map writes every text anew, so what changed before it drifts nothing.
+    let shown = fs::read_to_string(bench.map_file()).unwrap();
+    bench.drafts.start_over(&bench.project(), &shown).unwrap();
+    bench.ready();
+    assert_eq!(drifted_now(&bench), Vec::<String>::new());
+
+    change("b/y.ts");
+    assert_eq!(drifted_now(&bench), ["b"]);
+    let scope = bench.drafts.update_scope(&bench.project(), || true);
+    assert_eq!(scoped(&scope.unwrap()), [("b".into(), false, 1)]);
+    bench.answer(
+        "check-b",
+        &still_true(&[
+            ("part:b/purpose", "contradicted"),
+            ("part:b/caption", "supported"),
+        ]),
+    );
+    let mut rewritten = wrote(&["b"]);
+    rewritten["parts"]["b"]["purpose"] = "b does its job, again.".into();
+    bench.answer("redraft-b", &rewritten);
+    bench.answer("reviewer-b", &judged(&[("b", "supported")]));
+    bench.drafts.update_start(&bench.project()).unwrap();
+    bench.until(|view| view.ready && view.proposals.len() == 1);
+    assert_eq!(drifted_now(&bench), ["b"]);
+    bench.drafts.update_keep(&bench.project(), "b").unwrap();
+    assert_eq!(drifted_now(&bench), Vec::<String>::new());
+    assert!(!bench.root_map().exists());
+}
+
+/// A project can show its team's map while Update map's run on the Personal one goes on: what the run finds stays with its own map.
+#[test]
+fn an_update_map_run_writes_only_to_the_map_it_began_on() {
+    use studio_server::personal_map::{Which, map_show};
+    // Whether version 0.13.0 began the run: it showed the default branch's map and kept no word of which.
+    for (on, older) in [
+        (Which::Mine, false),
+        (Which::Team, false),
+        (Which::Team, true),
+    ] {
+        let other = if on == Which::Mine {
+            Which::Team
+        } else {
+            Which::Mine
+        };
+        let bench = bench();
+        bench.ready();
+        // The team's map has the same parts.
+        fs::copy(bench.map_file(), bench.root_map()).unwrap();
+        write(&bench.work, "b/y.ts", "export const x = 2;\n");
+        write(&bench.work, "c/z.ts", "export const x = 2;\n");
+        git(&bench.work, &["add", "system-map.json"]);
+        git(&bench.work, &["commit", "-qm", "map"]);
+        git(&bench.work, &["commit", "-qam", "code"]);
+        let show = |which| map_show(&bench.project(), which).unwrap();
+        let drifted = |which| {
+            show(which);
+            drifted_now(&bench)
+        };
+        assert_eq!(drifted(other), ["b", "c"], "{on:?}");
+        assert_eq!(drifted(on), ["b", "c"], "{on:?}");
+        bench.answer(
+            "check-b",
+            &still_true(&[
+                ("part:b/purpose", "contradicted"),
+                ("part:b/caption", "supported"),
+                ("part:c/purpose", "supported"),
+                ("part:c/caption", "supported"),
+            ]),
+        );
+        let mut rewritten = wrote(&["b"]);
+        rewritten["parts"]["b"]["purpose"] = "b does its job, again.".into();
+        bench.answer("redraft-b", &rewritten);
+        bench.answer("reviewer-b", &judged(&[("b", "supported")]));
+        bench.hold("check-b");
+        bench.drafts.update_start(&bench.project()).unwrap();
+        if older {
+            let file = bench.file().with_extension("update.json");
+            let mut run: serde_json::Value =
+                serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            run["update"]
+                .as_object_mut()
+                .unwrap()
+                .remove("map")
+                .unwrap();
+            fs::write(file, run.to_string()).unwrap();
+        }
+        show(other);
+        bench.release("check-b");
+        bench.until(|view| view.ready && view.proposals.len() == 1);
+
+        assert_eq!(drifted_now(&bench), ["b", "c"], "{on:?}: the other map");
+        let refused = bench.drafts.update_keep(&bench.project(), "b");
+        let refused = refused.unwrap_err();
+        assert!(refused.contains("for the other map"), "{on:?}: {refused}");
+        assert_eq!(drifted(on), ["b"], "{on:?}");
+        let edited = bench.drafts.update_keep(&bench.project(), "b").unwrap();
+        assert!(edited.map.contains("b does its job, again."), "{on:?}");
+        assert_eq!(drifted_now(&bench), Vec::<String>::new(), "{on:?}");
+        assert_eq!(drifted(other), ["b", "c"], "{on:?}");
+        let text = studio_server::map::read_shown(&bench.work).source.unwrap();
+        assert!(!text.contains("again."), "{on:?}: the other map's text");
+    }
+}
+
+#[test]
+fn the_frozen_update_map_run_reads_and_stays_on_its_map() {
+    use studio_server::personal_map::{Which, map_show};
+    let bench = bench();
+    bench.ready();
+    fs::copy(bench.map_file(), bench.root_map()).unwrap();
+    git(&bench.work, &["add", "system-map.json"]);
+    git(&bench.work, &["commit", "-qm", "map"]);
+    let frozen =
+        include_str!("../../understanding/tests/fixtures/stored/map-update-v1/update.json");
+    let mut run: serde_json::Value = serde_json::from_str(frozen).unwrap();
+    run["project"] = bench.project().into();
+    let file = bench.file().with_extension("update.json");
+    fs::write(&file, run.to_string()).unwrap();
+    // Its rewrite waits to be kept, on the team's map, while the Personal one shows.
+    let refused = bench.drafts.update_keep(&bench.project(), "b");
+    let refused = refused.unwrap_err();
+    assert!(refused.contains("for the other map"), "{refused}");
+    // Written again, it keeps every other field as it was.
+    map_show(&bench.project(), Which::Team).unwrap();
+    bench.drafts.update_undo(&bench.project(), "b").unwrap();
+    run["update"]["resolved"] = serde_json::json!(["a", "b"]);
+    let now: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(now, run);
+}
+
+#[test]
+fn a_map_changes_no_place_while_a_first_map_or_an_update_map_is_not_finished() {
+    use studio_server::{map_setup::Ticked, map_share::RootAnswer};
+    let bench = bench();
+    let project = bench.project();
+    let refused = |moved: Result<(), String>| {
+        let why = moved.unwrap_err();
+        assert!(why.contains("is not finished here"), "{why}");
+    };
+    // A First map is being written, and an agent wrote a map at the root.
+    bench.hold("writer-a");
+    bench.begin_build();
+    fs::write(bench.root_map(), MAPPED).unwrap();
+    refused(bench.drafts.root_answer(&project, RootAnswer::Take));
+    refused(bench.drafts.share(&project, Ticked::default()));
+    assert_eq!(fs::read_to_string(bench.root_map()).unwrap(), MAPPED);
+    fs::remove_file(bench.root_map()).unwrap();
+    bench.release("writer-a");
+    bench.until(|view| view.ready);
+
+    // An Update map run is on the Personal map, then its text waits to be kept.
+    write(&bench.work, "d/new.ts", "export const value = 1;");
+    studio_server::map_edits::map_edit(
+        project.clone(),
+        studio_server::map_scan::Edit::Home {
+            files: vec!["d/new.ts".into()],
+            part: None,
+        },
+    )
+    .unwrap();
+    bench.answer("writer-d", &wrote(&["d"]));
+    bench.answer("reviewer-d", &judged(&[("d", "supported")]));
+    bench.hold("writer-d");
+    bench.drafts.update_start(&project).unwrap();
+    let map = fs::read_to_string(bench.map_file()).unwrap();
+    for ended in [false, true] {
+        if ended {
+            bench.release("writer-d");
+            bench.until(|view| view.ready);
+        }
+        refused(bench.drafts.share(&project, Ticked::default()));
+        let by_pr = bench.drafts.share_pr(&project, Ticked::default());
+        refused(by_pr.map(drop));
+        refused(bench.drafts.unshare(&project));
+        assert_eq!(fs::read_to_string(bench.map_file()).unwrap(), map);
+        assert!(!bench.root_map().exists());
+    }
+    bench.drafts.update_keep(&project, "d").unwrap();
+    bench.drafts.share(&project, Ticked::default()).unwrap();
+    let shared = fs::read_to_string(bench.root_map()).unwrap();
+    assert!(shared.contains("d does its job."));
+}
+
+#[test]
 fn light_edits_undo_and_update_keep_refresh_the_checkout_backup() {
     let b = bench();
     b.ready();
+    let saved = || fs::read_to_string(b.map_file()).unwrap();
     let check = || {
         let backup: serde_json::Value =
             serde_json::from_slice(&fs::read(b.file().with_extension("backup.json")).unwrap())
                 .unwrap();
-        assert_eq!(backup["map"], b.checkout("system-map.json"));
+        assert_eq!(backup["map"], saved());
     };
     write(&b.work, "d/new.ts", "export const value = 1;");
     let place = || {
@@ -4148,6 +4340,7 @@ fn light_edits_undo_and_update_keep_refresh_the_checkout_backup() {
     b.drafts.update_start(&b.project()).unwrap();
     b.until(|v| v.ready);
     b.drafts.update_keep(&b.project(), "d").unwrap();
-    assert!(b.checkout("system-map.json").contains("d does its job."));
+    assert!(saved().contains("d does its job."));
     check();
+    assert!(!b.root_map().exists());
 }

@@ -445,7 +445,11 @@ pub fn part_history(
     // system-map.json was absent there. Carry each version back to the
     // commit that changed the file, even across a batch boundary.
     let map = Rc::new(system_map::parse_lenient(&today)?);
+    // A Personal map places every commit itself: the maps of the commits are the team's, of other parts.
     let read = |commit: &str| {
+        if state.personal {
+            return None;
+        }
         if state.commit.as_deref() == Some(commit) {
             return (state.from == Some(crate::map::ReadFrom::DefaultBranch)).then(|| map.clone());
         }
@@ -598,7 +602,9 @@ pub fn at(repo: &Path, commit: &str) -> Result<At, String> {
         ],
     )?;
     let change = batch(repo, &full, 1)?.pop().ok_or("missing commit")?;
-    let (shown, placement) = if let Some(own) = Snapshot::read(repo, &full) {
+    // As in `part_history`, a commit's own map says nothing of a Personal map's parts.
+    let own = (!crate::personal_map::on_screen(repo)).then(|| Snapshot::read(repo, &full));
+    let (shown, placement) = if let Some(own) = own.flatten() {
         (own, Placement::Own)
     } else {
         let source = crate::map::read_map(repo).source.ok_or("no readable map")?;

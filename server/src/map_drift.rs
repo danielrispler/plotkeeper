@@ -8,11 +8,15 @@
 //!   the part. A file counts as changed when it differs between the baseline and the default branch's tip: the commit the still-true
 //!   check reads (`map_review::still_true_of`), so a change in the checkout drifts nothing until it lands. A part with neither point,
 //!   such as one only in a checkout map, drifts only by an edit or a flag.
-//! - **Kept** in the data folder, `map-drift/<project>.json`: each part's last pass, with the paths it checked, and whether an edit
-//!   marked it since; the flags, each with the text a check supported after it; the supports given before a first flag; and the merged
+//! - **A Personal map's baseline** (ADR 0006) is the recorded pass alone: no commit holds its text, and a team's part may have the same
+//!   id. Saving a new map records one for each part ([`start_new`]); a part read with none gets one by its file's date
+//!   ([`date_parts`]).
+//! - **Kept** in the data folder, `map-drift/<project>.json`, and for a Personal map `map-drift/<project>.personal.json`: each part's
+//!   last pass, with the paths it checked, and whether an edit marked it since; the flags, each with the text a check supported after it; the supports given before a first flag; and the merged
 //!   PRs whose review was applied. A pass clears the edit mark; the next edit sets it again, and an Undo or Discard of the edit that set
 //!   it takes it back. None of these touches a flag.
 
+use crate::personal_map::Which;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -27,8 +31,8 @@ use std::{
 pub struct Cache {
     /// The default branch's tip the rest was read at.
     tip: String,
-    /// Each part of the tip's map with the last first-parent commit that changed its text.
-    texts: BTreeMap<String, String>,
+    /// Each part of the tip's map with the last first-parent commit that changed its text; none until a team's map asks.
+    texts: Option<BTreeMap<String, String>>,
     /// The files changed from each baseline to the tip, without the map's own file; none when git did not answer.
     changed: HashMap<String, Option<Vec<String>>>,
     maps: HashMap<String, Option<system_map::Map>>,
@@ -117,12 +121,32 @@ pub(crate) struct Marks {
 /// Serialises the read, change and write of every project's marks.
 static WRITING: Mutex<()> = Mutex::new(());
 
-/// Where the marks of the project that holds `folder` are kept: `map-drift/<main>.json` in the data folder, named by its main
-/// checkout as git spells it, so any folder of the project, however its path is written (on Windows `\\?\C:\…` or `C:/…`), finds
-/// the same file; none outside git or with no home folder.
-fn file_of(folder: &str) -> Option<PathBuf> {
+/// Which map the project that holds `folder` shows, so whose marks are meant.
+pub(crate) fn whose(folder: &str) -> Which {
+    if crate::personal_map::on_screen(Path::new(folder)) {
+        Which::Mine
+    } else {
+        Which::Team
+    }
+}
+
+/// Where the marks of the map `which` of the project that holds `folder` are kept: `map-drift/<main>.json` in the data folder, or
+/// `<main>.personal.json` for its Personal map, named by its main checkout as git spells it, so any folder of the project, however
+/// its path is written (on Windows `\\?\C:\…` or `C:/…`), finds the same file; none outside git or with no home folder.
+fn file_of(folder: &str, which: Which) -> Option<PathBuf> {
     let main = studio_workbench::main_checkout(Path::new(folder)).ok()?;
-    crate::pr_briefs::project_path("map-drift", &main).map(|path| path.with_extension("json"))
+    let extension = match which {
+        Which::Mine => "personal.json",
+        Which::Team => "json",
+    };
+    crate::pr_briefs::project_path("map-drift", &main).map(|path| path.with_extension(extension))
+}
+
+/// The marks of the map the project that holds `folder` shows.
+fn read_shown(folder: &str) -> Stored {
+    file_of(folder, whose(folder))
+        .map(|file| read(&file))
+        .unwrap_or_default()
 }
 
 fn read(file: &Path) -> Stored {
@@ -135,9 +159,15 @@ fn read(file: &Path) -> Stored {
     })
 }
 
-/// `change` made on the marks of `main`, and written back.
+/// `change` made on the marks of the map the project that holds `folder` shows, and written back.
 fn update(folder: &str, change: impl FnOnce(&mut Stored)) -> Result<(), String> {
-    let file = file_of(folder).ok_or_else(|| format!("{folder} has no drift marks to keep"))?;
+    update_of(folder, whose(folder), change)
+}
+
+/// [`update`] on the marks of its map `which`.
+fn update_of(folder: &str, which: Which, change: impl FnOnce(&mut Stored)) -> Result<(), String> {
+    let file =
+        file_of(folder, which).ok_or_else(|| format!("{folder} has no drift marks to keep"))?;
     let _guard = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut stored = read(&file);
     change(&mut stored);
@@ -154,7 +184,7 @@ pub(crate) fn record_build(
     project: &str,
     reasons: BTreeMap<String, NotVerified>,
 ) -> Result<(), String> {
-    if reasons.is_empty() && file_of(project).is_none_or(|file| !file.exists()) {
+    if reasons.is_empty() && file_of(project, whose(project)).is_none_or(|file| !file.exists()) {
         return Ok(());
     }
     update(project, |stored| {
@@ -168,7 +198,7 @@ pub(crate) fn record_build(
 }
 
 pub(crate) fn not_verified(project: &str, shown: &str) -> BTreeMap<String, String> {
-    let marks = file_of(project).map(|file| read(&file)).unwrap_or_default();
+    let marks = read_shown(project);
     if !marks.parts.values().any(|m| m.not_verified.is_some()) {
         return BTreeMap::new();
     }
@@ -304,14 +334,15 @@ pub fn support_text(project: &str, item: &str, hash: &str, at: u64) -> Result<()
     })
 }
 
-/// Records the still-true check's verdicts on the text it checked, of the map `checked`.
+/// Records the still-true check's verdicts on the text it checked, of `project`'s map `which`, whose text was `checked`.
 pub(crate) fn record_verdicts(
     project: &str,
+    which: Which,
     checked: &str,
     verdicts: &[crate::map_review::Verdict],
 ) -> Result<(), String> {
     let at = crate::ratify::now();
-    update(project, |stored| {
+    update_of(project, which, |stored| {
         stored.place_held(Some(checked));
         for verdict in verdicts {
             stored.apply_verdict(verdict, CheckTime::local(at));
@@ -404,7 +435,7 @@ pub(crate) fn record_merge(
     if !crate::map_review::review_file(data, project, pr).exists() {
         return Ok(());
     }
-    update(project, |stored| {
+    update_of(project, Which::Team, |stored| {
         stored.merged_reviews.entry(pr).or_default();
     })?;
     apply_review(data, project, pr, landed)
@@ -412,7 +443,7 @@ pub(crate) fn record_merge(
 
 /// The project's merged PRs with a review, each with the head whose verdicts were applied.
 pub(crate) fn merged_reviews(project: &str) -> BTreeMap<u64, Option<String>> {
-    file_of(project)
+    file_of(project, Which::Team)
         .map(|file| read(&file).merged_reviews)
         .unwrap_or_default()
 }
@@ -436,7 +467,7 @@ pub(crate) fn late_verdicts(data: &Path, project: &str, pr: u64) -> Result<(), S
 // shortcut: a head applied after a partial answer is not applied again when "Run again" fills in the rest after the merge; keep the
 // applied verdicts' time beside the head if that loses a flag.
 fn apply_review(data: &Path, project: &str, pr: u64, landed: Option<&str>) -> Result<(), String> {
-    update(project, |stored| {
+    update_of(project, Which::Team, |stored| {
         let Some((head, verdicts)) = crate::map_review::merged_verdicts(data, project, pr, landed)
         else {
             return;
@@ -455,7 +486,7 @@ fn apply_review(data: &Path, project: &str, pr: u64, landed: Option<&str>) -> Re
 
 /// The open flags of the map `shown` of the project that holds the folder `project`, in the map's order.
 pub fn open_flags(project: &str, shown: &str) -> Vec<DriftFlag> {
-    let mut stored = file_of(project).map(|file| read(&file)).unwrap_or_default();
+    let mut stored = read_shown(project);
     if stored.flags.is_empty() {
         return Vec::new();
     }
@@ -488,11 +519,22 @@ pub fn record_passes(
     checked: &str,
     parts: &[String],
 ) -> Result<(), String> {
+    record_passes_of(project, whose(project), commit, checked, parts)
+}
+
+/// [`record_passes`] on the project's map `which`.
+pub(crate) fn record_passes_of(
+    project: &str,
+    which: Which,
+    commit: &str,
+    checked: &str,
+    parts: &[String],
+) -> Result<(), String> {
     if parts.is_empty() {
         return Ok(());
     }
     let map = system_map::parse_lenient(checked)?;
-    update(project, |stored| {
+    update_of(project, which, |stored| {
         for part in parts {
             let marks = stored.parts.entry(part.clone()).or_default();
             marks.passed = Some(commit.to_string());
@@ -500,6 +542,133 @@ pub fn record_passes(
             marks.edited = false;
         }
     })
+}
+
+/// `map`, which no one has worked with yet, is `project`'s Personal map now: its marks start anew, and every part's baseline is the default
+/// branch's tip, by the pass Update map records. None without a default branch.
+pub(crate) fn start_new(project: &str, map: &str) -> Result<(), String> {
+    update_of(project, Which::Mine, |stored| *stored = Stored::default())?;
+    pass_undated(project, map)
+}
+
+/// Each part of `map`, `project`'s Personal map, that has no pass gets one at the default branch's tip.
+pub(crate) fn pass_undated(project: &str, map: &str) -> Result<(), String> {
+    let (Some(tip), Some(file)) = (
+        crate::map::default_commit(Path::new(project)),
+        file_of(project, Which::Mine),
+    ) else {
+        return Ok(());
+    };
+    let kept = read(&file);
+    let mut parts = part_ids(map)?;
+    parts.retain(|id| {
+        kept.parts
+            .get(id)
+            .is_none_or(|marks| marks.passed.is_none())
+    });
+    record_passes_of(project, Which::Mine, &tip, map, &parts)
+}
+
+/// `project`'s map `from` is about to become its map `to`: its passes, marks and flags go with it. The merged PRs whose review was
+/// applied stay the team's.
+pub(crate) fn carry(project: &str, from: Which, to: Which) -> Result<(), String> {
+    let Some(file) = file_of(project, from) else {
+        return Ok(());
+    };
+    let marks = read(&file);
+    update_of(project, to, |stored| {
+        let merged_reviews = std::mem::take(&mut stored.merged_reviews);
+        *stored = Stored {
+            merged_reviews,
+            ..marks
+        };
+    })
+}
+
+/// `project` has no map `which` any more: its marks go, but not the merged PRs whose review was applied.
+pub(crate) fn forget(project: &str, which: Which) -> Result<(), String> {
+    if file_of(project, which).is_none_or(|file| !file.exists()) {
+        return Ok(());
+    }
+    update_of(project, which, |stored| {
+        *stored = Stored {
+            merged_reviews: std::mem::take(&mut stored.merged_reviews),
+            ..Stored::default()
+        };
+    })
+}
+
+/// Reading `state`, the map its project shows: each part of a Personal map in the Git folder with no pass gets one, at the last commit of
+/// the default branch before the file's date, which is when its text was last written. That is all that says so of a map that moved there
+/// or whose project was renamed. Every part has its baseline from then on, so a later edit of the file moves none.
+pub(crate) fn date_parts(state: &crate::map::MapState) {
+    let (true, Some(file), Some(map)) = (state.personal, &state.file, &state.source) else {
+        return;
+    };
+    if let Err(why) = date_parts_in(state, file, map) {
+        log::warn!("map drift: {} is not dated: {why}", file.display());
+    }
+}
+
+fn date_parts_in(state: &crate::map::MapState, file: &Path, map: &str) -> Result<(), String> {
+    let project = state.project.as_str();
+    let marks = file_of(project, Which::Mine).ok_or("there is no data folder")?;
+    // An earlier version kept one record a project, which is the Personal map's when the team has none.
+    let earlier = (!marks.exists() && state.other_map.is_none())
+        .then(|| file_of(project, Which::Team))
+        .flatten()
+        .filter(|earlier| earlier.exists());
+    let kept = read(earlier.as_deref().unwrap_or(&marks));
+    let undated = |marks: Option<&Marks>| marks.is_none_or(|marks| marks.passed.is_none());
+    let ids = part_ids(map)?;
+    let some_undated = ids.iter().any(|id| undated(kept.parts.get(id)));
+    let commit = match &state.commit {
+        Some(tip) if some_undated => last_before(Path::new(project), tip, file)?,
+        _ => None,
+    };
+    if commit.is_none() && earlier.is_none() {
+        return Ok(());
+    }
+    let parsed = system_map::parse_lenient(map)?;
+    update_of(project, Which::Mine, |stored| {
+        if earlier.is_some() && !marks.exists() {
+            *stored = Stored {
+                merged_reviews: BTreeMap::new(),
+                ..kept
+            };
+        }
+        let Some(commit) = commit else {
+            return;
+        };
+        for id in ids {
+            let marks = stored.parts.entry(id.clone()).or_default();
+            if undated(Some(marks)) {
+                marks.passed = Some(commit.clone());
+                marks.paths = parsed.part_paths(&id);
+            }
+        }
+    })
+}
+
+/// The last first-parent commit up to `tip` that is no newer than `file`; none when each is.
+fn last_before(repo: &Path, tip: &str, file: &Path) -> Result<Option<String>, String> {
+    let written = fs::metadata(file)
+        .and_then(|found| found.modified())
+        .map_err(|e| e.to_string())?;
+    let at = written
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    // `--before` takes a number for a date in words; `--min-age` takes Unix seconds.
+    let age = format!("--min-age={at}");
+    let found = crate::map::git(repo, &["rev-list", "-1", "--first-parent", &age, tip])?;
+    Ok((!found.is_empty()).then_some(found))
+}
+
+/// The ids of the parts of `map`, in its order.
+fn part_ids(map: &str) -> Result<Vec<String>, String> {
+    let map = system_map::convert_value(map)?;
+    let ids = (map["parts"].as_array().into_iter().flatten()).filter_map(|p| p["id"].as_str());
+    Ok(ids.map(String::from).collect())
 }
 
 /// Records a still-true pass of `part` at `commit`, as [`record_passes`] does, for Update map's Keep of a text its reviewer supported:
@@ -608,15 +777,13 @@ pub(crate) fn drifted_at(
     cache: &mut Cache,
     flags: &[DriftFlag],
 ) -> Vec<system_map::PartFiles> {
-    let (Ok(map), Ok(value)) = (
-        system_map::parse_lenient(shown),
-        system_map::convert_value(shown),
-    ) else {
+    let (Ok(map), Ok(ids)) = (system_map::parse_lenient(shown), part_ids(shown)) else {
         return Vec::new();
     };
-    let ids =
-        (value["parts"].as_array().into_iter().flatten()).filter_map(|part| part["id"].as_str());
-    let marks = file_of(main).map(|file| read(&file)).unwrap_or_default();
+    let which = whose(main);
+    let marks = file_of(main, which)
+        .map(|file| read(&file))
+        .unwrap_or_default();
     if let Some(tip) = tip
         && cache.tip != tip
     {
@@ -632,25 +799,34 @@ pub(crate) fn drifted_at(
             .collect(),
             ..Cache::default()
         };
-        cache.texts = text_commits(repo, tip, &marks, &mut cache.maps);
+    }
+    if let Some(tip) = tip
+        && which == Which::Team
+        && cache.texts.is_none()
+    {
+        cache.texts = Some(text_commits(repo, tip, &marks, &mut cache.maps));
     }
     let mut owned: HashMap<String, Vec<system_map::PartFiles>> = HashMap::new();
     let mut found = Vec::new();
-    for id in ids {
+    for id in &ids {
         let mark = marks.parts.get(id);
         let mut files = BTreeSet::new();
-        if let Some(base) = tip.and_then(|_| cache.baseline(repo, id, mark)) {
+        if let Some(base) = tip.and_then(|_| cache.baseline(repo, id, which, mark)) {
             let by_part = owned.entry(base.clone()).or_insert_with(|| {
                 let changed = changed_since(repo, cache, &base).unwrap_or_default();
                 system_map::touched_for_map(&map, &changed).parts
             });
-            if let Some(part) = by_part.iter().find(|p| p.id == id) {
+            if let Some(part) = by_part.iter().find(|p| p.id == *id) {
                 files.extend(part.files.iter().cloned());
             }
             let checked = mark
                 .filter(|m| m.passed.as_ref() == Some(&base))
                 .and_then(|m| m.paths.clone());
             let previous = checked.or_else(|| {
+                // The commit's own map is the team's.
+                if which == Which::Mine {
+                    return None;
+                }
                 cache
                     .maps
                     .entry(base.clone())
@@ -680,7 +856,7 @@ pub(crate) fn drifted_at(
         }
         if !files.is_empty()
             || mark.is_some_and(|m| m.edited)
-            || flags.iter().any(|flag| flag.part == id)
+            || flags.iter().any(|flag| flag.part == *id)
         {
             found.push(system_map::PartFiles {
                 id: id.to_string(),
@@ -692,8 +868,16 @@ pub(crate) fn drifted_at(
 }
 
 impl Cache {
-    fn baseline(&mut self, repo: &Path, id: &str, mark: Option<&Marks>) -> Option<String> {
-        let text = self.texts.get(id);
+    fn baseline(
+        &mut self,
+        repo: &Path,
+        id: &str,
+        which: Which,
+        mark: Option<&Marks>,
+    ) -> Option<String> {
+        // The commits hold the team's text, which says nothing of a Personal map's part with the same id.
+        let team = self.texts.as_ref().filter(|_| which == Which::Team);
+        let text = team.and_then(|texts| texts.get(id));
         let pass = mark.and_then(|m| m.passed.as_ref());
         match (text, pass) {
             (Some(text), Some(pass)) if text != pass => {

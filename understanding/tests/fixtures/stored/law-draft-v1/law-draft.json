@@ -1,0 +1,123 @@
+{
+  "project": "/w/app",
+  "accepted": null,
+  "deliveries": [
+    {
+      "id": "keep-1",
+      "fills": [],
+      "laws": [
+        {
+          "id": "app-reads-twice",
+          "target": "part:app",
+          "sentence": "Reads twice.",
+          "files": [
+            "app.rs"
+          ],
+          "flag": null,
+          "why": null,
+          "drafted": {
+            "fill": "fill-1",
+            "map": "team"
+          }
+        }
+      ],
+      "attempted": 1,
+      "failed": true
+    }
+  ],
+  "fills": [
+    {
+      "view": {
+        "id": "fill-1",
+        "part": "app",
+        "state": "ready"
+      },
+      "others": [
+        "cli"
+      ],
+      "batch": "fill-1",
+      "commit": "1f0c6de2a5b1c0d94e7f3a8b6c5d4e3f2a1b0c9d",
+      "map": "team",
+      "pr_route": true,
+      "map_hash": 7514233159329772942,
+      "run": null,
+      "proposals": []
+    },
+    {
+      "view": {
+        "id": "fill-2",
+        "part": "db",
+        "state": "failed",
+        "why": "Writer stopped"
+      },
+      "others": [],
+      "batch": "fill-2",
+      "commit": null,
+      "map": "mine",
+      "pr_route": false,
+      "map_hash": 7514233159329772942,
+      "run": null,
+      "proposals": []
+    }
+  ],
+  "laws": [
+    {
+      "id": "app-writes-once",
+      "target": "part:app",
+      "sentence": "Writes once.",
+      "files": [
+        "app.rs"
+      ],
+      "flag": "overreach",
+      "why": "It can retry.",
+      "drafted": {
+        "fill": "fill-1",
+        "map": "team"
+      }
+    },
+    {
+      "id": "app-reads-twice",
+      "target": "part:app",
+      "sentence": "Reads twice.",
+      "files": [
+        "app.rs"
+      ],
+      "flag": null,
+      "why": null,
+      "drafted": {
+        "fill": "fill-1",
+        "map": "team"
+      }
+    },
+    {
+      "id": "db-skips",
+      "target": "part:db",
+      "sentence": "Skips.",
+      "files": [
+        "db.rs"
+      ],
+      "flag": null,
+      "why": null,
+      "drafted": {
+        "fill": "fill-2",
+        "map": "mine"
+      }
+    },
+    {
+      "id": "db-unmarked",
+      "target": "part:db",
+      "sentence": "Waits.",
+      "files": [
+        "db.rs"
+      ],
+      "flag": null,
+      "why": null,
+      "drafted": {
+        "fill": "fill-0",
+        "map": null
+      }
+    }
+  ],
+  "dropped": 3,
+  "gone": 1
+}

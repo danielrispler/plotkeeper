@@ -15,7 +15,7 @@ import { confirmed, failure, hint, invoke, messageOf, pressable, promptBox, scro
 import { briefWriters, namedWriter } from "./brief-writer.js";
 import { sentLine } from "./brief-writer-model.js";
 import { diffLines } from "./diff.js";
-import { currentMap, onDraw, registerLayer, reloadMap, shownProject } from "./map.js";
+import { currentMap, onDraw, registerLayer, reloadMap, shownProject, shownWhich } from "./map.js";
 import { prTarget } from "./map-brief-model.js";
 import { copyOverturn, newLawOf, overturnReport } from "./ratify.js";
 import { showNotice } from "./notice.js";
@@ -200,7 +200,7 @@ const acts: PatchActs = {
   start: (law) => {
     const project = shownProject();
     if (project === null) return;
-    invoke("back_a_law", { project, law })
+    invoke("back_a_law", { project, which: shownWhich(), law })
       .then((started) => afterStart(started, () => logStop("back-law-started", project)))
       .catch(failure("back_a_law", "error"));
   },

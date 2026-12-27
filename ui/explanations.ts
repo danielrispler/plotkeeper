@@ -14,7 +14,7 @@ export const SHEET = {
     interface: "Shows only when its laws, links or flows change.",
     "black-box": "Never shows changes; you trust it without following it.",
   } satisfies Record<Tier, string>,
-  personalInterface: "Doesn't show changes on a map kept on this machine.",
+  personalInterface: "Doesn't show changes while you have a Personal map.",
   laws: "What must stay true here; a test can stand behind each.",
   talksTo: "Its links to other parts: → it uses them, ← they use it.",
   kinds: {

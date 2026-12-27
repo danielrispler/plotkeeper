@@ -35,6 +35,7 @@ use studio_server::{
     lock::{self, Instance},
     migrate,
     open_url::open_url,
+    personal_map,
     saved_diffs::CleanUp,
     session_files::SessionFiles,
     web::{self, Web},
@@ -135,7 +136,13 @@ fn main() -> ExitCode {
         }
         // The checker's own `check`, which `system-map check` also runs, and the free scan; its other commands stay its own.
         ["map", "check" | "scan", ..] => {
-            return system_map::cli::main("plotkeeper map", args[1..].to_vec(), &["check", "scan"]);
+            let command = args[1..].to_vec();
+            let command = if args[1] == "check" {
+                checked_map(command)
+            } else {
+                command
+            };
+            return system_map::cli::main("plotkeeper map", command, &["check", "scan"]);
         }
         ["ruled-out", session] => return ruled_out(&home, session, false),
         ["ruled-out", session, "--redo"] => return ruled_out(&home, session, true),
@@ -203,6 +210,41 @@ fn start(home: &std::path::Path, windows: bool) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `map check`'s arguments with the repository's Personal map as `--map` when that is the one the user sees (#1744), or the only one in the checkout, so the check reads it
+/// from any worktree, and says so. `--commit`, `--base` and `--map` keep their own map: commits and a file given.
+fn checked_map(mut args: Vec<String>) -> Vec<String> {
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--commit" | "--base" | "--map"))
+    {
+        return args;
+    }
+    let root = args
+        .iter()
+        .position(|a| a == "--root")
+        .and_then(|i| args.get(i + 1))
+        .map_or(".", String::as_str);
+    let root = Path::new(root);
+    // A checkout without the team's map has no other one to check.
+    if (personal_map::on_screen(root) || !root.join(system_map::MAP_FILE).exists())
+        && let Some(file) = personal_map_of(root)
+    {
+        eprintln!(
+            "plotkeeper map: checked your Personal map, {}",
+            file.display()
+        );
+        args.extend(["--map".into(), file.to_string_lossy().into_owned()]);
+    }
+    args
+}
+
+/// The Personal map of the repository that holds `folder`, when it has one (#1743): `personal_map::file` answers the team's
+/// `system-map.json` otherwise.
+fn personal_map_of(folder: &Path) -> Option<std::path::PathBuf> {
+    let file = personal_map::file(folder);
+    (file != folder.join(system_map::MAP_FILE)).then_some(file)
 }
 
 /// `plotkeeper ruled-out` (spec #1134, "The CLI"): asks the running plotkeeper for the plan of session `session`'s run, then the run,
@@ -288,7 +330,15 @@ fn disconnect(home: &Path, names: &[&str]) -> Result<(), String> {
     if !agents.is_empty() {
         return install::uninstall_named(home, path.as_deref(), &agents, &mut out);
     }
-    install::uninstall_with(home, path.as_deref(), &mut out, || uninstall_diffs(home))
+    install::uninstall_with(home, path.as_deref(), &mut out, || {
+        let mut maps = BTreeMap::new();
+        let failed = uninstall_diffs(home, &mut maps);
+        // Last, so the maps that stay are what uninstall ends with (#1744).
+        for (file, project) in maps {
+            println!("Your map of {project} stays: {}", file.display());
+        }
+        failed
+    })
 }
 
 /// The exit code of `verb`, with its error said.
@@ -336,7 +386,9 @@ fn recorded_turn_roots(log: &Path) -> std::io::Result<BTreeSet<String>> {
 }
 
 /// Saved diffs outlive the install record, so look for them on every uninstall.
-fn uninstall_diffs(home: &Path) -> usize {
+/// `maps` gets the Personal map of each project plotkeeper knows that has one, keyed by its file, so a repository's worktrees
+/// give one line: its project's name is that of the main checkout.
+fn uninstall_diffs(home: &Path, maps: &mut BTreeMap<std::path::PathBuf, String>) -> usize {
     let mut failed = 0;
     let log = studio_hook::event_log(home);
     let mut repositories = BTreeMap::new();
@@ -372,6 +424,17 @@ fn uninstall_diffs(home: &Path) -> usize {
         if let Ok(false) = path.try_exists() {
             println!("  skipped {root} (folder no longer exists)");
             continue;
+        }
+        if let Some(file) = personal_map_of(path) {
+            let project = studio_workbench::main_checkout(path)
+                .ok()
+                .and_then(|main| {
+                    Path::new(&main)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| root.clone());
+            maps.entry(file).or_insert(project);
         }
         match studio_understanding::SavedDiffs::find(path) {
             Ok(Some(diffs)) => {

@@ -61,7 +61,7 @@ const mapScan = (): Fixture =>
       if (!tip?.textContent.includes("about 2–4% of the 5-hour window")) log("snap:fail no subscription share on the button");
       if ((head.textContent + screen.textContent).includes("$")) log("snap:fail the scan screen shows a dollar figure");
       const prompt = screen.querySelector(".map-draft");
-      if (!prompt?.textContent.includes('"src/lib/"') || !prompt.textContent.includes("run \`plotkeeper map check\`, or \`npx -y --fetch-retries=0 plotkeeper map check\`")) log("snap:fail the copy-prompt lacks the skeleton or the check: " + prompt?.textContent);
+      if (!prompt?.textContent.includes('"src/lib/"') || !prompt.textContent.includes("run \`plotkeeper map check --map .plotkeeper/system-map.json\`, or \`npx -y --fetch-retries=0 plotkeeper map check --map .plotkeeper/system-map.json\`")) log("snap:fail the copy-prompt lacks the skeleton or the check: " + prompt?.textContent);
       const copy = screen.querySelector(".copy-icon");
       if (copy?.getAttribute("aria-label") !== "Copy the prompt") return log("snap:fail the copy-prompt has no copy icon");
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (words) => void (window.__copied = words) } });
@@ -427,6 +427,7 @@ const scanUnavailable = (reason: string, scan: Partial<MapScan> = {}): Fixture =
     const own = head.querySelector("button");
     if (head.querySelectorAll("button").length !== 1 || own.textContent !== "Use your own agent" || !own.checkVisibility()) return log("snap:fail the head holds " + head.textContent);
     if (head.querySelector(".map-scan-why")?.textContent !== ${JSON.stringify(reason)}) log("snap:fail the head gives no reason: " + head.textContent);
+    if (!head.querySelector(".map-scan-alone")?.checkVisibility()) log("snap:fail the head does not say where the map goes: " + head.textContent);
     if (!!document.querySelector("#map .map-scan-box") !== ${"map" in scan}) log("snap:fail the box: " + document.querySelector("#map .map-scan-box")?.textContent);
     own.click();
     await wait(100);
@@ -1210,7 +1211,7 @@ const mapFreeRuns = (refused = false): Fixture => freeMapPage(`
         more.click();
         await wait(100);
         const items = [...document.querySelectorAll("#map-actions button")].filter((one) => one.checkVisibility()).map((one) => one.textContent);
-        if (items.join() !== "Set up your agents,Start over") log("snap:fail the live map's menu holds " + items);
+        if (items.join() !== "Share with the team…,Make it Personal again,Start over") log("snap:fail the live map's menu holds " + items);
         document.getElementById("map-actions").hidePopover();
         answer("map_state", free);
         window.dispatchEvent(new Event("focus"));

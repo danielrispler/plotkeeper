@@ -1240,8 +1240,15 @@ pub(crate) fn pr_rows(
         let stored = stored_for(Some(commit));
         if stored.as_ref().is_some_and(|b| b.head == commit) {
             let user = crate::map::read_user(state, project);
-            let source = crate::map::read_map(repo).source.unwrap_or_default();
-            if crate::fog::unread_parts(&user, &source, commit).is_empty() {
+            // On the map the brief's parts are of, as `finish_chapter` clears them, or on the one on screen, which may own files that
+            // one does not.
+            let unread = [crate::map::read_team, crate::map::read_map]
+                .iter()
+                .any(|read| {
+                    let source = read(repo).source.unwrap_or_default();
+                    !crate::fog::unread_parts(&user, &source, commit).is_empty()
+                });
+            if !unread {
                 return Ok(None);
             }
         }

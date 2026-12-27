@@ -3,7 +3,7 @@
 //! crate, as the Tauri shell's handlers did (danielrispler/plotkeeper#325). A command the page no longer has, such as a terminal's,
 //! is not here and answers as unknown.
 
-use crate::{App, answer as server_answer, stop_rules};
+use crate::{App, answer as server_answer, personal_map::Which, stop_rules};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -55,6 +55,14 @@ fn named_writer(named: Option<WriterKind>) -> WriterKind {
 /// All of a command's arguments as one value, for a command whose arguments are a wire type.
 fn whole<T: DeserializeOwned>(args: &Args) -> Result<T, Failure> {
     serde_json::from_value(Value::Object(args.clone())).map_err(|e| Failure::Bad(e.to_string()))
+}
+
+/// The `project` of a command about the map on screen, refused when it shows another one by now than `which`, the one the page shows.
+fn shown(project: String, which: Option<Which>) -> Result<String, Failure> {
+    if let Some(which) = which {
+        crate::personal_map::still_shows(&project, which).map_err(Failure::Failed)?;
+    }
+    Ok(project)
 }
 
 fn out<T: Serialize>(reply: T) -> Result<Value, Failure> {
@@ -244,19 +252,28 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "edit")?,
         )),
         "map_keep_text" => res(crate::map_drift::keep_text(
-            &arg::<String>(a, "project")?,
+            &shown(arg(a, "project")?, arg(a, "which")?)?,
             &arg::<String>(a, "part")?,
         )),
         "map_edit" => res(crate::map_edits::map_edit(
-            arg(a, "project")?,
+            shown(arg(a, "project")?, arg(a, "which")?)?,
             arg(a, "edit")?,
         )),
-        "map_edits_undo" => res(crate::map_edits::map_edits_undo(arg(a, "project")?)),
-        "map_edits_discard" => res(crate::map_edits::map_edits_discard(arg(a, "project")?)),
-        "map_edits_write" => res(crate::map_edits::map_edits_write(arg(a, "project")?)),
+        "map_edits_undo" => res(crate::map_edits::map_edits_undo(shown(
+            arg(a, "project")?,
+            arg(a, "which")?,
+        )?)),
+        "map_edits_discard" => res(crate::map_edits::map_edits_discard(shown(
+            arg(a, "project")?,
+            arg(a, "which")?,
+        )?)),
+        "map_edits_write" => res(crate::map_edits::map_edits_write(shown(
+            arg(a, "project")?,
+            arg(a, "which")?,
+        )?)),
         "map_edits_pr" => res(crate::map_edits::map_edits_pr(
             &app.drafts,
-            arg(a, "project")?,
+            shown(arg(a, "project")?, arg(a, "which")?)?,
         )),
         "law_draft" => {
             let mut view = app
@@ -268,14 +285,17 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             }
             out(view)
         }
-        "law_draft_start" => res(app
-            .law_drafts
-            .start(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
+        "law_draft_start" => res(app.law_drafts.start(
+            &shown(arg(a, "project")?, arg(a, "which")?)?,
+            &arg::<String>(a, "part")?,
+        )),
         "law_draft_keep" => res(app.law_drafts.keep(
             &arg::<String>(a, "project")?,
             Some(&arg::<String>(a, "law")?),
         )),
-        "law_draft_keep_all" => res(app.law_drafts.keep(&arg::<String>(a, "project")?, None)),
+        "law_draft_keep_all" => res(app
+            .law_drafts
+            .keep(&shown(arg(a, "project")?, arg(a, "which")?)?, None)),
         "law_draft_edit" => res(app.law_drafts.edit(
             &arg::<String>(a, "project")?,
             &arg::<String>(a, "law")?,
@@ -315,7 +335,9 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "map_update_scope" => res(app
             .drafts
             .update_scope(&arg::<String>(a, "project")?, crate::map_scan::claude_found)),
-        "map_update_start" => res(app.drafts.update_start(&arg::<String>(a, "project")?)),
+        "map_update_start" => res(app
+            .drafts
+            .update_start(&shown(arg(a, "project")?, arg(a, "which")?)?)),
         "map_update_keep" => res(app
             .drafts
             .update_keep(&arg::<String>(a, "project")?, &arg::<String>(a, "part")?)),
@@ -326,8 +348,38 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             .drafts
             .start_over(&arg::<String>(a, "project")?, &arg::<String>(a, "source")?)),
         "map_restore" => res(app.drafts.restore_map(&arg::<String>(a, "project")?)),
-        "map_track" => res(app.drafts.track_map(&arg::<String>(a, "project")?)),
-        "map_setup_agents" => res(app.drafts.setup_agents(&arg::<String>(a, "project")?)),
+        "map_show" => res(app
+            .drafts
+            .show(&arg::<String>(a, "project")?, arg(a, "which")?)),
+        "map_moved_seen" => res(crate::personal_map::map_moved_seen(arg(a, "project")?)),
+        "map_share" => res(app.drafts.share(
+            &arg::<String>(a, "project")?,
+            crate::map_setup::Ticked {
+                agent: arg(a, "agent")?,
+                ci: arg(a, "ci")?,
+            },
+        )),
+        "map_share_pr" => res(app.drafts.share_pr(
+            &arg::<String>(a, "project")?,
+            crate::map_setup::Ticked {
+                agent: arg(a, "agent")?,
+                ci: arg(a, "ci")?,
+            },
+        )),
+        "map_unshare" => res(app.drafts.unshare(&arg::<String>(a, "project")?)),
+        "map_root_answer" => res(app
+            .drafts
+            .root_answer(&arg::<String>(a, "project")?, arg(a, "answer")?)),
+        "map_import_start" => res(app
+            .drafts
+            .import_start(&arg::<String>(a, "project")?, arg(a, "update")?)),
+        "map_setup_agents" => res(app.drafts.setup_agents(
+            &arg::<String>(a, "project")?,
+            crate::map_setup::Ticked {
+                agent: arg(a, "agent")?,
+                ci: arg(a, "ci")?,
+            },
+        )),
         "map_setup" => res(app.drafts.setup(&arg::<String>(a, "project")?)),
         "map_git" => res(crate::map_setup::git_state(&arg::<String>(a, "project")?)),
         "map_git_commit" => res(crate::map_setup::commit(&arg::<String>(a, "project")?)),
@@ -338,7 +390,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "map_pending_pr" => res(app.drafts.pending_pr(&arg::<String>(a, "project")?)),
         "map_pending_discard" => res(app.drafts.pending_discard(&arg::<String>(a, "project")?)),
         "map_know" => res(crate::map::map_know(
-            arg(a, "project")?,
+            shown(arg(a, "project")?, arg(a, "which")?)?,
             arg(a, "part")?,
             arg(a, "commits")?,
         )),
@@ -404,7 +456,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         )),
         "part_catch_up" => res(crate::part_catch_ups::part_catch_up(
             arc,
-            arg(a, "project")?,
+            shown(arg(a, "project")?, arg(a, "which")?)?,
             arg(a, "part")?,
             arg::<Option<bool>>(a, "older")?.unwrap_or(false),
             named_writer(arg(a, "writer")?),
@@ -412,13 +464,14 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "part_catch_up_done" => res(crate::part_catch_ups::part_catch_up_done(
             app,
             arg(a, "project")?,
+            arg(a, "which")?,
             arg(a, "part")?,
             arg(a, "fog")?,
         )),
         "pre_flight_issues" => res(crate::pre_flight::pre_flight_issues(arg(a, "project")?)),
         "pre_flight_predict" => res(crate::pre_flight::pre_flight_predict(
             arc,
-            arg(a, "project")?,
+            shown(arg(a, "project")?, arg(a, "which")?)?,
             arg(a, "issue")?,
             arg(a, "text")?,
             named_writer(arg(a, "writer")?),
@@ -512,7 +565,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         )),
         "micro_world_explore" => res(crate::micro_worlds::micro_world_explore(
             app,
-            arg(a, "project")?,
+            shown(arg(a, "project")?, arg(a, "which")?)?,
             arg(a, "subject")?,
         )),
         "micro_world_page" => res(crate::micro_worlds::micro_world_page(
@@ -523,7 +576,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "run_cancel" => res(app.runner.cancel(&arg::<String>(a, "id")?)),
         "runs_resume" => done!(app.runner.resume()),
         "back_a_law" => res(app.laws.start_for(
-            &arg::<String>(a, "project")?,
+            &shown(arg(a, "project")?, arg(a, "which")?)?,
             &arg::<String>(a, "law")?,
             arg(a, "guards")?,
         )),

@@ -1,0 +1,153 @@
+{
+  "version": 1,
+  "project": "/w/app",
+  "head": "586a96c8403e4a8c0552c5952e573208d3f6268f",
+  "skeleton": "{\"version\": 2, \"extractors\": [\"typescript-imports\"], \"zones\": [], \"parts\": [{\"id\": \"a\", \"name\": \"A part\", \"caption\": \"Does a\", \"purpose\": \"a does its job.\", \"holds\": [], \"tier\": \"interface\", \"paths\": [\"a/\"]}, {\"id\": \"b\", \"name\": \"B part\", \"caption\": \"Does b\", \"purpose\": \"b does its job.\", \"holds\": [], \"tier\": \"interface\", \"paths\": [\"b/\"]}, {\"id\": \"c\", \"name\": \"C part\", \"caption\": \"Does c\", \"purpose\": \"c does its job.\", \"holds\": [], \"tier\": \"interface\", \"paths\": [\"c/\"]}], \"actors\": [], \"links\": [{\"id\": \"a-b\", \"from\": \"a\", \"to\": \"b\", \"kind\": \"import\"}], \"ignored\": [\"vendor/\"], \"laws\": [], \"flows\": []}",
+  "batch": "run-1",
+  "groups": [
+    {
+      "parts": [
+        "b"
+      ],
+      "state": "done",
+      "run": null,
+      "why": null,
+      "redraft": false,
+      "flag": null,
+      "text": {},
+      "not_written": [],
+      "verdicts": [
+        {
+          "id": "part:b/purpose",
+          "hash": "fa999ae3197a3727-5e6d4fedd2631db5",
+          "kind": "still-true",
+          "verdict": "contradicted",
+          "why": "part:b/purpose is contradicted.",
+          "summary": "part:b/purpose: contradicted",
+          "cites": [
+            "b/y.ts:1"
+          ]
+        },
+        {
+          "id": "part:b/caption",
+          "hash": "ba1e09ddbdc9aed6-5e6d4fedd2631db5",
+          "kind": "still-true",
+          "verdict": "supported",
+          "why": "part:b/caption is supported.",
+          "summary": "part:b/caption: supported",
+          "cites": [
+            "b/y.ts:1"
+          ]
+        }
+      ],
+      "asked": [
+        [
+          "b",
+          [
+            {
+              "id": "part:b/purpose",
+              "hash": "fa999ae3197a3727-5e6d4fedd2631db5",
+              "kind": "still-true"
+            },
+            {
+              "id": "part:b/caption",
+              "hash": "ba1e09ddbdc9aed6-5e6d4fedd2631db5",
+              "kind": "still-true"
+            }
+          ]
+        ]
+      ]
+    },
+    {
+      "parts": [
+        "c"
+      ],
+      "state": "done",
+      "run": null,
+      "why": null,
+      "redraft": false,
+      "flag": null,
+      "text": {
+        "c": {
+          "name": "C part",
+          "caption": "Does c",
+          "purpose": "c does a new job.",
+          "cites": [
+            "c/z.ts:1-1"
+          ]
+        }
+      },
+      "not_written": [],
+      "verdicts": [
+        {
+          "id": "part:c/purpose",
+          "hash": "b7c2e19d04f6a358",
+          "kind": "changed",
+          "verdict": "supported",
+          "why": "c is supported.",
+          "summary": "c: supported",
+          "cites": [
+            "c/z.ts:1"
+          ]
+        }
+      ]
+    },
+    {
+      "parts": [
+        "b"
+      ],
+      "state": "done",
+      "run": null,
+      "why": null,
+      "redraft": true,
+      "flag": {
+        "verdict": "contradicted",
+        "why": "part:b/purpose is contradicted.",
+        "summary": "part:b/purpose: contradicted",
+        "cites": [
+          "b/y.ts:1"
+        ]
+      },
+      "text": {
+        "b": {
+          "name": "B part",
+          "caption": "Does b",
+          "purpose": "b does its job, again.",
+          "cites": [
+            "b/x.ts:1-1"
+          ]
+        }
+      },
+      "not_written": [],
+      "verdicts": [
+        {
+          "id": "part:b/purpose",
+          "hash": "a5b45dd7d6bd85d1",
+          "kind": "changed",
+          "verdict": "supported",
+          "why": "part:b/purpose is supported.",
+          "summary": "part:b/purpose: supported",
+          "cites": [
+            "b/y.ts:1"
+          ]
+        }
+      ]
+    }
+  ],
+  "edits": {},
+  "update": {
+    "tip": "586a96c8403e4a8c0552c5952e573208d3f6268f",
+    "parts": [
+      "a",
+      "b",
+      "c"
+    ],
+    "new": [
+      "c"
+    ],
+    "resolved": [
+      "a"
+    ],
+    "map": "team"
+  }
+}

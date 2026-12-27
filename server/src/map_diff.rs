@@ -70,7 +70,7 @@ fn between(repo: &Path, number: u64, base: String, head: String) -> Option<(MapD
     if items.is_empty() {
         return None;
     }
-    let today = crate::map::read_map(repo).source?;
+    let today = crate::map::read_team(repo).source?;
     let read = |text: &str| system_map::convert_value(text).ok();
     let (today, old, new) = (read(&today)?, read(old)?, read(new)?);
     let diff = merge(today, &old, &new, number, base, head);

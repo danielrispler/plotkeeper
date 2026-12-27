@@ -1,16 +1,22 @@
 // Unix only: the runner launches the harness in a sandbox on Unix.
 #![cfg(unix)]
 
+mod broken_checkout;
 mod isolated_home;
+use broken_checkout::Broken;
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::Write as _,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
 use studio_server::{
     law_draft::{LawDrafts, State},
+    map_draft::MapDrafts,
+    map_setup::Ticked,
+    personal_map::{Which, map_show},
     runner::{Config, Harness, HarnessCommand, Plan, Runner},
 };
 use studio_test_support::{Behaviour, LauncherGuard, calls, fake, fake::fake_by_args, git, repo};
@@ -21,11 +27,16 @@ struct Answers(PathBuf);
 impl Harness for Answers {
     fn command(&self, plan: &Plan) -> Result<HarnessCommand, String> {
         if plan.kind == studio_server::runner::Kind::MapReview {
-            // The law kept first, or the one left when that was dropped.
-            let kept = ["law:app-writes-once/text", "law:app-reads-twice/text"];
+            // The law kept first, or one left when that was dropped.
+            let kept = ["app-writes-once", "app-reads-twice", "db-skips"];
+            let kept = kept.map(|law| format!("law:{law}/text"));
             assert!(kept.iter().any(|law| plan.prompt.contains(law)));
             assert!(!plan.folder.join(".git").exists());
             fs::write(self.0.join("pr-review"), plan.prompt).unwrap();
+            let mut asked = (fs::OpenOptions::new().create(true).append(true))
+                .open(self.0.join("pr-reviews"))
+                .unwrap();
+            asked.write_all(b"asked\n").unwrap();
             let until = Instant::now() + Duration::from_secs(45);
             while self.0.join("hold-review").exists() && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(10));
@@ -163,6 +174,17 @@ impl Bench {
         git(Path::new(&self.main), &["commit", "-qm", "Commit map"]);
     }
 
+    /// Where a Personal map is.
+    fn place(&self) -> PathBuf {
+        Path::new(&self.main).join(".git/plotkeeper/system-map.json")
+    }
+    /// The root's map copied into the Personal map's place.
+    fn personal(&self) {
+        let place = self.place();
+        fs::create_dir_all(place.parent().unwrap()).unwrap();
+        fs::copy(Path::new(&self.main).join("system-map.json"), place).unwrap();
+    }
+
     fn pr_flow(&mut self) {
         let root = Path::new(&self.main);
         let origin = self.dir.path().join("origin.git");
@@ -218,6 +240,13 @@ impl Bench {
             .filter(|call| call.args.starts_with(&["pr".into(), "create".into()]))
             .map(|call| call.stdin)
             .collect()
+    }
+    /// The one stored Law draft.
+    fn stored(&self) -> PathBuf {
+        let store = fs::read_dir(self.dir.path().join("law-drafts")).unwrap();
+        let files: Vec<_> = store.map(|file| file.unwrap().path()).collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        files.into_iter().next().unwrap()
     }
     fn view(&self) -> Value {
         serde_json::to_value(self.drafts.view(&self.main).unwrap()).unwrap()
@@ -386,12 +415,12 @@ fn a_fill_replaces_its_parts_ended_fill_and_reports_a_cancelled_run() {
     fs::remove_file(moved.dir.path().join("hold-writer")).unwrap();
     let stopped = moved.wait(|v| v["fills"][0]["state"] != "running");
     assert_eq!(
-        stopped["fills"][0]["number"], 7,
+        stopped["laws"].as_array().unwrap().len(),
+        2,
         "map moved to default branch: {stopped}"
     );
     assert!(stopped["muted"].is_null());
     assert!(!moved.dir.path().join("reviewer").exists());
-    assert_eq!(stopped["laws"], json!([]));
 }
 
 #[test]
@@ -436,6 +465,21 @@ fn assert_back_a_law_reads_kept_sentence(b: &Bench) {
     assert!(prompt.contains("Writes once."));
 }
 
+/// The first law kept is in the map's text `after`, and the second still waits.
+fn assert_joined_the_map(b: &Bench, after: &str, personal: bool) {
+    let map: Value = serde_json::from_str(after).unwrap();
+    let kept = json!({"id":"app-writes-once","on":"app","text":"Writes once.","backing":"trust"});
+    assert_eq!(map["laws"], json!([kept]), "kept trust law");
+    assert_eq!(ids(&b.view()), ["app-reads-twice"]);
+    if personal {
+        let git_sees = git(Path::new(&b.main), &["status", "--porcelain"]);
+        assert_eq!(git_sees, "A  app.rs\nA  db.rs", "nothing at the root");
+        assert_eq!(b.bodies(), [""; 0]);
+    } else {
+        assert_back_a_law_reads_kept_sentence(b);
+    }
+}
+
 /// The PR body of both laws kept, the second one edited.
 const KEPT_BODY: &str = "These laws are on trust.
 
@@ -447,18 +491,24 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
     for case in [
         "moved to default branch",
         "unchanged",
+        "Personal",
         "target gone",
         "symbolic link",
         "unreadable",
         "check fails",
     ] {
         let mut b = Bench::new();
-        if case == "moved to default branch" {
+        if case == "moved to default branch" || case == "Personal" {
             b.pr_flow();
+        }
+        let mut path = Path::new(&b.main).join("system-map.json");
+        if case == "Personal" {
+            b.personal();
+            fs::remove_file(&path).unwrap();
+            path = b.place();
         }
         b.drafts.start(&b.main, "app").unwrap();
         b.wait(|v| v["fills"][0]["state"] == "ready");
-        let path = Path::new(&b.main).join("system-map.json");
         let before = fs::read_to_string(&path).unwrap();
         let saved = b.dir.path().join("original.json");
         match case {
@@ -485,7 +535,8 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
             _ => {}
         }
         let seen = fs::read_to_string(&path).unwrap();
-        let id = (case == "unchanged").then_some("app-writes-once");
+        let one = case == "unchanged" || case == "Personal";
+        let id = one.then_some("app-writes-once");
         let result = b.drafts.keep(&b.main, id);
         let after = fs::read_to_string(&path).unwrap();
         if case == "moved to default branch" {
@@ -499,18 +550,9 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
             // Keep asks for the PR's review itself.
             assert!(b.kept_review().contains("\"asked\":true"));
             assert!(b.kept_review().contains("law:app-writes-once/text"));
-        } else if case == "unchanged" {
-            result.unwrap();
-            let map: Value = serde_json::from_str(&after).unwrap();
-            assert_eq!(
-                map["laws"][0],
-                json!({"id":"app-writes-once","on":"app","text":"Writes once.","backing":"trust"}),
-                "kept trust law"
-            );
-            assert_eq!(map["laws"].as_array().unwrap().len(), 1);
-            assert_eq!(b.view()["laws"].as_array().unwrap().len(), 1);
-            assert_eq!(b.view()["laws"][0]["id"], "app-reads-twice");
-            assert_back_a_law_reads_kept_sentence(&b);
+        } else if one {
+            assert!(result.unwrap().is_none(), "{case}");
+            assert_joined_the_map(&b, &after, case == "Personal");
         } else if case == "target gone" {
             result.unwrap();
             assert_eq!(b.view()["gone"], 2);
@@ -544,6 +586,424 @@ fn keep_writes_to_the_checkout_or_opens_a_pr_on_the_default_branch() {
             .any(|r| r.kind != studio_server::runner::Kind::LawDraft);
         assert!(!reviews || case == "moved to default branch", "{case}");
     }
+}
+
+#[test]
+fn laws_drafted_on_the_default_branch_wait_until_one_press_opens_their_pr() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.commit_map();
+    b.gh(Some("https://github.com/someone/app/pull/7"), "");
+    let gh = b.dir.path().join("gh");
+    // `gh auth status` says whether a PR can open at all. Nothing else is asked, and nothing is pushed.
+    let untouched = |when: &str| {
+        let asked = calls(&gh).into_iter().map(|call| call.args.join(" "));
+        let other: Vec<String> = asked.filter(|args| args != "auth status").collect();
+        assert_eq!(other, [""; 0], "{when}");
+        let origin = b.dir.path().join("origin.git");
+        assert_eq!(git(&origin, &["branch", "--list"]), "", "{when}");
+    };
+    b.drafts.start(&b.main, "app").unwrap();
+    let waiting = b.wait(|v| v["fills"][0]["state"] != "running");
+    assert_eq!(waiting["fills"][0]["state"], "ready", "{waiting}");
+    assert_eq!(ids(&waiting), ["app-writes-once", "app-reads-twice"]);
+    untouched("the fill ended");
+
+    // plotkeeper stops and starts between the fill and the press.
+    b.drafts = law_drafts(b.dir.path(), gh.clone(), &b.runner);
+    b.drafts.pick_up();
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(b.view()["laws"], waiting["laws"]);
+    untouched("a restart");
+
+    b.gh(None, "");
+    b.drafts.keep(&b.main, None).unwrap_err();
+    assert_eq!(b.view()["laws"], waiting["laws"], "a failed press");
+    b.gh(Some("https://github.com/someone/app/pull/7"), "");
+    let opened = b.drafts.keep(&b.main, None).unwrap().unwrap();
+    assert_eq!(opened.number, 7);
+    let bodies = b.bodies();
+    assert_eq!(bodies.len(), 2, "the failed press and the one that worked");
+    for sentence in ["Writes once.", "Reads twice."] {
+        assert!(bodies[1].contains(sentence), "{}", bodies[1]);
+    }
+    let done = b.view();
+    assert_eq!(done["laws"], json!([]));
+    assert_eq!(done["fills"][0]["number"], 7, "the sheet links to the PR");
+    assert!(b.kept_review().contains("\"asked\":true"));
+    b.wait(|_| {
+        let runs = b.runner.runs(&b.main).runs;
+        runs.iter().all(|run| run.outcome.is_some())
+    });
+    let reviews = fs::read_to_string(b.dir.path().join("pr-reviews")).unwrap();
+    assert_eq!(reviews, "asked\n", "the PR's review is asked for once");
+    assert!(!b.dir.path().join("reviewer").exists());
+}
+
+/// The laws of the map in `file`.
+fn laws_in(file: &Path) -> Vec<String> {
+    let map: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    let laws = map["laws"].as_array().unwrap().iter();
+    laws.map(|law| law["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// The ids of a view's laws.
+fn ids(view: &Value) -> Vec<String> {
+    let laws = view["laws"].as_array().unwrap().iter();
+    laws.map(|law| law["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_law_stays_with_the_map_it_was_drafted_on() {
+    use Which::{Mine, Team};
+    // Which map the laws are drafted on, and where the team's is.
+    for (on, other, committed) in [
+        (Mine, Team, true),
+        (Team, Mine, true),
+        (Mine, Team, false),
+        (Team, Mine, false),
+    ] {
+        let row = format!("drafted on {on:?}, the team's committed: {committed}");
+        let mut b = Bench::new();
+        b.pr_flow();
+        b.personal();
+        if committed {
+            b.commit_map();
+        } else {
+            // Beside a Personal map only a tracked one is the team's.
+            git(Path::new(&b.main), &["add", "system-map.json"]);
+        }
+        let root = Path::new(&b.main).join("system-map.json");
+        let (mine, team) = (b.place(), root.clone());
+        let show = |which| map_show(&b.main, which).unwrap();
+        let hold = b.dir.path().join("hold-writer");
+        fs::write(&hold, "").unwrap();
+        show(on);
+        b.drafts.start(&b.main, "app").unwrap();
+        // The user switches while the writer runs. The other map has the same part, with a fill of its own.
+        show(other);
+        assert_eq!(b.view()["fills"], json!([]), "{row}");
+        b.drafts.start(&b.main, "db").unwrap();
+        fs::remove_file(&hold).unwrap();
+        let there = b.wait(|v| v["fills"][0]["state"] != "running");
+        assert_eq!(there["fills"].as_array().unwrap().len(), 1, "{row}");
+        assert_eq!(ids(&there), ["db-skips"], "{row}");
+        assert_eq!(there["opens_pr"], other == Team && committed, "{row}");
+        show(on);
+        let here = b.wait(|v| v["fills"][0]["state"] != "running");
+        assert_eq!(ids(&here), ["app-writes-once", "app-reads-twice"], "{row}");
+        assert_eq!(here["opens_pr"], on == Team && committed, "{row}");
+
+        // Keep all takes the laws of the map on screen alone.
+        show(other);
+        let opened = b.drafts.keep(&b.main, None).unwrap();
+        assert_eq!(opened.is_some(), other == Team && committed, "{row}");
+        assert_eq!(b.view()["laws"], json!([]), "{row}");
+        // Keep on a page that still shows the law's own map, once the user switched in another tab.
+        let kept = b.drafts.keep(&b.main, Some("app-writes-once")).unwrap();
+        assert_eq!(kept.is_some(), on == Team && committed, "{row}");
+        show(on);
+        assert_eq!(ids(&b.view()), ["app-reads-twice"], "{row}");
+        b.drafts
+            .edit(&b.main, "app-reads-twice", "Reads three times.")
+            .unwrap();
+        b.drafts.keep(&b.main, None).unwrap();
+
+        let laws = |which: Which| {
+            if which == Mine || !committed {
+                laws_in(if which == Mine { &mine } else { &team })
+            } else {
+                let bodies = b.bodies().into_iter();
+                bodies
+                    .flat_map(|body| {
+                        let laws = body.lines().filter(|line| line.starts_with("- "));
+                        laws.map(|law| law.split('`').nth(3).unwrap().to_owned())
+                            .collect::<Vec<_>>()
+                    })
+                    .collect()
+            }
+        };
+        assert_eq!(laws(on), ["Writes once.", "Reads three times."], "{row}");
+        assert_eq!(laws(other), ["Skips."], "{row}");
+        if committed {
+            assert_eq!(laws_in(&root), [""; 0], "{row}: the checkout");
+        }
+    }
+}
+
+#[test]
+fn laws_go_with_their_map_through_a_share_and_back() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.personal();
+    let root = Path::new(&b.main).join("system-map.json");
+    fs::remove_file(&root).unwrap();
+    let config = || {
+        let mut config = studio_server::map_draft::Config::in_data(b.dir.path());
+        config.gh = Some(b.dir.path().join("gh"));
+        config
+    };
+    let maps = MapDrafts::new(config(), &b.runner);
+    b.drafts = maps.law_drafts.clone();
+    b.drafts.start(&b.main, "db").unwrap();
+    b.wait(|v| v["fills"][0]["state"] == "ready");
+    // The map changes places while the writer of another part runs.
+    let hold = b.dir.path().join("hold-writer");
+    fs::write(&hold, "").unwrap();
+    b.drafts.start(&b.main, "app").unwrap();
+    let broken = Broken {
+        at: "not removed",
+        stops: false,
+    };
+    let failing = MapDrafts::with_checkout(config(), &b.runner, Box::new(broken));
+    failing.share(&b.main, Ticked::default()).unwrap_err();
+    assert_eq!(ids(&b.view()), ["db-skips"], "a failed share");
+    maps.share(&b.main, Ticked::default()).unwrap();
+    assert_eq!(ids(&b.view()), ["db-skips"]);
+    fs::remove_file(&hold).unwrap();
+    b.wait(|v| v["laws"].as_array().unwrap().len() == 3);
+    b.drafts.keep(&b.main, Some("db-skips")).unwrap();
+    assert_eq!(laws_in(&root), ["Skips."]);
+    let shown = studio_server::map::read_shown(Path::new(&b.main));
+    assert_eq!(shown.root_map, None, "the Keep wrote it");
+
+    maps.unshare(&b.main).unwrap();
+    assert_eq!(ids(&b.view()), ["app-writes-once", "app-reads-twice"]);
+    b.drafts.keep(&b.main, None).unwrap();
+    let kept = ["Skips.", "Writes once.", "Reads twice."];
+    assert_eq!(laws_in(&b.place()), kept);
+    assert!(!root.exists());
+}
+
+/// A checkout whose move waits, before it removes the original, until the test lets it go on.
+struct Halting {
+    reached: std::sync::mpsc::Sender<()>,
+    go_on: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl studio_server::map_draft::CheckoutIo for Halting {
+    fn remove(&self, path: &Path) -> std::io::Result<()> {
+        self.reached.send(()).unwrap();
+        self.go_on.lock().unwrap().recv().unwrap();
+        fs::remove_file(path)
+    }
+}
+
+#[test]
+fn a_draft_laws_pressed_during_a_share_is_the_shared_maps() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.personal();
+    fs::remove_file(Path::new(&b.main).join("system-map.json")).unwrap();
+    let mut config = studio_server::map_draft::Config::in_data(b.dir.path());
+    config.gh = Some(b.dir.path().join("gh"));
+    let (reached, at_removal) = std::sync::mpsc::channel();
+    let (go_on, wait) = std::sync::mpsc::channel();
+    let halting = Halting {
+        reached,
+        go_on: wait.into(),
+    };
+    let maps = MapDrafts::with_checkout(config, &b.runner, Box::new(halting));
+    b.drafts = maps.law_drafts.clone();
+    std::thread::scope(|threads| {
+        let shared = threads.spawn(|| maps.share(&b.main, Ticked::default()));
+        at_removal.recv().unwrap();
+        let started = threads.spawn(|| b.drafts.start(&b.main, "db"));
+        // Long enough for the press to read what it reads without waiting.
+        std::thread::sleep(Duration::from_millis(500));
+        go_on.send(()).unwrap();
+        shared.join().unwrap().unwrap();
+        started.join().unwrap().unwrap();
+    });
+    assert_eq!(b.view()["fills"].as_array().unwrap().len(), 1);
+    b.wait(|v| ids(v) == ["db-skips"]);
+}
+
+#[test]
+fn a_switch_of_maps_while_draft_laws_asks_gh_drafts_for_neither() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.personal();
+    b.commit_map();
+    studio_server::personal_map::map_show(&b.main, Which::Team).unwrap();
+    let held = b.dir.path().join("held");
+    fs::write(&held, "").unwrap();
+    let asks = Behaviour {
+        record: true,
+        hold_while: Some(held.clone()),
+        ..Default::default()
+    };
+    let gh = fake(b.dir.path(), "gh", &asks);
+    std::thread::scope(|threads| {
+        let started = threads.spawn(|| b.drafts.start(&b.main, "app"));
+        let end = Instant::now() + Duration::from_secs(40);
+        while calls(&gh).is_empty() {
+            assert!(Instant::now() < end, "gh was not asked");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        studio_server::personal_map::map_show(&b.main, Which::Mine).unwrap();
+        fs::remove_file(&held).unwrap();
+        let refused = started.join().unwrap();
+        assert!(refused.is_err(), "{refused:?}");
+    });
+    assert_eq!(b.view()["fills"], json!([]));
+}
+
+/// Rewrites the stored draft as version 0.13.0 does: without what it doesn't know.
+fn rewritten_by_an_older_build(b: &Bench) {
+    let file = b.stored();
+    let mut draft: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    for fill in draft["fills"].as_array_mut().unwrap() {
+        fill.as_object_mut().unwrap().remove("map").unwrap();
+        for law in fill["proposals"].as_array_mut().unwrap() {
+            law.as_object_mut().unwrap().remove("drafted").unwrap();
+        }
+    }
+    for law in draft["laws"].as_array_mut().unwrap() {
+        law.as_object_mut().unwrap().remove("drafted").unwrap();
+    }
+    fs::write(file, draft.to_string()).unwrap();
+}
+
+#[test]
+fn unmarked_laws_follow_their_map_out_of_the_root() {
+    for (older, moved) in [(true, true), (true, false), (false, true), (false, false)] {
+        let row = format!("by an older build: {older}, now the Personal map: {moved}");
+        let mut b = Bench::new();
+        b.pr_flow();
+        b.drafts.start(&b.main, "app").unwrap();
+        b.wait(|v| v["fills"][0]["state"] == "ready");
+        if older {
+            rewritten_by_an_older_build(&b);
+        }
+        // The untracked map at the root moves into its place, or goes to the team. The team has one in the end either way.
+        if moved {
+            b.personal();
+        }
+        b.commit_map();
+        assert_eq!(
+            ids(&b.view()),
+            ["app-writes-once", "app-reads-twice"],
+            "{row}"
+        );
+        let opened = b.drafts.keep(&b.main, None).unwrap();
+        assert_eq!(opened.is_some(), !moved, "{row}");
+        assert_eq!(b.bodies().len(), usize::from(!moved), "{row}");
+        if moved {
+            assert_eq!(
+                laws_in(&b.place()),
+                ["Writes once.", "Reads twice."],
+                "{row}"
+            );
+        }
+        let root = Path::new(&b.main).join("system-map.json");
+        assert_eq!(laws_in(&root), [""; 0], "{row}");
+    }
+}
+
+#[test]
+fn the_frozen_law_draft_reads_with_the_map_of_each_law_and_fill() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.personal();
+    b.commit_map();
+    b.drafts.start(&b.main, "app").unwrap();
+    b.wait(|v| v["fills"][0]["state"] == "ready");
+    let frozen =
+        include_str!("../../understanding/tests/fixtures/stored/law-draft-v1/law-draft.json");
+    let mut kept: Value = serde_json::from_str(frozen).unwrap();
+    kept["project"] = b.main.clone().into();
+    fs::write(b.stored(), kept.to_string()).unwrap();
+    for (which, laws, fill) in [
+        // A failed delivery's laws are undecided again.
+        (
+            Which::Team,
+            vec!["app-writes-once", "app-reads-twice"],
+            json!("ready"),
+        ),
+        // One with no mark is of the Personal map.
+        (
+            Which::Mine,
+            vec!["db-skips", "db-unmarked"],
+            json!("failed"),
+        ),
+    ] {
+        map_show(&b.main, which).unwrap();
+        let view = b.view();
+        assert_eq!(ids(&view), laws, "{which:?}");
+        assert_eq!(view["fills"][0]["state"], fill, "{which:?}: {view}");
+    }
+    // Written again, it keeps every other field as it was.
+    b.drafts.drop_law(&b.main, "db-skips").unwrap();
+    kept["laws"].as_array_mut().unwrap().remove(2);
+    let now: Value = serde_json::from_slice(&fs::read(b.stored()).unwrap()).unwrap();
+    assert_eq!(now, kept);
+}
+
+#[test]
+fn a_law_of_a_map_that_is_gone_joins_no_other() {
+    for on in [Which::Mine, Which::Team] {
+        let mut b = Bench::new();
+        b.pr_flow();
+        b.personal();
+        git(Path::new(&b.main), &["add", "system-map.json"]);
+        if on == Which::Mine {
+            b.commit_map();
+        }
+        map_show(&b.main, on).unwrap();
+        b.drafts.start(&b.main, "app").unwrap();
+        b.wait(|v| v["fills"][0]["state"] == "ready");
+        let root = Path::new(&b.main).join("system-map.json");
+        let (gone, left) = match on {
+            Which::Mine => (b.place(), root),
+            Which::Team => (root, b.place()),
+        };
+        fs::remove_file(gone).unwrap();
+        assert_eq!(b.view()["laws"], json!([]), "{on:?}");
+        assert!(b.drafts.keep(&b.main, None).unwrap().is_none(), "{on:?}");
+        let refused = b.drafts.keep(&b.main, Some("app-writes-once")).unwrap_err();
+        assert!(
+            refused.contains("is not there any more"),
+            "{on:?}: {refused}"
+        );
+        assert_eq!(laws_in(&left), [""; 0], "{on:?}");
+        assert_eq!(b.bodies(), [""; 0], "{on:?}");
+    }
+}
+
+#[test]
+fn an_older_builds_running_fill_of_the_default_branch_stays_the_teams() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.commit_map();
+    let hold = b.dir.path().join("hold-writer");
+    fs::write(&hold, "").unwrap();
+    b.drafts.start(&b.main, "app").unwrap();
+    rewritten_by_an_older_build(&b);
+    // Beside it, a group that ended, whose laws that build held back for one PR.
+    let file = b.stored();
+    let mut draft: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let mut held = draft["fills"][0].clone();
+    held["view"] = json!({"id":"writer-db","part":"db","state":"running"});
+    held["run"] = Value::Null;
+    held["proposals"] = json!([
+        {"id":"db-skips","target":"part:db","sentence":"Skips.","files":["db.rs"],"flag":null,"why":null}
+    ]);
+    draft["fills"].as_array_mut().unwrap().push(held);
+    fs::write(file, draft.to_string()).unwrap();
+    b.personal();
+    fs::remove_file(hold).unwrap();
+    map_show(&b.main, Which::Team).unwrap();
+    let team = b.wait(|v| v["fills"][0]["state"] != "running");
+    assert_eq!(
+        ids(&team),
+        ["db-skips", "app-writes-once", "app-reads-twice"]
+    );
+    map_show(&b.main, Which::Mine).unwrap();
+    assert_eq!(b.view()["laws"], json!([]));
+    assert_eq!(b.view()["fills"], json!([]));
 }
 
 #[test]
@@ -702,74 +1162,69 @@ fn a_finished_run_keeps_its_answer_while_the_map_does_not_read() {
         }
         fs::remove_file(hold).unwrap();
         let ended = b.wait(|v| v["fills"][0]["state"] != "running");
+        let laws = ended["laws"].as_array().unwrap().len();
+        assert_eq!(laws, 2, "the writer's or reviewer's answer: {ended}");
         if committed {
-            // Its PR cannot be made from this map: the answer waits for the next press.
-            assert_eq!(ended["fills"][0]["state"], "failed");
+            // Its PR cannot be made from this map: the laws wait for one that reads.
+            assert!(b.drafts.keep(&b.main, None).is_err());
             fs::write(&path, map).unwrap();
             b.commit_map();
-            b.drafts.start(&b.main, "app").unwrap();
-            assert_eq!(b.view()["fills"][0]["number"], 7);
+            let opened = b.drafts.keep(&b.main, None).unwrap();
+            assert_eq!(opened.map(|pr| pr.number), Some(7));
             assert_eq!(b.bodies().len(), 1);
-        } else {
-            let laws = ended["laws"].as_array().unwrap().len();
-            assert_eq!(laws, 2, "the writer's or reviewer's answer: {ended}");
         }
         assert_eq!(b.dir.path().join("reviewer").exists(), !committed);
     }
 }
 
 #[test]
-fn a_start_does_not_wait_for_the_pr_of_a_writer_that_ended_meanwhile() {
+fn a_delivery_an_older_build_queued_opens_its_pr_once() {
     let mut b = Bench::new();
     b.pr_flow();
+    // Makes the stored file.
+    b.drafts.keep(&b.main, None).unwrap();
     b.commit_map();
-    let gh = fake(
-        b.dir.path(),
-        "gh",
-        &Behaviour {
-            stdout: "https://github.com/someone/app/pull/7".into(),
-            ..Default::default()
-        },
-    );
-    fs::write(b.dir.path().join("slow-writer"), "").unwrap();
-    b.drafts.start(&b.main, "app").unwrap();
-    // plotkeeper stops, and the writer ends without it.
-    let dir = b.dir.path().to_owned();
-    b.runner = runner(&dir);
-    b.drafts = law_drafts(&dir, gh, &b.runner);
-    let ended = || {
-        fs::read_dir(dir.join("runs"))
-            .unwrap()
-            .flatten()
-            .any(|run| {
-                fs::read_dir(run.path())
-                    .unwrap()
-                    .flatten()
-                    .any(|file| file.file_name() == "status.json")
-            })
+    let file = b.stored();
+    let mut draft: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let law = |id: &str, target: &str, sentence: &str| json!({"id":id,"target":target,"sentence":sentence,"files":["app.rs"],"flag":null,"why":null});
+    let head = git(Path::new(&b.main), &["rev-parse", "HEAD"]);
+    // What version 0.13.0 leaves when it stops between the end of a fill on the default branch's map and its PR.
+    draft["fills"] = json!([
+        {"view":{"id":"writer-app","part":"app","state":"running"},"others":[],"batch":"writer-app","commit":head,"pr_route":true,
+         "map_hash":0,"run":null,"proposals":[]}
+    ]);
+    draft["deliveries"] = json!([
+        {"id":"writer-app","fills":["writer-app"],"attempted":null,"failed":false,"laws":[
+            law("app-writes-once", "part:app", "Writes once."),
+            law("app-reads-twice", "part:app", "Reads twice.")
+        ]}
+    ]);
+    fs::write(&file, draft.to_string()).unwrap();
+    let slow = Behaviour {
+        stdout: "https://github.com/someone/app/pull/7".into(),
+        wait: Duration::from_secs(2),
+        record: true,
+        ..Default::default()
     };
-    fs::remove_file(dir.join("slow-writer")).unwrap();
-    let until = Instant::now() + Duration::from_secs(20);
-    while !ended() {
-        assert!(Instant::now() < until, "the writer never ended");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    fake(
-        &dir,
-        "gh",
-        &Behaviour {
-            stdout: "https://github.com/someone/app/pull/7".into(),
-            wait: Duration::from_secs(2),
-            ..Default::default()
-        },
-    );
-    b.runner.pick_up();
+    let gh = fake(b.dir.path(), "gh", &slow);
+    b.drafts.pick_up();
+    let started = b.view();
     assert_eq!(
-        b.view()["fills"][0]["state"],
-        "running",
-        "the start waited for the PR"
+        started["fills"][0]["state"], "running",
+        "the start waited for the PR: {started}"
     );
-    b.wait(|v| v["fills"][0]["number"] == 7);
+    let opened = b.wait(|v| v["fills"][0]["number"] == 7);
+    assert_eq!(opened["laws"], json!([]));
+
+    b.drafts = law_drafts(b.dir.path(), gh, &b.runner);
+    b.drafts.pick_up();
+    assert_eq!(
+        b.drafts.keep(&b.main, None).unwrap().map(|pr| pr.number),
+        None
+    );
+    let bodies = b.bodies();
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert!(bodies[0].contains("Writes once.") && bodies[0].contains("Reads twice."));
 }
 
 #[test]
@@ -913,16 +1368,11 @@ fn pickup_settles_a_writer_whose_end_the_draft_missed() {
     assert_eq!(ready.laws.len(), 2);
     assert!(matches!(ready.fills[0].state, State::Ready));
 
-    // The last writer has disappeared across a restart. Its sibling already saved its answer.
+    // The last writer has disappeared across a restart. Its sibling saved its answer in an older build, which held it back for one PR.
     let mut b = Bench::new();
     b.pr_flow();
     b.drafts.keep(&b.main, None).unwrap();
-    let file = fs::read_dir(b.dir.path().join("law-drafts"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
+    let file = b.stored();
     let mut draft: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     draft["fills"] = json!([
         {"view":{"id":"writer-app","part":"app","state":"running"},"map_hash":0,"batch":"both","run":null,
@@ -931,31 +1381,18 @@ fn pickup_settles_a_writer_whose_end_the_draft_missed() {
     ]);
     fs::write(file, draft.to_string()).unwrap();
     b.commit_map();
-    fake(
-        b.dir.path(),
-        "gh",
-        &Behaviour {
-            stdout: "https://github.com/someone/app/pull/7".into(),
-            wait: Duration::from_secs(2),
-            ..Default::default()
-        },
-    );
     b.drafts.pick_up();
     let reconciled = b.view();
     assert_eq!(
         reconciled["fills"][1]["state"], "failed",
         "missing run reconciled before serving"
     );
-    assert!(
-        reconciled["fills"][0]["number"].is_null(),
-        "pickup waited for slow gh"
-    );
-    let view = b.wait(|v| v["fills"][0]["number"] == 7);
+    assert_eq!(reconciled["fills"][0]["state"], "ready");
     assert_eq!(
-        view["fills"][0]["number"], 7,
-        "lost last writer should release its sibling’s laws"
+        reconciled["laws"][0]["id"], "app-writes-once",
+        "the sibling’s laws wait for a press: {reconciled}"
     );
-    assert_eq!(view["fills"][1]["state"], "failed");
+    assert_eq!(b.bodies(), [""; 0]);
 }
 
 #[test]
@@ -1123,9 +1560,9 @@ fn pickup_starts_a_merged_maps_fill_once_its_pending_file_is_gone() {
         .unwrap();
         b.drafts.pick_up();
         if pending_deleted {
-            let opened = b.wait(|v| v["fills"][0]["number"] == 7);
+            let waiting = b.wait(|v| v["laws"].as_array().unwrap().len() == 3);
             b.drafts.pick_up();
-            assert_eq!(b.view()["fills"], opened["fills"]);
+            assert_eq!(b.view()["fills"], waiting["fills"]);
         }
         b.wait(|_| !journal.exists());
         if !pending_deleted {
@@ -1171,28 +1608,47 @@ fn the_law_pr_requests_only_its_own_review_whatever_the_answer_on_automatic_brie
             json!({ "prBriefs": briefs }).to_string(),
         )
         .unwrap();
-        let hold = b.dir.path().join("hold-writer");
-        fs::write(&hold, "").unwrap();
         b.drafts.start(&b.main, "app").unwrap();
-        let id = b.view()["fills"][0]["id"].as_str().unwrap().to_owned();
-        // The local bare origin exposes GitHub's pull ref as soon as the branch arrives.
-        git(
-            &b.dir.path().join("origin.git"),
-            &[
-                "symbolic-ref",
-                "refs/pull/7/head",
-                &format!("refs/heads/law-draft/{id}"),
-            ],
-        );
+        b.wait(|v| v["fills"][0]["state"] == "ready");
+        assert!(!b.dir.path().join("map-reviews").exists());
+        let hold_pr = b.dir.path().join("hold-pr");
         let hold_review = b.dir.path().join("hold-review");
+        fs::write(&hold_pr, "").unwrap();
         fs::write(&hold_review, "").unwrap();
-        fs::remove_file(hold).unwrap();
-        // While the review request is still blocked, the fill already shows its PR.
-        b.wait(|_| b.dir.path().join("pr-review").exists());
-        let view = b.view();
-        fs::remove_file(hold_review).unwrap();
-        // An empty Keep waits for delivery, including any review request, to finish.
-        b.drafts.keep(&b.main, None).unwrap();
+        let opens = Behaviour {
+            stdout: "https://github.com/someone/app/pull/7".into(),
+            hold_while: Some(hold_pr.clone()),
+            ..Default::default()
+        };
+        fake_by_args(
+            b.dir.path(),
+            "gh",
+            &Behaviour::default(),
+            &[(&["--body-file", "-"], opens)],
+        );
+        let view = std::thread::scope(|scope| {
+            let press = scope.spawn(|| b.drafts.keep(&b.main, None));
+            let origin = b.dir.path().join("origin.git");
+            let pushed = || {
+                git(
+                    &origin,
+                    &["for-each-ref", "--format=%(refname)", "refs/heads"],
+                )
+            };
+            b.wait(|_| !pushed().is_empty());
+            // The local bare origin exposes GitHub's pull ref once the branch arrived.
+            git(
+                &origin,
+                &["symbolic-ref", "refs/pull/7/head", pushed().trim()],
+            );
+            fs::remove_file(hold_pr).unwrap();
+            // While the review request is still blocked, the fill already shows its PR.
+            b.wait(|_| b.dir.path().join("pr-review").exists());
+            let view = b.view();
+            fs::remove_file(hold_review).unwrap();
+            assert_eq!(press.join().unwrap().unwrap().map(|pr| pr.number), Some(7));
+            view
+        });
         let prompt = fs::read_to_string(b.dir.path().join("pr-review")).unwrap();
         assert!(prompt.contains("law:app-writes-once/text"), "{prompt}");
         assert_eq!(
@@ -1249,12 +1705,11 @@ fn the_map_source_decides_where_the_fill_arrives() {
         assert_eq!(start.is_ok(), allowed, "{case}: {start:?}");
         if allowed {
             let view = b.wait(|v| v["fills"][0]["state"] != "running");
-            if map == "checkout" {
-                assert_eq!(view["laws"].as_array().unwrap().len(), 2);
-            } else {
-                assert_eq!(view["fills"][0]["number"], 7, "{case}: {view}");
-                assert!(view["laws"].as_array().unwrap().is_empty());
-            }
+            assert_eq!(view["laws"].as_array().unwrap().len(), 2, "{case}: {view}");
+            let opened = b.drafts.keep(&b.main, None).unwrap();
+            let number = (map != "checkout").then_some(7);
+            assert_eq!(opened.map(|pr| pr.number), number, "{case}");
+            assert_eq!(b.view()["laws"], json!([]), "{case}");
         }
     }
 }
@@ -1361,7 +1816,8 @@ fn a_group_that_cannot_start_after_a_restart_releases_its_siblings_laws() {
     fs::write(&runs, "").unwrap();
     b.drafts.pick_up();
     let view = b.wait(|v| v["fills"][0]["state"] != "running");
-    assert_eq!(view["fills"][0]["number"], 7, "{view}");
+    assert_eq!(view["laws"].as_array().unwrap().len(), 1, "{view}");
+    let view = b.wait(|v| v["fills"][1]["state"] != "running");
     assert_eq!(view["fills"][1]["state"], "failed");
 
     // The reason of a whole map's failure goes once one of its parts was drafted again.
