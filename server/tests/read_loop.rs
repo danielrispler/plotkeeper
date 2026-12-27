@@ -139,15 +139,26 @@ fn a_row_the_writer_changed_is_sent_by_the_loop_alone_on_its_next_pass() {
     let dir = tempfile::tempdir().unwrap();
     let (log, _) = fixture_log(dir.path());
     let (app, sink) = app(&log);
-    Follower::start_at(&app, &log, NOW).pass();
+    let mut follower = Follower::start_at(&app, &log, NOW);
+    follower.pass();
     sink.take("sessions");
+    // A change of a row with no line for the loop to read, as a writer's is.
+    let renamed = serde_json::json!({
+        "session_id": FIRST, "hook_event_name": "StudioRename", "studio_name": "Renamed", "studio_received_ms": NOW,
+    });
+    app.core().apply(&renamed.to_string());
     let effects = ServerEffects::default();
     effects.attach(&app);
 
     effects.list();
+    assert!(sink.take("sessions").is_empty(), "not by the writer");
+    follower.pass();
 
-    assert!(sink.take("sessions").is_empty());
-    assert!(app.list_changed.load(Ordering::Acquire));
+    let lists = sink.take("sessions");
+    assert_eq!(lists.len(), 1);
+    let mut rows = lists[0].as_array().unwrap().iter();
+    let row = rows.find(|row| row["id"] == FIRST).unwrap();
+    assert_eq!(row["name"], "Renamed");
 }
 
 /// The list is megabytes, and each line of the log can change it: a row that did not change is not written again (#1718).
