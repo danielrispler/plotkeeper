@@ -701,6 +701,7 @@ fn read_checked(
 ) -> MapState {
     let chosen = crate::personal_map::chosen;
     let mut state = read_from(repo, || refs.default.clone(), pending, chosen);
+    crate::map_drift::date_parts(&state);
     state.history = state
         .source
         .as_deref()

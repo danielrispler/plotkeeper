@@ -621,6 +621,167 @@ fn a_part_is_drifted_when_a_light_edit_made_or_reshaped_it() {
     ]);
 }
 
+/// `file` written with `text` and committed on `main`, `seconds` from now by the commit's date.
+fn commit_in(bench: &Bench, seconds: u64, file: &str, text: &str) {
+    write(&bench.main, file, text);
+    git(&bench.main, &["add", "-A"]);
+    let at = studio_workbench::clock::now_ms() / 1000 + seconds;
+    let commit = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=Studio",
+            "-c",
+            "user.email=studio@example.com",
+        ])
+        .args(["-c", "maintenance.auto=false", "commit", "-qm", file])
+        .current_dir(&bench.main)
+        .env("GIT_COMMITTER_DATE", format!("@{at} +0000"))
+        .status();
+    assert!(commit.unwrap().success());
+}
+
+/// The Personal map's file in the repository's Git folder.
+fn personal_file(bench: &Bench) -> PathBuf {
+    bench.main.join(".git/plotkeeper/system-map.json")
+}
+
+/// The Personal map's file dated `seconds` from now, or before now when negative.
+fn date_personal(bench: &Bench, seconds: i64) {
+    let now = std::time::SystemTime::now();
+    let by = Duration::from_secs(seconds.unsigned_abs());
+    let at = if seconds < 0 { now - by } else { now + by };
+    let file = fs::File::options().write(true).open(personal_file(bench));
+    file.unwrap().set_modified(at).unwrap();
+}
+
+/// The team's map taken off the default branch and kept as a Personal one, as a move from the root leaves it: no record says what
+/// its text was checked against.
+fn personal_only(bench: &Bench) {
+    checkout_only(bench);
+    fs::create_dir(bench.main.join(".git/plotkeeper")).unwrap();
+    fs::rename(bench.main.join("system-map.json"), personal_file(bench)).unwrap();
+}
+
+/// A Personal map with no record, dated between a change of `b` and one of `a`.
+fn dated_between(bench: &Bench) {
+    personal_only(bench);
+    commit_in(bench, 50, "b/y.ts", "export const y = 2;\n");
+    commit_in(bench, 150, "a/x.ts", "export const x = 2;\n");
+    date_personal(bench, 100);
+}
+
+#[test]
+fn a_personal_map_with_no_record_drifts_from_its_files_date_at_its_first_read() {
+    check_drift(&[
+        (
+            "a change before the date and one after",
+            &dated_between,
+            &["a"],
+        ),
+        (
+            "an edit later, which dates the file anew",
+            &|b| {
+                dated_between(b);
+                b.state();
+                let named = json!({"kind": "set-text", "part": "a", "name": "Again"});
+                b.call("map_edit", json!({ "edit": named })).unwrap();
+                date_personal(b, 200);
+            },
+            &["a"],
+        ),
+        (
+            "a part an edit added",
+            &|b| {
+                dated_between(b);
+                b.state();
+                made(b);
+            },
+            &["a", "plugins"],
+        ),
+        (
+            "a pass from before the map moved, and an edit's mark",
+            &|b| {
+                dated_between(b);
+                let old = legacy_marks(b, &git(&b.main, &["rev-parse", "HEAD"]));
+                let text = fs::read(&old).unwrap();
+                let mut marks: Value = serde_json::from_slice(&text).unwrap();
+                marks["parts"]["b"] = json!({"edited": true});
+                fs::write(&old, marks.to_string()).unwrap();
+                b.state();
+                // An older build still finds its own record as it left it.
+                assert_eq!(fs::read_to_string(&old).unwrap(), marks.to_string());
+            },
+            &["b"],
+        ),
+        (
+            "no commit before the date",
+            &|b| {
+                dated_between(b);
+                date_personal(b, -1_000_000);
+            },
+            &[],
+        ),
+        (
+            "no default branch",
+            &|b| {
+                dated_between(b);
+                git(&b.main, &["branch", "-m", "work"]);
+            },
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn a_personal_maps_parts_drift_from_its_files_date_again_once_its_project_is_renamed() {
+    let bench = bench();
+    dated_between(&bench);
+    assert!(bench.focus());
+    assert_eq!(bench.drifted(), ["a"]);
+    let (old, new) = (bench.main.clone(), bench._dir.path().join("renamed"));
+    fs::rename(&old, &new).unwrap();
+    let bench = Bench { main: new, ..bench };
+    assert!(bench.focus());
+    assert_eq!(bench.drifted(), ["a"]);
+    // Back, for the temporary folder to delete.
+    fs::rename(&bench.main, &old).unwrap();
+}
+
+#[test]
+fn a_personal_map_and_the_teams_with_the_same_part_ids_drift_each_by_its_own_record() {
+    let bench = bench();
+    // The team's text is from before both changes, the user's from between them.
+    write(&bench.main, ".git/plotkeeper/system-map.json", MAP);
+    commit_in(&bench, 50, "b/y.ts", "export const y = 2;\n");
+    commit_in(&bench, 150, "a/x.ts", "export const x = 2;\n");
+    date_personal(&bench, 100);
+    assert!(bench.focus());
+    let drifted = |which: &str| {
+        bench.call("map_show", json!({ "which": which })).unwrap();
+        bench.drifted()
+    };
+    assert_eq!(drifted("mine"), ["a"]);
+    assert_eq!(drifted("team"), ["a", "b"]);
+    bench.still_true("supported");
+    assert_eq!(drifted("team"), Vec::<String>::new());
+    assert_eq!(drifted("mine"), ["a"]);
+    // A flag, an edit's mark and a pass on the user's map stay its own too.
+    map_drift::keep_flag(&bench.project(), "part:b/purpose", "old", "Why", None, 1).unwrap();
+    assert_eq!(drifted("mine"), ["a", "b"]);
+    assert_eq!(drifted("team"), Vec::<String>::new());
+    drifted("mine");
+    reshaped(&bench);
+    assert_eq!(drifted("team"), Vec::<String>::new());
+    commit_in(&bench, 200, "a/x.ts", "export const x = 3;\n");
+    drifted("mine");
+    bench.still_true("supported");
+    assert_eq!(drifted("team"), ["a"]);
+    // The team's still chosen, but gone: the user's map shows, by its own record, where b's flag is open yet.
+    git(&bench.main, &["rm", "-q", "system-map.json"]);
+    git(&bench.main, &["commit", "-qm", "no map"]);
+    assert_eq!(bench.drifted(), ["b"]);
+}
+
 fn marks_file(bench: &Bench) -> PathBuf {
     let name: String = studio_workbench::main_checkout(&bench.main)
         .unwrap()
