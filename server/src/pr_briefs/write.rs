@@ -18,6 +18,9 @@ pub struct Writing<'a> {
     pub store: &'a BriefStore,
     /// What a new head does to Daniel's read, and carrying it over (spec #477, part B); `None` treats every new head as today.
     pub reading: Option<&'a dyn Reading>,
+    /// Asked before each story starts, for a write no person pressed for: whether it may still start by itself. A project turned off or
+    /// a writer changed since stops it there (#1781). `None`: a press, which ends on the writer it named.
+    pub still: Option<&'a dyn Fn() -> bool>,
 }
 
 impl Writing<'_> {
@@ -25,10 +28,16 @@ impl Writing<'_> {
     fn judged_by(&self) -> JudgedBy {
         self.reading.map(Reading::judged_by).unwrap_or_default()
     }
+
+    /// The writer, unless this write may no longer start by itself: then it goes on as one without a writer.
+    fn writer(&self) -> Option<&dyn BriefWriter> {
+        self.writer
+            .filter(|_| self.still.is_none_or(|still| still()))
+    }
 }
 
 /// Writes the "Since you read" story of the push from `from` to `full`'s head (#497), stored apart (`BriefStore::since`); its
-/// failure is told to `log` and returned, and `seen` keeps whether the secret check stopped it.
+/// failure is told to `log` and returned, and `seen` keeps why plotkeeper stopped it, when it did.
 fn write_since(
     with: &Writing,
     seen: &Mutex<Seen>,
@@ -40,16 +49,19 @@ fn write_since(
         .reading
         .ok_or_else(|| CallError::from("no read to write a since story from"))
         .and_then(|reading| Ok(reading.since_source(full, from)?))
-        .and_then(|source| write_brief(with, &source, &mut log));
+        .and_then(|source| {
+            let writer = with.writer().ok_or("no writer may start it now")?;
+            write_brief(with, writer, &source, &mut log)
+        });
     if let Err(why) = &written {
         log(format!("write the since story: {why}"));
     }
-    let not_sent = written.as_ref().is_err_and(CallError::not_sent);
+    let refused = written.as_ref().err().and_then(CallError::refused);
     let mut seen = seen.lock().unwrap();
-    if not_sent {
-        (seen.since_not_sent).insert(full.meta.number, full.meta.head.clone());
+    if let Some(why) = refused {
+        (seen.since_refused).insert(full.meta.number, (full.meta.head.clone(), why));
     } else {
-        seen.since_not_sent.remove(&full.meta.number);
+        seen.since_refused.remove(&full.meta.number);
     }
     drop(seen);
     written
@@ -102,14 +114,12 @@ pub fn since_read(
 }
 
 /// The one call into the understanding crate that writes a brief.
-pub fn write_brief(
+fn write_brief(
     with: &Writing,
+    writer: &dyn BriefWriter,
     source: &PrSource,
     log: impl FnMut(String),
 ) -> Result<StoredBrief, CallError> {
-    let writer = with
-        .writer
-        .ok_or("no writer: the program that writes them was not found")?;
     write_pr_brief(writer, with.model, source, with.store, log)
 }
 
@@ -155,8 +165,9 @@ fn write_now(
 ) -> Result<Wrote, CallError> {
     let written = source().map_err(CallError::from).and_then(|source| {
         let has_loosenings = !source.loosenings.is_empty();
+        let writer = with.writer();
         let short = if has_loosenings {
-            with.writer.is_none()
+            writer.is_none()
         } else {
             fogs_nothing(&source)?
         };
@@ -164,10 +175,10 @@ fn write_now(
             return Ok(store_short(with, &source)?
                 .map_or(Wrote::Quiet, |brief| Wrote::Brief(Box::new(brief))));
         }
-        if with.writer.is_none() {
+        let Some(writer) = writer else {
             return Ok(Wrote::NeedsWriter);
-        }
-        write_brief(with, &source, &mut log).map(|brief| Wrote::Brief(Box::new(brief)))
+        };
+        write_brief(with, writer, &source, &mut log).map(|brief| Wrote::Brief(Box::new(brief)))
     });
     if let Err(why) = &written {
         log(format!("write the PR brief: {why}"));

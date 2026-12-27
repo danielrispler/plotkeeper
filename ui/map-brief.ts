@@ -41,7 +41,7 @@ import { BRIEF, explained, explainLine, explanationsOn, explainToggle, onExplana
 import { briefOpen, catchUpId, clearPlaying, decidedStillTrue, endCounts, mapReview, nextToCome, panel, player, playingBrief, playingCatchUp, prOf, ratifyRows, readingRatify, setPlaying, setReview, steps, stopWatching, streamNow, streams, watchLast } from "./map-brief-player.js";
 import { aim, light, reduced, stopLight, unlight } from "./map-brief-light.js";
 import { checkNode, checkWaits, grade, paintOrder, runOf, syncNext, wireTaps } from "./map-brief-check.js";
-import { NOT_SENT, removedNodes } from "./words.js";
+import { removedNodes } from "./words.js";
 
 // What stopped a row from opening, shown in its place until the next try.
 const problems = new Map<number, string>();
@@ -647,10 +647,10 @@ function streamFoot() {
   if (!said || !now || !stream) return;
   panel().querySelector(".stream-bar")?.classList.toggle("still", stream.state !== "writing");
   const { words: line, go } = streamLine(stream, now.step);
-  // A write the secret check stopped says so in place of "stopped", once the map's state has it.
+  // A write plotkeeper stopped says why in place of "stopped", once the map's state has it.
   const part = playingCatchUp()?.part;
   const offer = part ? own(currentMap()?.state.catch_ups, part) : undefined;
-  const words = stream.state === "stopped" && go === undefined && offer?.kind === "catch-up" && offer.not_sent ? NOT_SENT : line;
+  const words = (stream.state === "stopped" && go === undefined && offer?.kind === "catch-up" && offer.refused) || line;
   if (said.dataset.words === words) return;
   said.dataset.words = words;
   said.replaceChildren(words);

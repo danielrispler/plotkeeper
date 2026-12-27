@@ -1286,7 +1286,7 @@ fn check_story(
     }
     .map_err(|error| match error {
         CallError::Failed(why) => format!("the claim check gave nothing: {why}").into(),
-        not_sent @ CallError::NotSent(_) => not_sent,
+        refused => refused,
     })?;
     let none = BTreeSet::new();
     record.claim_flags_before = labelled(&claims, &none);

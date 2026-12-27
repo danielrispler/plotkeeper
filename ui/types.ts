@@ -652,9 +652,11 @@ export type MapState = {
   ci: Ci | null;
   // The PRs ready for review (open, not a draft), as last asked (`prs.rs`); the Map view's tray lists them.
   ready: ReadyPr[];
-  // The project's answer to "may its PRs be explained automatically?" (`settings::pr_consent`, #1486): "ask" while it has none. Only
-  // "on" writes a brief without a press.
-  pr_consent: "on" | "off" | "ask";
+  // The project's answer to "may its PRs be explained automatically?" (`settings::pr_consent`, #1486): "ask" while it has none, and "again"
+  // while its yes was not for who writes them now (#1781). Only "on" writes a brief without a press.
+  pr_consent: "on" | "off" | "ask" | "again";
+  // Whether a Map text review may start by itself too: the yes names who checks it.
+  reviews_alone: boolean;
   // The map items the part sheet says are not yet ratified (`ratify.rs`).
   ratify: PendingItem[];
   // The project's background runs and the pause line (`runner.rs`).
@@ -765,11 +767,11 @@ export type BackLawStarted = { kind: "run"; id: string } | { kind: "refused"; li
  * when the last write for it failed; or the chapter of the one PR's brief that lights the part. `outline`, with `ready`: what the sheet's
  * catch-up card shows of the stored one (#636), never its gist. `older`, while none is stored for the current list: the stored one written
  * for an earlier list whose every entry is still fogged (#638), its outline and the fog entries it covers (`fog`, their commits). `muted`:
- * why a press cannot write one (no `claude`), while none is stored for the current list (#1671). `not_sent`, with `failed`: nothing was
- * sent, as the secret check failed.
+ * why a press cannot write one (no `claude`), while none is stored for the current list (#1671). `refused`, with `failed`:
+ * why plotkeeper stopped it, in the words to show.
  */
 export type CatchUpOffer =
-  | { kind: "catch-up"; ready: boolean; writing: boolean; failed: boolean; not_sent?: boolean; stage?: CatchUpStage; outline?: CatchUpOutline; older?: { outline: CatchUpOutline; fog: string[] }; muted?: string }
+  | { kind: "catch-up"; ready: boolean; writing: boolean; failed: boolean; refused?: string; stage?: CatchUpStage; outline?: CatchUpOutline; older?: { outline: CatchUpOutline; fog: string[] }; muted?: string }
   | { kind: "chapter"; pr: number; chapter: number };
 /**
  * A stored part catch-up's title and, per step of its one chapter, the step's kind (`k`), headline (`h`) and, on a Must stay true
@@ -867,10 +869,11 @@ export type MapReview = { head: string; state: "idle" | "reviewing" | "done" | "
 // `read` and `chapters_read` (spec #957) count at the stored brief's head, the brief Daniel can see: `chapters_read` holds the indices of its chapters
 // read to their end, absent when none; a read at an older head does not count, one at the stored head does while the PR's head moved on (stale).
 // `asked`: the write running now (`writing`) was asked for by a press, or by an open in a project that is "on" (`pr_brief`), not written ahead; absent otherwise.
-// `not_sent`, with `failed`: nothing was sent, as the secret check failed. Without `failed`: only the "Since you read" story was stopped that way.
+// `refused`: why plotkeeper stopped the write, in the words to show (the secret check, or a writer whose tools are not surely off). Without
+// `failed`: only the "Since you read" story was stopped.
 // `quiet`: nothing tracked changed at this head, so there is nothing to explain; with `chapters`, those are of an older push's brief.
 export type BriefInfo = {
-  stale: boolean; writing: boolean; chapters: string[]; quiet: boolean; read?: boolean; chapters_read?: number[]; asked?: boolean; failed?: boolean; not_sent?: boolean; note?: string;
+  stale: boolean; writing: boolean; chapters: string[]; quiet: boolean; read?: boolean; chapters_read?: number[]; asked?: boolean; failed?: boolean; refused?: string; note?: string;
   since?: string; since_chapters?: string[]; short?: boolean;
 };
 export type ReadyPr = { number: number; title: string; head: string; branch?: string; brief: BriefInfo | null };
@@ -949,7 +952,7 @@ export type PastOffer = {
   // Null for a writer that tells no cost.
   estimate: Figure | null;
   median_ms: number | null;
-} & ({ state: "ready" | "stored" } | { state: "failed"; /** The secret check failed, so nothing was sent. */ not_sent?: boolean } | { state: "writing"; stage: CatchUpStage });
+} & ({ state: "ready" | "stored" } | { state: "failed"; /** Why plotkeeper stopped the write, in the words to show. */ refused?: string } | { state: "writing"; stage: CatchUpStage });
 /**
  * What `pr_panel` answers (`PrPanel` in `server/src/pr_briefs/view.rs`, spec #957): what the PR panel shows beyond the stored brief, for an open or a
  * merged PR. `branch`: null once merged. `head`: the PR's head while open, its landed commit once merged. `brief_head`: the
@@ -1191,10 +1194,11 @@ type FoundWriter = { kind: WriterKind; name: string; found: boolean; reason?: st
 export type Writers = { writers: FoundWriter[]; summaries_on: boolean; keys: WriterKind[]; base_url: string | null; key_store: string };
 /**
  * Who writes PR explanations and Catch up (`BriefWriters` in `server/src/pr_briefs/queue.rs`, #1774): the one chosen, null when the settings
- * name none that can; what writing them `needs`, a phrase that follows "need", null when they can be written; and every one the page offers.
+ * name none that can; what writing them `needs`, a phrase that follows "need", null when they can be written; every one the page offers; and
+ * `reviewer`, who checks a map's text by itself after an explanation, null when nothing here can.
  */
 export type BriefWriterRow = { kind: WriterKind; name: string; provider: string; model: string; effort: string; found: boolean };
-export type BriefWriters = { by: BriefWriterRow | null; needs: string | null; choices: BriefWriterRow[] };
+export type BriefWriters = { by: BriefWriterRow | null; needs: string | null; choices: BriefWriterRow[]; reviewer: Pick<BriefWriterRow, "kind" | "name" | "provider"> | null };
 type WriterOutcome = "passed" | "not_logged_in" | "quota" | "timeout" | "not_installed" | "empty" | "other";
 export type WriterTest = { outcome: WriterOutcome; line: string; settings: string | null };
 
@@ -1508,10 +1512,11 @@ export interface Commands {
   sessions: { args: None; reply: Session[] };
   set_api_key: { args: { writer: WriterKind; key?: string | null; baseUrl?: string | null } & Expecting; reply: string | null };
   set_explanations: { args: { on: boolean } & Expecting; reply: string };
-  // Saves the project's own answer (`MapState.pr_consent`) and sends `map-landed`.
   brief_writers: { args: None; reply: BriefWriters };
   set_brief_writer: { args: { writer: WriterKind; model: string } & Expecting; reply: string };
-  set_pr_briefs_auto: { args: Project & { on: boolean } & Expecting; reply: string };
+  // Saves the project's own answer (`MapState.pr_consent`) and sends `map-landed`. `named`: who the words of a yes said gets code; the
+  // server saves nothing when it is others by then.
+  set_pr_briefs_auto: { args: Project & { on: boolean; named?: WriterKind[] } & Expecting; reply: string };
   set_open_files_in: { args: { value: OpenFilesIn } & Expecting; reply: string };
   // Change and Confirm (spec #1056, "The plan"): the plan picked, saved confirmed; the reply is the new text, as a save's.
   set_plan: { args: { kind: Plan["kind"] } & Expecting; reply: string };

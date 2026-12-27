@@ -74,7 +74,7 @@ const CATCH_UP: Offer = Offer::CatchUp {
     ready: false,
     writing: false,
     failed: false,
-    not_sent: false,
+    refused: None,
     stage: None,
     outline: None,
     older: None,
@@ -860,7 +860,7 @@ fn a_write_that_panics_tells_the_page_and_marks_the_newest_fog_list_failed() {
     // The page hears the write ended, and the sheet offers a retry of the newest list.
     rig.wait(1);
     assert!(!rig.catch_ups.writing(&rig.rig.main, "a"));
-    assert_eq!(rig.catch_ups.failed(&rig.rig.main, "a", &list), Some(false));
+    assert_eq!(rig.catch_ups.failed(&rig.rig.main, "a", &list), Some(None));
     assert_eq!(*ends.lock().unwrap(), [false], "the story being read stops");
 }
 
@@ -878,19 +878,26 @@ fn an_offer_says_its_write_was_not_sent_for_that_fog_list_alone() {
             Offer::CatchUp {
                 ready,
                 failed,
-                not_sent,
+                refused,
                 ..
-            } => (ready, failed, not_sent),
+            } => (ready, failed, refused),
             chapter => panic!("{chapter:?}"),
         }
     };
     rig.press("a", &writer, false);
     rig.wait(1);
-    assert_eq!(said(&rig.fog("a")), (false, true, true));
+    assert_eq!(
+        said(&rig.fog("a")),
+        (
+            false,
+            true,
+            Some("Not sent: the secret check failed.".into())
+        )
+    );
     assert!(writer.wrote().is_empty(), "nothing was sent");
     // The next push takes that text away, so the part's whole diff no longer holds it.
     rig.push("a", "3");
-    assert_eq!(said(&rig.fog("a")), (false, false, false), "another list");
+    assert_eq!(said(&rig.fog("a")), (false, false, None), "another list");
 }
 
 // ---- written at a turn's end ----

@@ -26,15 +26,15 @@ pub enum Offer {
     /// The one PR's brief has a chapter that lights the part: that chapter opens.
     Chapter { pr: u64, chapter: usize },
     /// A part catch-up: `ready` when one is stored for the part's current fog list, `writing` while one is written, `failed` when
-    /// the last write for this fog list failed, `not_sent` when the secret check stopped it, so nothing was sent. `stage`: which call of the write runs now (#450). `outline`, when `ready`: what the
+    /// the last write for this fog list failed, `refused` with why plotkeeper stopped it, when it did (`CallError::refused`). `stage`: which call of the write runs now (#450). `outline`, when `ready`: what the
     /// sheet's catch-up card shows of it (#636). `older`, while none is stored for the current list: the stored one Daniel can read
     /// meanwhile (#638). `muted`: why a press cannot write it, while none is stored for the current list (#1671).
     CatchUp {
         ready: bool,
         writing: bool,
         failed: bool,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        not_sent: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        refused: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         stage: Option<Stage>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -115,7 +115,7 @@ pub fn offer(
         ready: false,
         writing: false,
         failed: false,
-        not_sent: false,
+        refused: None,
         stage: None,
         outline: None,
         older: None,
@@ -184,8 +184,8 @@ pub enum Told<'a> {
 /// Told a project's name, and what came of a write's draft in it.
 type Tell = Arc<dyn Fn(&str, &Draft, Told) + Send + Sync>;
 
-/// The fog list whose write failed, by project and part, and whether the secret check stopped it.
-type Failed = HashMap<(String, String), (Vec<String>, bool)>;
+/// The fog list whose write failed, by project and part, and why plotkeeper stopped it, when it did.
+type Failed = HashMap<(String, String), (Vec<String>, Option<String>)>;
 
 /// Per project and part being written: the fog list being written, and the one asked for meanwhile, written once that one ends.
 type Busy = HashMap<(String, String), (Vec<String>, Option<Vec<String>>)>;
@@ -241,7 +241,7 @@ impl Drop for Claim {
                 self.failed
                     .lock()
                     .unwrap()
-                    .insert(self.key.clone(), (list, false));
+                    .insert(self.key.clone(), (list, None));
             }
             drop(busy);
             self.ended(draft, None);
@@ -342,13 +342,13 @@ impl CatchUps {
             .cloned()
     }
 
-    /// Whether the write over `fog` failed: with whether the secret check stopped it.
-    fn failed(&self, project: &str, part: &str, fog: &[String]) -> Option<bool> {
+    /// Whether the write over `fog` failed: with why plotkeeper stopped it, when it did.
+    fn failed(&self, project: &str, part: &str, fog: &[String]) -> Option<Option<String>> {
         self.failed
             .lock()
             .unwrap()
             .get(&(project.to_string(), part.to_string()))
-            .and_then(|(list, not_sent)| (list == fog).then_some(*not_sent))
+            .and_then(|(list, refused)| (list == fog).then(|| refused.clone()))
     }
 }
 
@@ -480,7 +480,7 @@ fn catch_up_offer(
         ready: stored.is_some(),
         writing: catch_ups.writing(project, part),
         failed: failed.is_some(),
-        not_sent: failed == Some(true),
+        refused: failed.flatten(),
         stage: catch_ups.draft(project, part).map(|d| d.stage),
         outline: stored.as_ref().map(outline),
         older: older.map(|o| Older {
@@ -585,7 +585,7 @@ fn start(
             });
             if let Err(why) = &written {
                 log::warn!("write the part catch-up of {part}: {why}");
-                let failure = (fog.clone(), why.not_sent());
+                let failure = (fog.clone(), why.refused());
                 failed
                     .lock()
                     .unwrap()

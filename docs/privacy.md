@@ -36,16 +36,16 @@ From version 0.13.0, plotkeeper keeps and sends less. Secret-named files are tol
 
 ## What is sent to an AI provider
 
-For all of these but an API key, plotkeeper runs the provider's own command on your computer (`claude`, `codex` and so on), with your own login. The text goes wherever that command is set up to send it, except that plotkeeper ignores your Codex config file and uses only your Codex login.
+For all of these but an API key, plotkeeper runs the provider's own command on your computer (`claude`, `codex` and so on), with your own login. The text goes wherever that command is set up to send it, except that plotkeeper ignores your Codex config file and uses only your Codex login. Before it sends Codex anything, it asks the installed Codex to confirm that its tools are off, and sends nothing if it can't.
 
 ### Off until you turn it on
 
-PR briefs and map text reviews start on their own only in a project you turned on, while plotkeeper runs. They need a project with a system map. PR briefs, and the catch-ups, merged PRs' stories, pre-flights and law sentences you press for, use the program picked under "PR explanations and Catch up" in Settings: `claude` unless you pick `codex`. When that program is not installed, nothing is sent, and plotkeeper never switches to the other by itself. After you pick another program, the projects you turned on use it too. Map text reviews always use `claude`, and do not start without it. You answer for each project: the PR panel asks on an open PR, and Settings has the switch.
+PR briefs and map text reviews start on their own only in a project you turned on, while plotkeeper runs. They need a project with a system map. PR briefs, and the catch-ups, merged PRs' stories, pre-flights and law sentences you press for, use the program picked under "PR explanations and Catch up" in Settings: `claude` unless you pick `codex`. When that program is not installed, nothing is sent, and plotkeeper never switches to the other by itself. Map text reviews always use `claude`, and do not start without it. You answer for each project: the PR panel asks on an open PR, and Settings has the switch. The question names every company that then gets code without a press, and your yes covers only those. After you pick another program, nothing starts on its own in any project until you say yes there again, also when you go back to a program you used before.
 
 - **PR briefs.** In a project you turned on, when a pull request is open and not a draft, whoever wrote it. Sent: its title and description, the issue it closes, its check results, the system map, and up to 64 KB of the diff. The PRs already open when you turn a project on are not sent until you open or press for one, or it gets a new push. Of the PRs already open when plotkeeper starts, it sends only those whose last commit is under 2 hours old, at most 3 in each project; the others wait until you open them. A new push to the PR can send it again.
 - **Map text reviews.** After a brief of your own PR, in a project you turned on, when that PR changes map text. Claude Code gets a copy of the project's files at that PR, with tools that can only read and search files. One case starts without the switch: the review of a PR that you opened for drafted laws.
 
-If your `settings.json` already has `prBriefs.auto` set to `true`, every project with no answer of its own counts as turned on.
+If your `settings.json` already has `prBriefs.auto` set to `true`, every project with no answer of its own counts as turned on for Claude Code alone, until you pick Claude Code anew after another program.
 
 - **Turn summaries and the other session texts.** On a new install these stay off until you pick a writer in Settings and its Test passes. They are already on if you used a version from before that Test, or if `settings.json` names a writer. Once on, they are written at the end of each turn, when a session starts, and for a finished subagent when you open it. Sent: your prompts, the agent's replies and questions, your answers, a subagent's task and result, file names and line counts, check commands and their results, parts of the diff, the session's folder, and names from your map.
 
@@ -77,7 +77,7 @@ The writer you pick decides who gets them, and the one you pick for PR explanati
 
 Around a background run, or when you press Detect again, plotkeeper may also run `claude -p /usage` to read how much of your plan is used.
 
-A background run (a map text review, First map, Update map, Draft laws, Back a law or Explore this) works in a sandbox on a copy. The sandbox blocks credential folders such as `~/.ssh` and plotkeeper's own data folder. It does not block reading the rest of your home folder. On Linux, a run that uses a shell (Back a law) also blocks the rest of your home folder, apart from the toolchains it needs. Windows has no such sandbox: there a run gets no shell, Claude Code's own permission rules keep its file tools out of those folders, and Back a law does not run.
+A background run (a map text review, First map, Update map, Draft laws, Back a law or Explore this) works in a sandbox on a copy. The sandbox blocks plotkeeper's own data folder and credential folders such as `~/.ssh`, with the folders where Claude Code, Codex and Antigravity keep their logins (`~/.claude`, `~/.codex` and `~/.gemini`). It does not block reading the rest of your home folder. On Linux, a run that uses a shell (Back a law) also blocks the rest of your home folder, apart from the toolchains it needs. Windows has no such sandbox: there a run gets no shell, Claude Code's own permission rules keep its file tools out of those folders, and Back a law does not run.
 
 ## What is sent to GitHub and your git host
 

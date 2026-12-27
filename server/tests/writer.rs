@@ -10,7 +10,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use studio_server::{App, Follower, Sink};
-use studio_test_support::{Behaviour, calls, fake, git};
+use studio_test_support::{Behaviour, calls, fake, fake_codex, git};
 use studio_understanding::{
     CardStore, ClaudeWriter, Effects, FakeWriter, Fault, RiskNotes, fail_check_on,
 };
@@ -238,7 +238,7 @@ fn a_page_opened_after_the_notice_asks_for_it() {
 fn a_passed_test_saves_the_choice_and_turns_summaries_on_and_a_failed_one_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("events.jsonl");
-    let codex = fake(
+    let codex = fake_codex(
         dir.path(),
         "codex",
         &Behaviour {
@@ -275,7 +275,7 @@ fn a_passed_test_saves_the_choice_and_turns_summaries_on_and_a_failed_one_change
     let off = studio_server::api::call(&app, &NoPage, "writers", serde_json::Value::Null).unwrap();
     assert_eq!(off["summaries_on"], false, "{off}");
 
-    fake(
+    fake_codex(
         dir.path(),
         "codex",
         &Behaviour {
@@ -446,7 +446,11 @@ fn with_no_claude_exe_the_other_writers_tests_pass_and_save_the_choice() {
             stdout: reply.into(),
             ..Default::default()
         };
-        fake(dir.path(), name, &behaviour);
+        if name == "codex" {
+            fake_codex(dir.path(), name, &behaviour);
+        } else {
+            fake(dir.path(), name, &behaviour);
+        }
     }
     // SAFETY: nextest runs each test in its own process, and this one has started no thread yet.
     unsafe { std::env::set_var("PATH", dir.path()) };

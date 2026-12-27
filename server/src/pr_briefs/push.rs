@@ -33,8 +33,8 @@ impl JudgedBy {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Failure {
     pub(super) head: String,
-    /// The secret check failed, so nothing was sent.
-    pub(super) not_sent: bool,
+    /// Why plotkeeper stopped it (`CallError::refused`).
+    pub(super) refused: Option<String>,
 }
 
 /// The heads the lookups saw last, per PR, for "the same head at two lookups in a row".
@@ -46,8 +46,8 @@ pub struct Seen {
     pub(super) quiet: HashMap<(u64, String), JudgedBy>,
     /// The head whose write failed, per PR: it is not retried at every lookup, only when the head changes or Daniel opens the brief.
     pub(super) failed: HashMap<u64, Failure>,
-    /// The head whose "Since you read" story the secret check stopped, per PR, until a write of it gets past the check.
-    pub(super) since_not_sent: HashMap<u64, String>,
+    /// The head whose "Since you read" story plotkeeper stopped and why, per PR, until a write of it is not stopped.
+    pub(super) since_refused: HashMap<u64, (String, String)>,
     /// The PRs and heads whose brief needs the writer, which the lookup did not have (no `claude`, or a project that is not "on"), and
     /// those that were open when the project was turned on (#1486): no failure, and not gathered again. A press, an open that writes
     /// or the next push ends it.
@@ -68,16 +68,19 @@ impl Seen {
         self.failed.get(&pr).is_some_and(|f| f.head == head)
     }
 
-    /// Whether the secret check stopped the last write of PR `pr`'s brief, or of its since story, at `head`.
-    pub(super) fn not_sent(&self, pr: u64, head: &str) -> bool {
-        (self.failed.get(&pr)).is_some_and(|f| f.head == head && f.not_sent)
-            || self.since_not_sent.get(&pr).is_some_and(|h| h == head)
+    /// Why plotkeeper stopped the last write of PR `pr`'s brief, or of its since story, at `head`, when it did.
+    pub(super) fn refused(&self, pr: u64, head: &str) -> Option<String> {
+        let brief = self.failed.get(&pr).filter(|f| f.head == head);
+        let since = self.since_refused.get(&pr).filter(|(h, _)| h == head);
+        brief
+            .and_then(|f| f.refused.clone())
+            .or_else(|| since.map(|(_, why)| why.clone()))
     }
 
     pub(super) fn brief_failed(&mut self, pr: u64, head: &str, why: &CallError) {
         let failure = Failure {
             head: head.to_string(),
-            not_sent: why.not_sent(),
+            refused: why.refused(),
         };
         self.failed.insert(pr, failure);
     }

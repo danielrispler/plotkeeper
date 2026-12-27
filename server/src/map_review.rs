@@ -24,7 +24,7 @@
 use crate::ratify::{Detail, MapItem};
 use crate::records::Records;
 use crate::runner::{End, Kind, Limits, Outcome, Request, Runner, Turn};
-use crate::settings::{PrConsent, pr_consent};
+use crate::settings::reviews_alone;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::{
@@ -1022,11 +1022,11 @@ impl MapReviews {
         reviews
     }
 
-    /// Whether the review whose run's turn has come still starts: its project is "on", or a person asked for it (spec #1485,
+    /// Whether the review whose run's turn has come still starts: its project is "on" for it (`settings::reviews_alone`), or a person asked for it (spec #1485,
     /// "Reviews already queued follow the answer too"). One that does not is no longer kept, so its head is not reviewed, rather than
     /// failed. The runner holds its lock across this, so it calls nothing of the runner, and tells of the change on a thread of its own.
     fn starts(&self, turn: Turn) -> bool {
-        if pr_consent(turn.project) == PrConsent::On {
+        if reviews_alone(turn.project) {
             return true;
         }
         let guard = self.lock();
@@ -1117,7 +1117,7 @@ impl MapReviews {
     pub fn brief_stored(&self, project: &str, pr: u64, head: &str) {
         // Not "on" for the project: no review starts by itself, even after a brief a person pressed for; "Review map text" still runs
         // (#1206, #1486).
-        if pr_consent(project) != PrConsent::On
+        if !reviews_alone(project)
             || self
                 .runner
                 .upgrade()
@@ -1508,7 +1508,7 @@ impl MapReviews {
         }
         if matches!(outcome.end, End::NotLoggedIn | End::RateLimited) {
             // Its turn would drop it (`starts`), so it is not submitted again.
-            if !kept.asked && pr_consent(project) != PrConsent::On {
+            if !kept.asked && !reviews_alone(project) {
                 record.heads.remove(head);
                 self.write(&record);
                 return None;
@@ -1594,7 +1594,7 @@ impl MapReviews {
                 self.late_verdicts(&record.project, record.pr);
             }
             let reviewing = |head: &Head| head.state == ReviewState::Reviewing;
-            let on = pr_consent(&record.project) == PrConsent::On;
+            let on = reviews_alone(&record.project);
             let kept = record.heads.len();
             // It never reached the queue, where its turn would drop it.
             (record.heads)

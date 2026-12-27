@@ -3,8 +3,11 @@
 //! (`ui/settings.ts`), so a broken file is reported there and the last good one stays in effect.
 
 use jsonc_parser::{
-    ParseOptions,
+    CollectOptions, ParseOptions, ast,
+    common::{Range, Ranged},
     cst::{CstInputValue, CstObject, CstObjectProp, CstRootNode},
+    parse_to_ast,
+    tokens::Token,
 };
 use std::fmt::Write as _;
 use std::{
@@ -31,12 +34,9 @@ pub fn settings_files() -> serde_json::Value {
     serde_json::json!({ "settings": settings, "keymap": keymap })
 }
 
-/// `settings.json`'s text as an editable tree.
-fn parsed(text: &str) -> Result<CstRootNode, String> {
-    // An empty file is the defaults: an empty object.
-    let source = if text.trim().is_empty() { "{}" } else { text };
-    // Only what the page's parser reads (`ui/settings.ts`): comments and trailing commas, nothing else JSON5 allows.
-    let jsonc = ParseOptions {
+/// Only what the page's parser reads (`ui/settings.ts`): comments and trailing commas, nothing else JSON5 allows.
+fn jsonc() -> ParseOptions {
+    ParseOptions {
         allow_loose_object_property_names: false,
         allow_missing_commas: false,
         allow_single_quoted_strings: false,
@@ -46,9 +46,18 @@ fn parsed(text: &str) -> Result<CstRootNode, String> {
         allow_non_finite_numbers: false,
         allow_extended_string_escapes: false,
         ..ParseOptions::default()
-    };
-    CstRootNode::parse(source, &jsonc)
-        .map_err(|e| format!("settings.json could not be parsed: {e}"))
+    }
+}
+
+/// `settings.json`'s text as an editable tree.
+fn parsed(text: &str) -> Result<CstRootNode, String> {
+    // An empty file is the defaults: an empty object.
+    let source = if text.trim().is_empty() { "{}" } else { text };
+    CstRootNode::parse(source, &jsonc()).map_err(unparsed)
+}
+
+fn unparsed(e: jsonc_parser::errors::ParseError) -> String {
+    format!("settings.json could not be parsed: {e}")
 }
 
 /// The members of `object` named `name`, in order. A file can hold a key twice, and every JSON reader takes the last, so the last is the
@@ -56,6 +65,23 @@ fn parsed(text: &str) -> Result<CstRootNode, String> {
 fn named(object: &CstObject, name: &str) -> Vec<CstObjectProp> {
     let is = |prop: &CstObjectProp| prop.decoded_name().is_some_and(|found| found == name);
     object.properties().into_iter().filter(is).collect()
+}
+
+/// A value the page writes, for the tree.
+fn input(value: &serde_json::Value) -> Result<CstInputValue, String> {
+    match value {
+        serde_json::Value::Bool(b) => Ok(CstInputValue::from(*b)),
+        serde_json::Value::Number(n) => n
+            .as_f64()
+            .map(CstInputValue::from)
+            .ok_or("a number out of range".to_string()),
+        serde_json::Value::String(s) => Ok(CstInputValue::from(s.as_str())),
+        serde_json::Value::Array(list) => {
+            let list: Result<_, _> = list.iter().map(input).collect();
+            Ok(CstInputValue::Array(list?))
+        }
+        other => Err(format!("a {other} is not a setting the page writes")),
+    }
 }
 
 /// `text` with the setting at `path` set to `value`, or removed when `value` is none, as one minimal edit that leaves
@@ -66,17 +92,7 @@ fn edit_text(
     value: Option<&serde_json::Value>,
 ) -> Result<String, String> {
     let (leaf, parents) = path.split_last().ok_or("no setting named")?;
-    let value = value
-        .map(|value| match value {
-            serde_json::Value::Bool(b) => Ok(CstInputValue::from(*b)),
-            serde_json::Value::Number(n) => n
-                .as_f64()
-                .map(CstInputValue::from)
-                .ok_or("a number out of range".to_string()),
-            serde_json::Value::String(s) => Ok(CstInputValue::from(s.as_str())),
-            other => Err(format!("a {other} is not a setting the page writes")),
-        })
-        .transpose()?;
+    let value = value.map(input).transpose()?;
     let root = parsed(text)?;
     let mut object = root
         .object_value()
@@ -429,7 +445,7 @@ fn brief_backfill_in(text: &str) -> studio_core::CatchUp {
     backfill
 }
 
-/// A project's answer to "may its PRs be explained automatically?" (spec #1485, "Consent").
+/// A project's answer to "may its PRs be explained automatically?" (spec #1485, "Consent"), for the provider that would explain them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PrConsent {
@@ -437,20 +453,72 @@ pub enum PrConsent {
     Off,
     /// Not asked yet.
     Ask,
+    /// It said yes, and not to this provider: it is asked again (#1781).
+    Again,
 }
 
-/// Whether what calls Claude Code about `project`'s PRs may start by itself: briefs, "Since you read" stories and map text reviews.
-/// Read from the file on each call, so a saved or hand-made change takes effect at once (#1206). A typo never sends code: a file that
-/// cannot be read or parsed is off, and so is a value that is not a boolean.
+/// `project`'s answer for the program that writes explanations now. Read from the file on each call, so a saved or hand-made change
+/// takes effect at once (#1206). A typo never sends code: a file that cannot be read or parsed is off, and so is a value that is not
+/// understood.
 pub fn pr_consent(project: &str) -> PrConsent {
     match paths().map(|[settings, _]| fs::read_to_string(settings)) {
-        Some(Ok(text)) => pr_consent_in(&text, project),
+        Some(Ok(text)) => pr_consent_in(&text, project, brief_choice_in(&text).writer),
         Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => PrConsent::Off,
         _ => PrConsent::Ask,
     }
 }
 
-fn pr_consent_in(text: &str, project: &str) -> PrConsent {
+/// Whether an explanation by `writer` may start by itself in `project`: it still writes them, and the project's yes names it. The two are
+/// read from one text, so a write in hand never goes on after another provider was picked (#1781).
+pub fn explains_alone(project: &str, writer: WriterKind) -> bool {
+    settings_text().is_some_and(|text| {
+        brief_choice_in(&text).writer == Some(writer)
+            && pr_consent_in(&text, project, Some(writer)) == PrConsent::On
+    })
+}
+
+/// Whether a Map text review may start by itself in `project`.
+pub fn reviews_alone(project: &str) -> bool {
+    settings_text().is_some_and(|text| reviews_alone_in(&text, project))
+}
+
+/// Its yes names the program that reviews, and nothing waits to be asked again: after a change of the explanations' writer nothing runs
+/// by itself until the project's next yes (spec #1778, rule 4).
+fn reviews_alone_in(text: &str, project: &str) -> bool {
+    [brief_choice_in(text).writer, reviewer_in(text)]
+        .into_iter()
+        .all(|provider| pr_consent_in(text, project, provider) == PrConsent::On)
+}
+
+/// The program that checks a map's text: `backgroundRuns.harness`, when a background run can start on it.
+pub fn reviewer() -> Option<WriterKind> {
+    reviewer_in(&settings_text().unwrap_or_default())
+}
+
+fn reviewer_in(text: &str) -> Option<WriterKind> {
+    run_provider(&run_settings_in(text, "").harness)
+}
+
+/// The provider `backgroundRuns.harness` names, when a background run can start on its program.
+pub fn run_provider(harness: &str) -> Option<WriterKind> {
+    provider_named(harness).filter(|kind| kind.runs())
+}
+
+/// The text of `settings.json`, if it can be read.
+fn settings_text() -> Option<String> {
+    paths().and_then(|[settings, _]| fs::read_to_string(settings).ok())
+}
+
+/// The provider `settings.json` calls `name`.
+fn provider_named(name: &str) -> Option<WriterKind> {
+    serde_json::from_value(name.into()).ok()
+}
+
+/// Who a yes from before a yes named anyone was given to: Claude Code alone could write then.
+const UNNAMED_YES: WriterKind = WriterKind::Claude;
+
+/// The answer for `provider`, the one that would run; none: no program can, so a yes counts for nothing.
+fn pr_consent_in(text: &str, project: &str, provider: Option<WriterKind>) -> PrConsent {
     // `None`: the key is missing. `Some(None)`: it is there and is not an object.
     let object = |of: &CstObject, name: &str| named(of, name).pop().map(|prop| prop.object_value());
     let Some(root) = parsed(text).ok().and_then(|root| root.object_value()) else {
@@ -461,25 +529,44 @@ fn pr_consent_in(text: &str, project: &str) -> PrConsent {
         Some(None) => return PrConsent::Off,
         Some(Some(briefs)) => briefs,
     };
-    let mut answers = match object(&briefs, "projects") {
+    let mut answers: Vec<_> = match object(&briefs, "projects") {
         None => vec![],
         Some(None) => return PrConsent::Off,
-        Some(Some(projects)) => answers_of(&projects, project),
+        Some(Some(projects)) => (answers_of(&projects, project).iter())
+            .map(said_yes_to)
+            .collect(),
     };
     if answers.is_empty() {
-        answers.extend(named(&briefs, "auto").pop());
+        let auto = named(&briefs, "auto").pop();
+        // Only a project's own answer can be a list.
+        answers
+            .extend(auto.map(|auto| said_yes_to(&auto).filter(|_| auto.array_value().is_none())));
     }
-    let yes = |prop: &CstObjectProp| {
-        prop.value()
-            .and_then(|value| value.as_boolean_lit())
-            .is_some_and(|value| value.value())
-    };
-    match answers.as_slice() {
-        [] => PrConsent::Ask,
-        // Of two keys that name the project's folder, a `false` wins.
-        answers if answers.iter().all(yes) => PrConsent::On,
+    if answers.is_empty() {
+        return PrConsent::Ask;
+    }
+    // Of two keys that name the project's folder, an "off" wins, and a yes counts only for whom both name.
+    let yeses: Option<Vec<_>> = answers.into_iter().collect();
+    match (yeses, provider) {
+        (Some(yeses), Some(provider)) if yeses.iter().all(|yes| yes.contains(&provider)) => {
+            PrConsent::On
+        }
+        (Some(_), Some(_)) => PrConsent::Again,
         _ => PrConsent::Off,
     }
+}
+
+/// The providers an answer says yes to; none for a no and for a value that is not understood, a list with one name plotkeeper does not
+/// know included.
+fn said_yes_to(answer: &CstObjectProp) -> Option<Vec<WriterKind>> {
+    let value = answer.value()?;
+    if let Some(answer) = value.as_boolean_lit() {
+        return answer.value().then(|| vec![UNNAMED_YES]);
+    }
+    let names = value.as_array()?.elements().into_iter();
+    names
+        .map(|name| provider_named(&name.as_string_lit()?.decoded_value().ok()?))
+        .collect()
 }
 
 /// The members of `prBriefs.projects` that name `project`'s own folder, compared as `checks` is, but never one that holds it: a yes
@@ -494,27 +581,39 @@ fn answers_of(projects: &CstObject, project: &str) -> Vec<CstObjectProp> {
     projects.properties().into_iter().filter(names_it).collect()
 }
 
-/// Saves `project`'s own answer in `prBriefs.projects`, under the one lock of the page's writes. `expected` is the text the page last
-/// read. Returns the new text.
+/// Saves `project`'s own answer in `prBriefs.projects`, under the one lock of the page's writes. `yes`: the providers the page named,
+/// none for a no. `reviewer`: who checks a map's text by itself here ([`reviewer`]), none when nothing can. `expected` is the text the page
+/// last read. Returns the new text.
 pub fn save_pr_briefs_auto(
     expected: Option<String>,
     project: &str,
-    on: bool,
+    yes: Option<&[WriterKind]>,
+    reviewer: Option<WriterKind>,
 ) -> Result<String, String> {
     let [settings, _] = paths().ok_or("no home folder")?;
     let _one_at_a_time = WRITING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    save_pr_briefs_auto_in(&settings, expected.as_deref(), project, on)
+    save_pr_briefs_auto_in(&settings, expected.as_deref(), project, yes, reviewer)
 }
 
 fn save_pr_briefs_auto_in(
     settings: &Path,
     expected: Option<&str>,
     project: &str,
-    on: bool,
+    yes: Option<&[WriterKind]>,
+    reviewer: Option<WriterKind>,
 ) -> Result<String, String> {
+    let value = |now: &str| match yes {
+        Some(named) => {
+            would_run(now, named, reviewer).map(|providers| serde_json::json!(providers))
+        }
+        None => Ok(false.into()),
+    };
+    // Said before "the file changed": that others would get the code is what the person has to know.
+    value(&fs::read_to_string(settings).unwrap_or_default())?;
     rewrite_in(settings, expected, |now| {
+        let value = value(now)?;
         let root = parsed(now)?;
         let held = root
             .object_value()
@@ -524,14 +623,129 @@ fn save_pr_briefs_auto_in(
             .unwrap_or_default();
         if held.is_empty() {
             let path = ["prBriefs", "projects", project].map(String::from);
-            return edit_text(now, &path, Some(&serde_json::json!(on)));
+            return edit_text(now, &path, Some(&value));
         }
         // Every key that names the folder: one left `false` would win over a new yes.
         for answer in held {
-            answer.set_value(CstInputValue::from(on));
+            answer.set_value(input(&value)?);
         }
         Ok(root.to_string())
     })
+}
+
+/// The providers whose programs would get code by themselves under `text`: the explanations' writer, and `reviewer`. Refused unless they
+/// are the ones a yes `named`: it was given for those alone (#1781).
+fn would_run(
+    text: &str,
+    named: &[WriterKind],
+    reviewer: Option<WriterKind>,
+) -> Result<Vec<WriterKind>, String> {
+    let writer = brief_choice_in(text)
+        .writer
+        .ok_or("no program that can write explanations is picked")?;
+    let mut now = vec![writer];
+    now.extend(reviewer.filter(|reviewer| *reviewer != writer));
+    if named.len() == now.len() && now.iter().all(|provider| named.contains(provider)) {
+        return Ok(now);
+    }
+    let names = |of: &[WriterKind]| {
+        let names: Vec<_> = of.iter().map(|provider| provider.agent()).collect();
+        names.join(" and ")
+    };
+    let was = Some(names(named)).filter(|was| !was.is_empty());
+    Err(format!(
+        "it named {}, and now {} would get the code. Read who gets it, and answer again.",
+        was.as_deref().unwrap_or("no program"),
+        names(&now)
+    ))
+}
+
+/// `text` with `provider` out of every project's yes, and with no `auto` that said yes to it, so each project is asked before it runs by
+/// itself again. Every `false`, every value that is not understood and every comment stays.
+fn ask_again(text: &str, provider: WriterKind) -> Result<String, String> {
+    let mut text = text.to_string();
+    let mut all_auto = false;
+    // One edit at a time, each on a fresh reading, as an edit moves what comes after it.
+    loop {
+        let options = CollectOptions {
+            tokens: true,
+            ..CollectOptions::default()
+        };
+        let read = parse_to_ast(&text, &options, &jsonc()).map_err(unparsed)?;
+        let tokens: Vec<(Range, bool)> = (read.tokens.iter().flatten())
+            .map(|token| (token.range, token.token == Token::Comma))
+            .collect();
+        let briefs = read
+            .value
+            .and_then(|root| Some(last_member(&root, "prBriefs")?.value));
+        let Some(briefs) = briefs else {
+            return Ok(text);
+        };
+        let is_yes = |value: &ast::Value| {
+            provider == UNNAMED_YES && value.as_boolean_lit().is_some_and(|yes| yes.value)
+        };
+        let auto = last_member(&briefs, "auto");
+        // An earlier `auto`, which nothing read, goes with the last: it must not become the answer.
+        all_auto |= auto.as_ref().is_some_and(|auto| is_yes(&auto.value));
+        if let Some(auto) = auto.filter(|_| all_auto) {
+            text = without(&text, auto.range, &tokens);
+            continue;
+        }
+        let projects = last_member(&briefs, "projects").map(|projects| projects.value);
+        let answers = projects.as_ref().and_then(|projects| projects.as_object());
+        let mut answers = (answers.into_iter().flat_map(|answers| &answers.properties))
+            .map(|answer| &answer.value);
+        let edited = answers.find_map(|answer| {
+            if is_yes(answer) {
+                let Range { start, end } = answer.range();
+                return Some(format!("{}[]{}", &text[..start], &text[end..]));
+            }
+            let named = answer.as_array()?.elements.iter().find(|name| {
+                let name = name.as_string_lit();
+                name.is_some_and(|name| provider_named(&name.value) == Some(provider))
+            })?;
+            Some(without(&text, named.range(), &tokens))
+        });
+        match edited {
+            Some(edited) => text = edited,
+            None => return Ok(text),
+        }
+    }
+}
+
+/// The member of `of` named `name` that is read: the last, as [`named`] has it.
+fn last_member<'a>(of: &ast::Value<'a>, name: &str) -> Option<ast::ObjectProp<'a>> {
+    let mut members = of.as_object()?.properties.iter().rev();
+    members.find(|prop| prop.name.as_str() == name).cloned()
+}
+
+/// `text` without the member or element at `node`, its comma and the line it leaves empty. The tree's own `remove` takes the comments
+/// beside it too. `tokens`: each token's place, and whether it is a comma.
+fn without(text: &str, node: Range, tokens: &[(Range, bool)]) -> String {
+    let blank = |c: char| c == ' ' || c == '\t';
+    let after = tokens.iter().find(|(at, _)| at.start >= node.end);
+    let before = tokens.iter().rfind(|(at, _)| at.end <= node.start);
+    let comma =
+        |token: Option<&(Range, bool)>| token.filter(|(_, comma)| *comma).map(|(at, _)| *at);
+    let (mut head, mut tail) = (text[..node.start].to_string(), text[node.end..].to_string());
+    if let Some(comma) = comma(after) {
+        tail.remove(comma.start - node.end);
+        tail = tail.trim_start_matches(blank).to_string();
+    } else if let Some(comma) = comma(before) {
+        head.remove(comma.start);
+        head.truncate(head.trim_end_matches(blank).len());
+    }
+    let line = head.rfind('\n').map(|at| at + 1);
+    let rest = tail.find('\n').map(|at| at + 1);
+    if let (Some(line), Some(rest)) = (line, rest)
+        && format!("{}{}", &head[line..], &tail[..rest])
+            .trim()
+            .is_empty()
+    {
+        head.truncate(line);
+        tail.drain(..rest);
+    }
+    head + &tail
 }
 
 /// Who writes PR explanations and part catch-ups, and pre-flight and Guard's sentence with them: `prBriefs.writer`, `.model` and
@@ -580,7 +794,8 @@ fn brief_choice_in(text: &str) -> BriefChoice {
     }
 }
 
-/// Saves who writes PR explanations, one of `WriterKind::brief_models`, with its effort. `expected` is the text the page last read.
+/// Saves who writes PR explanations, one of `WriterKind::brief_models`, with its effort; another one than now has each project asked again
+/// (`ask_again`). `expected` is the text the page last read.
 /// Returns the new text.
 pub fn save_brief_writer(
     expected: Option<String>,
@@ -607,15 +822,20 @@ fn save_brief_writer_in(
             writer.agent()
         )
     })?;
-    // The three in one write, so no reader finds a writer with another's model.
+    // One write, so no reader finds a writer with another's model, or with a yes it had before.
     rewrite_in(settings, expected, |now| {
+        let answers = if brief_choice_in(now).writer == Some(writer) {
+            now.to_string()
+        } else {
+            ask_again(now, writer)?
+        };
         [
             ("writer", serde_json::json!(writer)),
             ("model", picked.model.into()),
             ("effort", picked.effort.into()),
         ]
         .into_iter()
-        .try_fold(now.to_string(), |text, (leaf, value)| {
+        .try_fold(answers, |text, (leaf, value)| {
             edit_text(&text, &["prBriefs", leaf].map(String::from), Some(&value))
         })
     })

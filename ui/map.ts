@@ -216,7 +216,7 @@ export const firstMapShows = (): boolean | null => {
   return element("map-body").querySelector(".map-scan, .map-empty > .status-loading") !== null;
 };
 /** The shown project and its answer to automatic PR explanations (#1488), null while its map is being read; null with no project. */
-export const shownAnswer = () => (project === null ? null : { project, name: name(project), consent: loaded?.pr_consent ?? null });
+export const shownAnswer = () => (project === null ? null : { project, name: name(project), consent: loaded?.pr_consent ?? null, reviews: loaded?.reviews_alone ?? false });
 /** The name of part or actor `id` on `view`'s map: the id itself when neither has it, or with no map. */
 export const nameIn = (view: MapView | null, id: string): string =>
   view?.doc.parts.find((part) => part.id === id)?.name ?? view?.doc.actors.find((actor) => actor.id === id)?.name ?? id;

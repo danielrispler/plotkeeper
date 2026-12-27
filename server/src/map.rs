@@ -7,6 +7,7 @@
 //! - `UserState` is Daniel's per-project choices (never in the repository); a ticket adds a `#[serde(default)]` field.
 //! - `Fetches` guards every `git fetch` of a repository: use `Fetches::run` for any new trigger.
 
+use crate::settings::{pr_consent, reviews_alone};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -119,6 +120,8 @@ pub struct MapState {
     /// The project's answer to "may its PRs be explained automatically?" (spec #1485, "Consent"), the only reading of that setting the
     /// page has.
     pub pr_consent: crate::settings::PrConsent,
+    /// Whether a Map text review may start by itself too (`settings::reviews_alone`).
+    pub reviews_alone: bool,
     /// The items the part sheet says are not yet ratified (`ratify.rs`): the map changes that landed after the first run without a
     /// record, and the ones marked so by hand.
     pub ratify: Vec<crate::ratify::Pending>,
@@ -894,6 +897,7 @@ fn unread(repo: &Path) -> MapState {
         ci: None,
         ready: Vec::new(),
         pr_consent: crate::settings::PrConsent::Ask,
+        reviews_alone: false,
         ratify: Vec::new(),
         runs: crate::runner::Runs::default(),
         catch_ups: BTreeMap::new(),
@@ -1620,7 +1624,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
         unmark(state.ci.as_mut());
     }
     state.ready = app.prs.ready(&project);
-    state.pr_consent = crate::settings::pr_consent(&project);
+    (state.pr_consent, state.reviews_alone) = (pr_consent(&project), reviews_alone(&project));
     app.briefs.annotate(&project, &mut state.ready);
     let known;
     (state.ratify, known) = pending_ratify(app, &project, &refs);

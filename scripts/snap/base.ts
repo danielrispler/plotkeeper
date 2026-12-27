@@ -130,15 +130,17 @@ const scanFile = JSON.stringify({
   laws: [],
 });
 
-/** Who writes PR explanations and Catch up (#1774): Claude Code, with Codex beside it; `found` says which are installed. */
-export const briefWritersOf = ({ found = ["claude", "codex"] }: { found?: string[] } = {}): Reply<"brief_writers"> => {
-  const by = { kind: "claude" as const, name: "Claude Code", provider: "Anthropic", model: "opus", effort: "low", found: found.includes("claude") };
+/** Who writes PR explanations and Catch up (#1774): `writer`, Claude Code unless given, with Codex beside it; `found` says which are installed. Claude Code checks the map's text where it is. */
+export const briefWritersOf = ({ found = ["claude", "codex"], writer = "claude" }: { found?: string[]; writer?: "claude" | "codex" } = {}): Reply<"brief_writers"> => {
+  const claude = { kind: "claude" as const, name: "Claude Code", provider: "Anthropic", model: "opus", effort: "low", found: found.includes("claude") };
   const choices = [
-    by,
+    claude,
     { kind: "claude" as const, name: "Claude Code", provider: "Anthropic", model: "sonnet", effort: "medium", found: found.includes("claude") },
     { kind: "codex" as const, name: "Codex", provider: "OpenAI", model: "gpt-6.2-sol", effort: "medium", found: found.includes("codex") },
   ];
-  return { by, needs: by.found ? null : `${by.name}, which was not found. Install it, then restart plotkeeper.`, choices };
+  const by = choices.find((each) => each.kind === writer) ?? claude;
+  const reviewer = claude.found ? { kind: claude.kind, name: claude.name, provider: claude.provider } : null;
+  return { by, needs: by.found ? null : `${by.name}, which was not found. Install it, then restart plotkeeper.`, choices, reviewer };
 };
 
 const setup = {
@@ -222,7 +224,7 @@ export const base = {
   map_update_keep: { map: scanFile, from: "checkout", created: [], reshaped: [], pending: 0 },
   map_edits_write: { kind: "written", path: "/w/plotkeeper/system-map.json" },
   map_edits_pr: { number: 9, url: "https://github.com/someone/plotkeeper/pull/9" },
-  map_state: { history: null, project: "/w/plotkeeper", main: "/w/plotkeeper", status: "none", source: null, from: null, personal: false, other_map: null, moved: false, root_map: null, import: null, pending: null, problems: [], reference: "origin/main", commit: null, note: null, user: { positions: {}, tiers: {} }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {}, pr_consent: "on" },
+  map_state: { history: null, project: "/w/plotkeeper", main: "/w/plotkeeper", status: "none", source: null, from: null, personal: false, other_map: null, moved: false, root_map: null, import: null, pending: null, problems: [], reference: "origin/main", commit: null, note: null, user: { positions: {}, tiers: {} }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {}, pr_consent: "on", reviews_alone: true },
   open: noSelection,
   pr_brief: null,
   pr_brief_stored: null,

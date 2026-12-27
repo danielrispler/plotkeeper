@@ -111,7 +111,7 @@ pub fn test_writer(
             FailureKind::Timeout => "timeout",
             FailureKind::NotInstalled => "not_installed",
             FailureKind::Empty => "empty",
-            FailureKind::NotSent | FailureKind::Other => "other",
+            FailureKind::NotSent | FailureKind::Locks | FailureKind::Other => "other",
         };
         return WriterTest {
             outcome,
