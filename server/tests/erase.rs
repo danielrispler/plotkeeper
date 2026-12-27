@@ -489,6 +489,7 @@ const KEPT_FILES: [(&str, &[&str]); 8] = [
             "map-state.json",
             "part-births.json",
             "pending.json",
+            "personal.json",
             "ratify-changes.json",
             "ratify.json",
             "scan.json",

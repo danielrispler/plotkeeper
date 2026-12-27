@@ -4117,6 +4117,45 @@ fn update_map_rechecks_flagged_text_it_cannot_rewrite_without_starting_a_writer(
 }
 
 #[test]
+fn a_part_of_a_first_map_drifts_once_its_file_changes_and_update_maps_keep_clears_it() {
+    let bench = bench();
+    let change = |file: &str| {
+        write(&bench.work, file, "export const x = 2;\n");
+        git(&bench.work, &["commit", "-qam", file]);
+    };
+    bench.ready();
+    change("c/z.ts");
+    assert_eq!(drifted_now(&bench), ["c"]);
+    // A new First map writes every text anew, so what changed before it drifts nothing.
+    let shown = fs::read_to_string(bench.map_file()).unwrap();
+    bench.drafts.start_over(&bench.project(), &shown).unwrap();
+    bench.ready();
+    assert_eq!(drifted_now(&bench), Vec::<String>::new());
+
+    change("b/y.ts");
+    assert_eq!(drifted_now(&bench), ["b"]);
+    let scope = bench.drafts.update_scope(&bench.project(), || true);
+    assert_eq!(scoped(&scope.unwrap()), [("b".into(), false, 1)]);
+    bench.answer(
+        "check-b",
+        &still_true(&[
+            ("part:b/purpose", "contradicted"),
+            ("part:b/caption", "supported"),
+        ]),
+    );
+    let mut rewritten = wrote(&["b"]);
+    rewritten["parts"]["b"]["purpose"] = "b does its job, again.".into();
+    bench.answer("redraft-b", &rewritten);
+    bench.answer("reviewer-b", &judged(&[("b", "supported")]));
+    bench.drafts.update_start(&bench.project()).unwrap();
+    bench.until(|view| view.ready && view.proposals.len() == 1);
+    assert_eq!(drifted_now(&bench), ["b"]);
+    bench.drafts.update_keep(&bench.project(), "b").unwrap();
+    assert_eq!(drifted_now(&bench), Vec::<String>::new());
+    assert!(!bench.root_map().exists());
+}
+
+#[test]
 fn light_edits_undo_and_update_keep_refresh_the_checkout_backup() {
     let b = bench();
     b.ready();
