@@ -37,7 +37,7 @@ import { type Fold, fold, partDetails, partFolds } from "./map-sheet-folds.js";
 import { fillRuled } from "./map-ruled-out.js";
 import { drawMapRow, hideMapRow, unreadList, weekList } from "./map-week.js";
 import { pathLink } from "./editor-link.js";
-import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
+import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone, thinOnly } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
 import { lawAction, lawActionNodes, patchActs } from "./patch-review.js";
 import { explainedChoice, explainedLinks, explanationsOn, explainToggle, onExplanations, SHEET } from "./explanations.js";
@@ -497,7 +497,7 @@ function ciChip(view: MapView, state: NonNullable<ReturnType<typeof sheetCi>>): 
 // The tier buttons, the selected one's meaning under them with the explanations on.
 function tierChoice(view: MapView, part: string, sheet: Sheet, explain: boolean): HTMLElement[] {
   const tiers = text("div", "", "sheet-tiers");
-  const meaning = (tier: Tier) => (view.state.personal && tier === "interface" ? SHEET.personalInterface : SHEET.tiers[tier]);
+  const meaning = (tier: Tier) => (thinOnly(view.state) && tier === "interface" ? SHEET.personalInterface : SHEET.tiers[tier]);
   let selected: HTMLElement | undefined;
   for (const each of sheet.tiers) {
     const button = pressable(text("button", each.label, "btn"), each.pressed, () => setTier(view, part, each.tier).catch(failure("map_set_tier")));
@@ -640,7 +640,7 @@ function caughtUp(view: MapView, part: string, sheet: Sheet): HTMLElement {
   });
   const row = text("div", "", "catch-up-row");
   row.append(said, enter);
-  const tierLine = view.state.personal && sheet.tier === "interface" ? SHEET.personalInterface : sheet.fogLine;
+  const tierLine = thinOnly(view.state) && sheet.tier === "interface" ? SHEET.personalInterface : sheet.fogLine;
   card.append(row, ...(sheet.tier !== "core" ? [text("p", tierLine, "catch-up-line")] : []));
   return card;
 }

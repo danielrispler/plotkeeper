@@ -7,7 +7,7 @@
 // listeners read the project and the run from this module's state.
 
 import { confirmed, failure, hint, invoke, isUnavailable, availability, messageOf, patch, pressable, text } from "./dom.js";
-import { copyButton } from "./copy-button.js";
+import { agentPrompt } from "./map-waits.js";
 import { barOf, forgetBar, meterOf, paintMeter } from "./map-draft.js";
 import { counted, flagLine, parseMap } from "./map-model.js";
 import { progressRun, stepsRun } from "./map-progress.js";
@@ -240,10 +240,8 @@ function estimateNodes(state: MapState, now: Update): HTMLElement[] {
     const why = text("p", `${scope.run_unavailable} Give this to your own agent, in the project:`, "map-scan-sub");
     why.dataset.key = "update unavailable";
     why.setAttribute("role", "status");
-    const row = text("div", "", "map-draft-row");
-    row.dataset.key = "update prompt";
-    row.append(text("pre", scope.prompt, "map-draft"), copyButton("Copy the prompt", "Copy this prompt, to paste into a session in the project", () => scope.prompt));
-    return [...shown, why, row, actionsOf(closeAction("Close"))];
+    // A Personal map's prompt names the copy the agent writes, which its Copy puts out; a Shared map's writes the project's file.
+    return [...shown, why, agentPrompt(state.project, scope.prompt, state.personal ? true : null), actionsOf(closeAction("Close"))];
   }
   const leftover = scope.leftover ? "A First map draft from before this map is still kept: discard it first" : null;
   // While a leftover draft holds it, Discard leads and Start waits on it.

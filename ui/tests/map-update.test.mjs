@@ -15,6 +15,10 @@ const scope = { parts: [{ id: "a", new: false, files: 2 }], estimate: null, plan
 tauri(calls, (command) => command === "map_update_scope" ? scope : command === "map_draft" ? held : null);
 const { drawUpdate, updateLanded } = await import("../../dist/map-update.js");
 const { hintOf } = await import("../../dist/dom.js");
+/** @type {string[]} */
+const clipboard = [];
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async (words) => void clipboard.push(words) } } });
+Object.assign(globalThis.window, { dispatchEvent: () => true });
 
 const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
 const button = (box, words) => all(box).find((node) => node.tag === "button" && node.text.includes(words));
@@ -144,4 +148,25 @@ test("Update map lists each flag it cannot rewrite and reports all clear only wi
     const flagList = panel.querySelector(".map-drift-flags");
     assert.deepEqual(flagList ? all(flagList).filter((node) => node.tag === "li").map((node) => node.text) : [], lines, name);
   }
+});
+
+test("Update map's Copy makes the folder the agent writes in for a Personal map, and starts nothing for a Shared one", async () => {
+  held = null;
+  const before = { ...scope };
+  Object.assign(scope, before, { run_unavailable: reason });
+  for (const [i, personal] of [true, false].entries()) {
+    const project = `/w/copy-${i}`;
+    const chip = /** @type {any} */ (document.createElement("div"));
+    const panel = /** @type {any} */ (document.createElement("div"));
+    drawUpdate(chip, panel, /** @type {any} */ ({ ...stateOf(project, ["a"]), personal }), true, () => {});
+    await settled();
+    button(chip, "Update map").click();
+    await settled();
+    calls.length = clipboard.length = 0;
+    all(panel).find((node) => node.tag === "button" && node.getAttribute("aria-label") === "Copy the prompt").click();
+    assert.deepEqual(clipboard, [scope.prompt], "the server's prompt, in the press");
+    await settled();
+    assert.deepEqual(calls.filter(([command]) => command === "map_import_start"), personal ? [["map_import_start", { project, update: true }]] : []);
+  }
+  Object.assign(scope, before);
 });

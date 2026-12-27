@@ -2514,8 +2514,8 @@ export const mapPersonal = (zoned = false): Fixture => {
     await land(${JSON.stringify({ ...savedBuild, map: build.map })});
     ready();
     if (body.querySelector(".map-drafting") || !body.querySelector(".plate[data-id=app]")) return log("snap:fail Ready did not draw the live map");
-    if (document.getElementById("map-ref").textContent !== "Kept on this machine" || !document.getElementById("map-commit").hidden) return log("snap:fail the Personal head is missing");
-    if (!hintText(document.getElementById("map-ref"))?.includes("out of Git's view")) return log("snap:fail the Personal hint is missing");
+    if (document.getElementById("map-ref").textContent !== "Only you see this map" || !document.getElementById("map-commit").hidden) return log("snap:fail the Personal head is missing");
+    if (!hintText(document.getElementById("map-ref"))?.includes(".git folder")) return log("snap:fail the Personal hint is missing");
     if (!document.getElementById("map-law-draft").hidden) return log("snap:fail a Law draft followed the save");
     await land(null);
     if (!panel.checkVisibility() || purpose !== document.activeElement || purpose.value !== "Still writing when Ready arrives") log("snap:fail Ready or its next redraw lost the focused editor");
@@ -2525,7 +2525,7 @@ export const mapPersonal = (zoned = false): Fixture => {
     ready("leaving the Ready field");
     await wait(50);
     if (!sentOf("map_draft_edit").concat(sentOf("map_edit")).some((each) => JSON.stringify(each).includes("Still writing when Ready arrives"))) log("snap:fail the words typed at Ready were not saved");
-    if (document.getElementById("map-ref").textContent !== "Kept on this machine" || !document.getElementById("map-commit").hidden) return log("snap:fail the Personal head needs the saved draft reply");
+    if (document.getElementById("map-ref").textContent !== "Only you see this map" || !document.getElementById("map-commit").hidden) return log("snap:fail the Personal head needs the saved draft reply");
     const legend = document.getElementById("map-legend");
     const swatches = () => (legend.matches(":popover-open") || legend.showPopover(), [...legend.querySelectorAll(".mist-swatch")].filter(node => node.checkVisibility()));
     const intro = document.getElementById("map-introduction");
@@ -3114,7 +3114,7 @@ export const mapDraftSaveFailed = (): Fixture =>
     if (!stop.checkVisibility() || stop.getAttribute("aria-disabled") !== "true") log("snap:fail Stop should stay visible but unavailable once saving began");
     if (!body.querySelector(".map-drafting") || !retry || !body.textContent.includes("Could not save your map. The checkout is read-only.")) return log("snap:fail the failed save is missing");
     if (!retry.checkVisibility() || document.querySelector(".build-attention").innerText !== "Waiting for you · your map was not saved") log("snap:fail a failed save did not open at Retry");
-    if (document.getElementById("map-ref").textContent.includes("Kept on this machine")) return log("snap:fail a failed save shows as saved");
+    if (document.getElementById("map-ref").textContent.includes("Only you see this map")) return log("snap:fail a failed save shows as saved");
     if ([...body.querySelectorAll(".plate-state")].map((node) => node.textContent).join() !== "Not checked,Not checked,Not checked") log("snap:fail parts with no verdict after a failed save do not say Not checked");
     // #1350: no empty slot before the head's first item. Width, not checkVisibility(), which is true for a zero-width span.
     const head = document.querySelector(".map-head");
@@ -3295,6 +3295,82 @@ export const mapShare = (form: "personal" | "root" | "shared" = "personal"): Fix
     await wait(300);
     }
     log("share ok");`, { map_state: state, map_setup: setup }), realKeys: true, snapDone: "share ok" };
+};
+
+/**
+ * Whose map this is and what waits for an answer (#1752): a Personal map's head, then each bar under it in its turn, in view and pressed by
+ * keys, one refused; then the scan screen's saved line and its prompt's Copy, which makes the folder the agent writes in.
+ */
+export const mapWaits = (): Fixture => {
+  const problems = ["app: a path that matches no file: src/gone/", "No part owns src/new.ts"];
+  const waits: [string, Partial<MapState>, string[]][] = [
+    ["Your map moved into this repository's .git folder, out of your project's files.", { moved: true }, ["Dismiss"]],
+    ["There is a system-map.json in your project that Git doesn't track.", { personal: false, root_map: "found" }, ["Keep it Personal", "Share it"]],
+    ["Your project's system-map.json differs from your Personal map.", { root_map: "differs" }, ["Use that one", "Keep mine"]],
+    ["Waiting for your agent's map", { import: { state: "waiting", problems: [] } }, []],
+    ["Your agent's map doesn't pass the check yet", { import: { state: "problems", problems } }, []],
+    ["Your team added a map", { other_map: "team" }, ["Show it"]],
+    ["This is your team's map", { personal: false, other_map: "mine" }, ["Show mine"]],
+  ];
+  const states = waits.map(([line, extra, buttons]) => [line, { ...savedCheckout, ...extra }, buttons]);
+  const refusal = "Finish or discard the unfinished Update map first";
+  const none = mapState({ status: "none", from: null, source: null });
+  return { ...mapBaseOf(`
+    {
+    ${draftHarness}
+    const bar = document.getElementById("map-waits");
+    const read = async (state) => {
+      answer("map_state", state);
+      window.dispatchEvent(new Event("focus"));
+      await wait(300);
+    };
+    await read(${JSON.stringify(savedCheckout)});
+    const head = document.getElementById("map-ref");
+    if (head.textContent !== "Only you see this map" || !hintText(head)?.includes(".git folder")) log("snap:fail the Personal head says " + head.textContent);
+    if (!bar.hidden) log("snap:fail a bar shows with nothing to answer");
+    for (const [line, state, words] of ${JSON.stringify(states)}) {
+      await read(state);
+      const buttons = [...bar.querySelectorAll("button")].filter((each) => each.textContent);
+      if (bar.hidden || bar.querySelector(".map-pending-line")?.textContent !== line) return log("snap:fail no bar " + line);
+      if (buttons.map((each) => each.textContent).join() !== words.join()) log("snap:fail " + line + " offers " + buttons.map((each) => each.textContent));
+      for (const node of [bar, ...bar.querySelectorAll("button, li")]) {
+        const at = node.getBoundingClientRect();
+        if (!at.height || at.right > innerWidth + 1 || at.bottom > innerHeight) log("snap:fail out of view under " + line);
+      }
+      frame(line);
+      checkColours(line);
+    }
+    answer("map_show", { refuse: ${JSON.stringify(refusal)} });
+    const show = bar.querySelector("button");
+    show.focus();
+    await __snapKey("Enter");
+    await wait(300);
+    if (sentOf("map_show")[0]?.which !== "mine" || !bar.textContent.includes(${JSON.stringify(refusal)})) log("snap:fail the refusal does not show: " + bar.textContent);
+    if (document.activeElement !== bar.querySelector("button")) log("snap:fail the refused press lost the focus");
+    answer("map_show", null);
+    answer("map_state", ${JSON.stringify(savedCheckout)});
+    await __snapKey("Enter");
+    await wait(300);
+    if (!bar.hidden) log("snap:fail the answered bar stays");
+    if (!document.activeElement?.closest("#map")) log("snap:fail the focus left the map with the bar");
+
+    await read(${JSON.stringify(none)});
+    if (!document.getElementById("map-explain").textContent.includes("Saved for you alone, outside your project's files.")) log("snap:fail Explain my map does not say where the map goes");
+    document.getElementById("map-more").click();
+    await wait(100);
+    document.getElementById("map-own-agent").click();
+    await wait(300);
+    const copy = document.querySelector(".map-scan-own-agent .copy-icon");
+    const prompt = document.querySelector(".map-scan-own-agent pre")?.textContent ?? "";
+    if (!prompt.includes(".plotkeeper/system-map.json") || !prompt.includes("/w/plotkeeper")) log("snap:fail the scan's prompt is " + prompt.slice(0, 200));
+    answer("map_import_start", { refuse: "Git tracks files in .plotkeeper" });
+    copy.click();
+    await wait(300);
+    if (sentOf("map_import_start")[0]?.update !== false) log("snap:fail Copy did not make the folder");
+    const why = document.querySelector(".map-scan-own-agent [aria-live]");
+    if (!why?.textContent.includes("Git tracks files") || !why.checkVisibility()) log("snap:fail the reason does not show beside Copy");
+    }
+    log("waits ok");`, { map_state: savedCheckout }), realKeys: true, snapDone: "waits ok" };
 };
 
 // Switching projects (#386's review): what one project's map started is not lost or left over on the next. `calls` are the commands the

@@ -44,6 +44,7 @@ const box = () => body.querySelector(".map-scan-box");
 const words = (node) => (node ? node.querySelectorAll("*").filter((one) => ["p", "button"].includes(one.tag)).map((one) => `${one.tag === "button" ? "button: " : ""}${one.textContent}`) : null);
 const button = (within, says) => within.querySelectorAll("button").find((one) => one.textContent === says);
 
+const alone = "Saved for you alone, outside your project's files.";
 const noClaude = "Needs the claude CLI, which is not on your PATH.";
 const none = { map: mapOf(), files: {} };
 const refusal = "a run is already going";
@@ -52,18 +53,18 @@ const failed = ["A change did not apply. Open Adjust parts to see why.", "button
 // Each case: what the scan screen is given, then the head's words and the box's, null where no box shows.
 /** @type {[string, Parameters<typeof draw>[0], string[], string[] | null][]} */
 const cases = [
-  ["the free map", {}, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s"], null],
+  ["the free map", {}, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s", alone], null],
   ["without Claude Code", { scan: { run_unavailable: noClaude } }, ["button: Use your own agent", noClaude], null],
-  ["a map set aside by Start over", { state: { backup: "set-aside" } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s"], null],
-  ["a zone the last edit took away, which Adjust parts says", { scan: { dissolved: [{ name: "Lib", left: 1 }] } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s"], null],
-  ["a lost map with a copy", { state: { backup: "available" } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s"],
+  ["a map set aside by Start over", { state: { backup: "set-aside" } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s", alone], null],
+  ["a zone the last edit took away, which Adjust parts says", { scan: { dissolved: [{ name: "Lib", left: 1 }] } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s", alone], null],
+  ["a lost map with a copy", { state: { backup: "available" } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s", alone],
     ["Your map is missing", "Bring back the last saved copy, or explain this map.", "button: Restore your map"]],
   ["no part, and folders it did not know", { scan: { ...none, unrecognised: [{ folder: "lib/", extension: "xyz", count: 2 }] } }, ["button: Explain my map", "No parts yet"],
     ["No map yet", "The scan found no code it recognises: lib/ holds 2 .xyz files", "button: Make parts from these folders"]],
   ["no part and nothing seen", { scan: none }, ["button: Explain my map", "No parts yet"], ["No map yet", "The scan found no code to propose parts from"]],
   ["no part, without Claude Code", { scan: { ...none, run_unavailable: noClaude } }, ["button: Use your own agent", noClaude], ["No map yet", "The scan found no code to propose parts from"]],
-  ["a change that failed", { acts: { note: "tests/ has no part" } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s"], failed],
-  ["a start that failed", { acts: { refused: refusal } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s"], [`It did not start: ${refusal}`]],
+  ["a change that failed", { acts: { note: "tests/ has no part" } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s", alone], failed],
+  ["a start that failed", { acts: { refused: refusal } }, ["button: Explain my map", "Uses your Claude Code login · about 10–30 s", alone], [`It did not start: ${refusal}`]],
   ["all of it at once", { state: { backup: "available" }, scan: none, acts: { refused: refusal, note: "tests/ has no part" } }, ["button: Explain my map", "No parts yet"],
     ["Your map is missing", "Bring back the last saved copy, or explain this map.", "button: Restore your map", "The scan found no code to propose parts from", `It did not start: ${refusal}`, ...failed]],
 ];

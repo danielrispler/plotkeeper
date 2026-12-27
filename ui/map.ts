@@ -37,6 +37,7 @@ import { availability, confirmed, element, failure, held, hint, invoke, isUnavai
 import { cameraRig, type CameraRig, type CanvasArea, firstCamera, fitCamera, offsetManualView, panTo, revealPan, zoomAt, zoomBand } from "./map-camera.js";
 import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, plateSize, put, putAll, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
+import { agentPrompt, drawWaits } from "./map-waits.js";
 import { drawShare, startShare } from "./map-keep.js";
 import { type DraftField, drawDraft, finishBuild, keepDraftEditor, startBuildStrip, forgetBar, startBuildBar, openingWords, replaceAsked } from "./map-draft.js";
 import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
@@ -752,6 +753,10 @@ function drawHead(state: MapState | null) {
   // An empty label still takes the head's gap (#1350).
   ref.hidden = !ref.textContent;
   const editableState = scrub ? null : state;
+  // Whose map this is and what waits for an answer (#1752), while the map shows now.
+  drawWaits(element("map-waits"), element("map-waits-status"), timeline ? null : editableState, (answered) => {
+    if (answered === project) load(answered, false).catch(failure("map"));
+  });
   drawCommit(element("map-commit"), editableState, draw, (committed) => {
     if (committed === project) load(committed, false).catch(failure("map"));
   });
@@ -1247,11 +1252,12 @@ function drawEmpty(body: HTMLElement, state: MapState | null) {
       statusLine("empty", "A map names your parts and their rules; changes light them up"),
     );
     // The page starts no session: the prompt is shown to give to one in the project, with the brief's copy icon beside it (#669).
-    const draft = text("div", "", "map-draft-row");
-    draft.append(text("pre", draftPrompt, "map-draft"), copyButton("Copy the prompt", "Copy this prompt, to paste into a session in the project", () => draftPrompt));
-    box.append(statusLine("empty", "To draft one, give this to a session in the project:"), draft);
+    box.append(statusLine("empty", "To draft one, give this to a session in the project:"), agentPrompt(state.project, draftPrompt(state.main), false));
   }
+  // A Copy that had the focus keeps it: its press reads the map again, which draws this box anew.
+  const copying = !!body.querySelector(".map-agent-prompt")?.contains(document.activeElement);
   body.replaceChildren(box);
+  if (copying) box.querySelector<HTMLElement>(".map-agent-prompt button")?.focus({ preventScroll: true });
 }
 
 
@@ -2407,7 +2413,7 @@ let lawDraftPanel: ReturnType<typeof mapLawDraft> | null = null;
 // map, never to another action (#1566).
 function draw() {
   const focused = document.activeElement as HTMLElement | null;
-  const boxes = [...["map-build", "map-explain", "map-more", "map-actions"].map((id) => element(id)), element("map-body").querySelector(".map-scan")];
+  const boxes = [...["map-build", "map-explain", "map-more", "map-actions", "map-waits"].map((id) => element(id)), element("map-body").querySelector(".map-scan")];
   const passing = !!focused && boxes.some((box) => box?.contains(focused));
   drawShown();
   if (!passing) return;

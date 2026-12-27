@@ -326,7 +326,6 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "which")?,
         )),
         "map_moved_seen" => res(crate::personal_map::map_moved_seen(arg(a, "project")?)),
-        "map_track" => res(app.drafts.track_map(&arg::<String>(a, "project")?)),
         "map_share" => res(app.drafts.share(
             &arg::<String>(a, "project")?,
             crate::map_setup::Ticked {

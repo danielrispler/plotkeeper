@@ -67,6 +67,8 @@ pub struct PendingPr {
 #[derive(Debug, PartialEq, Serialize)]
 pub struct MapState {
     pub project: String,
+    /// The repository's main checkout, which a prompt for the user's own agent names; empty in no git repository.
+    pub main: String,
     pub status: Status,
     /// The text of `system-map.json` as read from `from`; the window parses it.
     pub source: Option<String>,
@@ -863,17 +865,11 @@ fn team_source(
     )
 }
 
-/// `read_map` with the default branch given by `default`, asked only in a git repository, and the pending file and the user's choice of
-/// each main checkout by `pending` and `chosen`.
-fn read_from(
-    repo: &Path,
-    default: impl FnOnce() -> Option<DefaultBranch>,
-    pending: impl FnOnce(&str) -> Option<PathBuf>,
-    chosen: impl FnOnce(&str) -> crate::personal_map::Which,
-) -> MapState {
-    use crate::personal_map::Which;
-    let mut state = MapState {
+/// The state of the folder `repo` with nothing of its map read yet.
+fn unread(repo: &Path) -> MapState {
+    MapState {
         project: repo.display().to_string(),
+        main: String::new(),
         status: Status::None,
         source: None,
         from: None,
@@ -915,12 +911,25 @@ fn read_from(
         not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
         landed_check: None,
-    };
+    }
+}
+
+/// `read_map` with the default branch given by `default`, asked only in a git repository, and the pending file and the user's choice of
+/// each main checkout by `pending` and `chosen`.
+fn read_from(
+    repo: &Path,
+    default: impl FnOnce() -> Option<DefaultBranch>,
+    pending: impl FnOnce(&str) -> Option<PathBuf>,
+    chosen: impl FnOnce(&str) -> crate::personal_map::Which,
+) -> MapState {
+    use crate::personal_map::Which;
+    let mut state = unread(repo);
     let Ok(main) = studio_workbench::main_checkout(repo) else {
         state.status = Status::NotGit;
         state.note = Some("not a git repository: no map".into());
         return state;
     };
+    state.main.clone_from(&main);
     // The default branch's ref and commit stay known whichever source the map comes from: micro-worlds build at that commit.
     let committed = match default() {
         Some(branch) => {

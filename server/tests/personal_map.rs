@@ -499,7 +499,7 @@ fn ms_per_part_uses_the_last_five_finished_builds_across_projects() {
 }
 
 #[test]
-fn track_removes_only_the_marked_pairs_and_reports_other_ignores() {
+fn the_marked_pairs_alone_are_removed_and_other_ignores_reported() {
     const MARK: &str = "# plotkeeper: Personal map (Track with Git removes these two lines)";
     // (the exclude file; it after Track with Git; whether the map reads as Personal before; the rule Git names after)
     for (before, after, personal, ignored) in [
@@ -560,7 +560,11 @@ fn track_removes_only_the_marked_pairs_and_reports_other_ignores() {
             "{before}: {:?}",
             shown.ignored_by
         );
-        b.drafts.track_map(&b.main).unwrap();
+        // The pairs go as after a move that stopped before they did: a Personal map in its place and none at the root.
+        let (at_root, to) = (root.join("system-map.json"), place(root));
+        fs::rename(&at_root, &to).unwrap();
+        studio_server::personal_map::move_in(root, &*Fault::new("", &b.file)).unwrap();
+        fs::rename(&to, &at_root).unwrap();
         assert_eq!(fs::read_to_string(path).unwrap(), after, "{before}");
         let shown = studio_server::map::read_shown(root);
         assert!(!shown.personal);

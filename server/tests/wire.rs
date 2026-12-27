@@ -314,6 +314,7 @@ fn misted() -> MapState {
 fn empty(status: Status) -> MapState {
     MapState {
         project: "/repo".into(),
+        main: "/repo".into(),
         status,
         source: None,
         from: None,
