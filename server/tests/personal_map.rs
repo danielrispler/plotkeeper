@@ -78,16 +78,9 @@ fn a_personal_map_shows_until_the_teams_is_chosen_in_every_worktree() {
         let o = studio_test_support::origin();
         let main = studio_workbench::main_checkout(&o.main).unwrap();
         let linked = o.main.with_file_name("linked");
-        git(
-            &o.main,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "--detach",
-                linked.to_str().unwrap(),
-            ],
-        );
+        // Relative: Git on Windows makes no worktree at a verbatim path, which `o.main` is there.
+        let add = ["worktree", "add", "-q", "--detach", "../linked"];
+        git(&o.main, &add);
         match team {
             "default-branch" => {
                 write(&o.seed.join("system-map.json"), &named(team));
