@@ -701,6 +701,7 @@ fn a_session_deleted_while_sessions_move_to_files_is_gone() {
             });
         };
         running.pass_at(MIDNIGHT + DAY);
+        running.written();
         if no_index {
             running.pass_at(MIDNIGHT + 12 * DAY);
             // Written on a thread of its own.
@@ -1336,6 +1337,8 @@ fn a_deleted_session_has_nothing_to_come_from_the_writer() {
         std::thread::sleep(Duration::from_millis(10));
         running.follower.pass();
     }
+    running.written();
+    assert!(running.app.writing.busy(GONE), "its summary still waits");
 
     erase(&running, GONE).unwrap();
 
