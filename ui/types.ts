@@ -622,6 +622,11 @@ export type MapState = {
   personal: boolean;
   // The map that is there and not shown, which `map_show` shows.
   other_map: "team" | "mine" | null;
+  // A Personal map that an earlier version kept at the root has moved into the Git folder, until `map_moved_seen`.
+  moved: boolean;
+  // A map at the main checkout's root that Git does not track and the user has not answered for: "found", plotkeeper did not hide it and
+  // there is no Personal map; "differs", the Personal map has another text.
+  root_map: "found" | "differs" | null;
   ignored_by?: string;
   backup?: "available" | "set-aside";
   // The draft PR a `pending-pr` map waits on, and whether it closed unmerged; once it closed, where Write to `<path>` puts the map and why
@@ -1373,6 +1378,8 @@ export interface Commands {
   map_draft_retry_save: { args: Project; reply: MapDraft };
   // Which map shows for a project with a Personal map and its team's, kept per project.
   map_show: { args: Project & { which: "mine" | "team" }; reply: void };
+  // The page said that the Personal map moved (`MapState.moved`).
+  map_moved_seen: { args: Project; reply: void };
   map_track: { args: Project; reply: void };
   map_start_over: { args: Project & { source: string }; reply: void };
   map_restore: { args: Project; reply: { state: "saved"; exclude_failed: boolean } };

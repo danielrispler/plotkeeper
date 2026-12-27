@@ -10,7 +10,7 @@ This amends [ADR 0005](0005-pending-map-edits-over-the-default-branch.md) for a 
 
 - **Inside the Git folder** (chosen). No Git command names it, it goes where the repository goes, and it is deleted with it.
 - **plotkeeper's data folder.** Rejected: files there are named by the project's path, so renaming the project's folder would lose the map, and `map check`, which runs inside a repository, could not find it from the repository alone. The data folder keeps the backup alone, which never supplies the live map.
-- **The root, with exclude lines** (until now). Rejected: an ignore rule does not hold against `-f`, a later negation, `clean -x` or `stash -a`, and tools other than Git do not read it. A map saved there by an earlier version still reads as Personal.
+- **The root, with exclude lines** (until now). Rejected: an ignore rule does not hold against `-f`, a later negation, `clean -x` or `stash -a`, and tools other than Git do not read it. A map saved there by an earlier version moves into the Git folder when its project is opened (`personal_map::move_in`), and reads as Personal until then.
 
 ## Consequences
 

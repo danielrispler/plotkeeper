@@ -107,9 +107,12 @@ pub trait CheckoutIo: Send + Sync {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         fs::read(path)
     }
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        fs::remove_file(path)
+    }
 }
 
-struct Disk;
+pub(crate) struct Disk;
 impl CheckoutIo for Disk {}
 
 /// Where the Map drafts are kept.
