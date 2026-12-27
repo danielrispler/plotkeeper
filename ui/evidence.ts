@@ -12,7 +12,7 @@ import { HOVERS } from "./hovers.js";
 import { pathLink } from "./editor-link.js";
 import { samePath } from "./paths.js";
 import { studio } from "./state.js";
-import { plural } from "./words.js";
+import { NOT_KEPT, plural } from "./words.js";
 
 type Facts = Pick<Turn, "files" | "checks">;
 // The session a line is drawn for: its id, and its project, whose checkout a file opens from.
@@ -198,8 +198,16 @@ export function fileRow(at: At, index: number, row: EvidenceRow & { file: TurnFi
   const openKey = `${scope}${key}`;
   // Keyed by what its listeners read, so the rail's `patch` keeps it only while that holds (spec #661).
   const saved = studio.projects.some((project) => samePath(project.path, at.project));
-  const item = keyed(document.createElement("li"), `file-row ${openKey} ${file.from ?? ""} ${file.added} ${file.removed} ${ended} ${saved}`);
+  const item = keyed(document.createElement("li"), `file-row ${openKey} ${file.from ?? ""} ${file.added} ${file.removed} ${ended} ${saved} ${file.not_kept === true}`);
   item.className = "evidence-file";
+  // The server opens files only of a saved project.
+  const linked = (line: () => number | null) => (saved ? [pathLink(at.project, file.path, { root: file.root, line, words: "Open in editor" })] : []);
+  // No lines are kept, so the row says so in place of a change to open.
+  if (file.not_kept) {
+    const head = [text("span", row.label), ...(row.agent ? [text("span", row.agent, "evidence-agent")] : [])];
+    item.append(...head, text("p", NOT_KEPT, "evidence-not-kept"), ...linked(() => null), fileAsk(session, index, file, scope));
+    return item;
+  }
   // What is kept of its hunk: final, or the read of an open turn while the turn is still open.
   const kept = () => {
     const entry = hunks.get(key);
@@ -249,14 +257,12 @@ export function fileRow(at: At, index: number, row: EvidenceRow & { file: TurnFi
   });
   show();
   if (openHunks.has(openKey)) fetch();
-  // A binary file's hunk has no line: it opens at the top.
+  // A binary file's hunk has no line, nor has one that is not kept: it opens at the top.
   const line = () => {
     const hunk = kept()?.hunk;
-    return hunk && !hunk.binary ? hunk.first_line : null;
+    return hunk && !hunk.binary && !hunk.not_kept ? hunk.first_line : null;
   };
-  // The server opens files only of a saved project.
-  const link = saved ? [pathLink(at.project, file.path, { root: file.root, line, words: "Open in editor" })] : [];
-  item.append(button, pre, live, more, ...link, fileAsk(session, index, file, scope));
+  item.append(button, pre, live, more, ...linked(line), fileAsk(session, index, file, scope));
   return item;
 }
 

@@ -1,9 +1,9 @@
 //! Back a law (spec danielrispler/plotkeeper#378, ticket #398): a law on trust gets a background run that ends in a proven
 //! patch Daniel reviews on the map.
 //!
-//! - **The clone.** [`LawRuns::start`] clones the project's default branch (`git clone --local --no-hardlinks`, as last
-//!   fetched) into a new run's working folder, with no remote, and submits a [`Kind::BackLaw`] run whose prompt holds only
-//!   map text, the law's text and the part's paths. Daniel's repository is only read.
+//! - **The clone.** [`LawRuns::start`] clones the project's default branch (`git clone --no-local`, as last fetched), its
+//!   secret-named files left out, into a new run's working folder, with no remote, and submits a [`Kind::BackLaw`] run
+//!   whose prompt holds only map text, the law's text and the part's paths. Daniel's repository is only read.
 //! - **The agent** writes a test tagged `@law: <id>`, flips the law to `"backing": "check"`, stages both (the **test
 //!   patch**), then leaves the **plant**, a deliberate break of the law, unstaged.
 //! - **The proof.** When the run ends, plotkeeper reads both patches, holds the test patch to its scope (files under a
@@ -22,14 +22,16 @@
 use crate::{
     ci_laws,
     records::Notice,
+    run_copy,
     runner::{
-        Costs, End, Ended, HOME_READ_BACK, Kind, Limits, Request, Runner, private_tmp, shared_tmp,
+        self, Costs, End, Ended, HOME_READ_BACK, Kind, Limits, Request, Runner, private_tmp,
+        shared_tmp,
     },
 };
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -37,6 +39,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use studio_hook::secrets::{secret_named, test_data};
 use studio_understanding::millis;
 use studio_workbench::run::{self, RunError, run_until, run_until_with_input};
 
@@ -359,6 +362,32 @@ struct Asked {
     guards: Option<u64>,
 }
 
+impl Asked {
+    /// What the run in `dir` was asked; none when it is no run of a law.
+    fn read(dir: &Path) -> Option<Asked> {
+        serde_json::from_slice(&fs::read(dir.join(ASKED)).ok()?).ok()
+    }
+
+    /// The patch of the run `id` that was asked this, with no proof yet.
+    fn patch(&self, id: &str, state: PatchState, line: Option<String>) -> LawPatch {
+        LawPatch {
+            id: id.into(),
+            project: self.project.clone(),
+            law: self.law.clone(),
+            state,
+            line,
+            at: millis(),
+            diff: None,
+            proof: None,
+            pr: None,
+            url: None,
+            text: self.new.as_ref().map(|new| new.text.clone()),
+            guards: self.guards,
+            cost: None,
+        }
+    }
+}
+
 /// What a run is asked to do: back a law on the map, or add a new one.
 enum Target {
     Back(String),
@@ -392,8 +421,13 @@ impl LawRuns {
             if ended.kind != Kind::BackLaw {
                 return;
             }
-            if let Some(laws) = me.upgrade() {
-                thread::spawn(move || laws.prove_run(ended));
+            let Some(laws) = me.upgrade() else {
+                return;
+            };
+            match laws.runner.not_started(&ended.id) {
+                // Told now, while the run's folder still says which law it was for.
+                Some(why) => laws.not_started(&ended, why),
+                None => drop(thread::spawn(move || laws.prove_run(ended))),
             }
         });
         laws
@@ -514,11 +548,28 @@ impl LawRuns {
             Target::Back(law) => (prompt(&source, &law)?, law, None),
             Target::New(new) => (new_prompt(&source, &new)?, new.id.clone(), Some(new)),
         };
+        // The proof compares the run's law with the text the run was given.
+        let new = new
+            .map(|new| {
+                let text = runner::cleared(&new.text)?.text().to_owned();
+                Ok::<_, String>(NewLaw { text, ..new })
+            })
+            .transpose();
+        let (prompt, new) = match runner::cleared(&prompt).and_then(|prompt| Ok((prompt, new?))) {
+            Ok(checked) => checked,
+            // No prompt to copy either: it did not pass the check.
+            Err(line) => {
+                return Ok(Started::Refused {
+                    line,
+                    prompt: String::new(),
+                });
+            }
+        };
         // A run that cannot start copies its prompt instead, as the runner's refusals do.
         let refuse = |line: String| {
             Ok(Started::Refused {
                 line,
-                prompt: prompt.clone(),
+                prompt: prompt.text().to_owned(),
             })
         };
         if let Err(line) = self.runner.require_sandbox(Kind::BackLaw) {
@@ -532,7 +583,7 @@ impl LawRuns {
         }
         let work = self.runner.new_folder()?;
         let dir = work.parent().unwrap_or(&work).to_path_buf();
-        let cloned = clone(repo, &commit, &work).and_then(|()| {
+        let cloned = clone(repo, &reference, &commit, &work).and_then(|()| {
             let asked = Asked {
                 project: project.into(),
                 law: law.clone(),
@@ -555,7 +606,7 @@ impl LawRuns {
             kind: Kind::BackLaw,
             project: project.into(),
             folder: work,
-            prompt,
+            prompt: prompt.clone(),
             limits: Limits::of(Kind::BackLaw),
             model: None,
             units: None,
@@ -761,6 +812,16 @@ impl LawRuns {
             .unwrap_or_else(|| studio_workbench::gh_path().into())
     }
 
+    /// The start dropped the queued run `ended`: its law shows `why`, as a rejection does.
+    fn not_started(&self, ended: &Ended, why: String) {
+        let Some(asked) = ended.folder.parent().and_then(Asked::read) else {
+            return;
+        };
+        let patch = asked.patch(&ended.id, PatchState::Rejected, Some(why));
+        self.shown().insert(ended.id.clone(), patch);
+        self.tell(&asked.project);
+    }
+
     /// Proves the patches of the back a law run that just ended, and keeps or rejects them; the clone goes either way.
     fn prove_run(&self, ended: Ended) {
         // Dismiss waits until the proof is done with the run's folder; a run already dismissed left nothing to prove.
@@ -770,10 +831,7 @@ impl LawRuns {
         let Some(dir) = ended.folder.parent() else {
             return;
         };
-        let Some(asked) = fs::read(dir.join(ASKED))
-            .ok()
-            .and_then(|text| serde_json::from_slice::<Asked>(&text).ok())
-        else {
+        let Some(asked) = Asked::read(dir) else {
             return;
         };
         // A run that failed left nothing to prove: its row says how it ended.
@@ -782,21 +840,7 @@ impl LawRuns {
             fs::remove_dir_all(&ended.folder).ok();
             return;
         }
-        let patch = |state, line| LawPatch {
-            id: ended.id.clone(),
-            project: asked.project.clone(),
-            law: asked.law.clone(),
-            state,
-            line,
-            at: millis(),
-            diff: None,
-            proof: None,
-            pr: None,
-            url: None,
-            text: asked.new.as_ref().map(|new| new.text.clone()),
-            guards: asked.guards,
-            cost: None,
-        };
+        let patch = |state, line| asked.patch(&ended.id, state, line);
         // The proof is written down as it starts, so a start after plotkeeper stopped in it says so.
         let folder = self.config.data.join(PATCHES);
         let file = folder.join(format!("{}.json", ended.id));
@@ -813,9 +857,14 @@ impl LawRuns {
                 let text = fs::read_to_string(&self.config.settings).unwrap_or_default();
                 let checks = crate::settings::run_settings_in(&text, &asked.project).checks;
                 let home = self.config.home.as_deref();
-                Sandbox::new(program, home, dir, &ended.folder, &self.config.data)
-                    .map_err(String::from)
-                    .and_then(|sandbox| prove(&sandbox, dir, &ended.folder, &asked, &checks))
+                let (data, clone) = (&self.config.data, &ended.folder);
+                // Read now: a worktree may have been added since the run started.
+                crate::switchboard::project_folders(Path::new(&asked.project))
+                    .and_then(|checkouts| {
+                        Sandbox::new(program, home, dir, clone, data, &checkouts)
+                            .map_err(String::from)
+                    })
+                    .and_then(|sandbox| prove(&sandbox, dir, clone, &asked, &checks))
             }
             None => Err("`srt` was not found, so the patch could not be proven".into()),
         };
@@ -954,36 +1003,48 @@ fn run_prompt(map: &serde_json::Value, on: &str, head: &str, first: [String; 2])
     )
 }
 
-/// Clones `repo` at `commit` into the empty folder `work`, with no remote: Daniel's repository is only read. A link is checked out
-/// as a plain file holding its target, so the clone holds no link outward, and no line ending is converted (#1290).
-pub(crate) fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String> {
-    let git = |dir: &Path, args: &[&str]| -> Result<(), String> {
-        run_until(run::git(dir).args(args), HOST_GIT_LIMIT)
-            .map(drop)
-            .map_err(|e| e.to_string())
+/// Makes the empty folder `work` a repository of `repo`'s one commit `commit`, which its ref `reference` holds, with no history and
+/// no remote: Daniel's repository is only read. The run's git reads all that is there, so it gets neither what an older commit
+/// held nor the saved diffs, which are in the whole object store. A link is checked out as a plain file holding its target, so
+/// the clone holds no link outward, and no line ending is converted (#1290). The secret-named files stay out of the checkout and
+/// of the clone's git data ([`drop_contents`]), but for the test data the project's own tests read.
+///
+/// A partial clone (`git clone --filter`) lacks objects that Git fetches from its remote when they are asked for, which a
+/// clone of it does not do unless told to. It is told to, as it is Daniel's own repository, and what is fetched stays there:
+/// only the files at `commit`, within the limit.
+pub(crate) fn clone(repo: &Path, reference: &str, commit: &str, work: &Path) -> Result<(), String> {
+    let partial = r"^(extensions\.partialclone|remote\..*\.promisor)$";
+    let partial = crate::map::git(repo, &["config", "--get-regexp", partial]).is_ok();
+    let git_given = |dir: &Path, args: &[&str], input: &str| -> Result<Vec<u8>, String> {
+        let mut git = run::git(dir);
+        git.args(args);
+        if partial {
+            git.env("GIT_NO_LAZY_FETCH", "0");
+        }
+        let ran = run_until_with_input(&mut git, input.as_bytes(), HOST_GIT_LIMIT);
+        ran.map(|out| out.stdout).map_err(|e| {
+            let said = e.to_string();
+            not_fetched(&said).unwrap_or(said)
+        })
     };
+    let git = |dir: &Path, args: &[&str]| git_given(dir, args, "").map(drop);
     let (Some(from), Some(into)) = (repo.to_str(), work.to_str()) else {
         return Err("the path is not text".into());
     };
     // Without `canonicalize`'s `\\?\`, which git reads as `host:path` and so as a remote.
     let from = studio_core::paths::read(from, cfg!(windows));
-    git(
-        repo,
-        &[
-            "clone",
-            "-q",
-            // Written into the clone's config, so its checkout below obeys it.
-            "--config",
-            "core.symlinks=false",
-            "--config",
-            "core.autocrlf=false",
-            "--local",
-            "--no-hardlinks",
-            "--no-checkout",
-            &from,
-            into,
-        ],
-    )?;
+    let format = crate::map::git(repo, &["rev-parse", "--show-object-format"])?;
+    let format = format!("--object-format={}", format.trim());
+    git(repo, &["init", "-q", &format, into])?;
+    for [name, value] in [
+        ["core.symlinks", "false"],
+        ["core.autocrlf", "false"],
+        ["remote.origin.url", &from],
+    ] {
+        git(work, &["config", name, value])?;
+    }
+    let full = crate::map::git(repo, &["rev-parse", "--symbolic-full-name", reference])?;
+    git(work, &["fetch", "-q", "--depth=1", "origin", &full])?;
     // The committed bytes: `info/attributes` outranks every `.gitattributes`, so no line-ending or encoding conversion or `ident`
     // rewrites a file. A filter driver the host's own config defines (git-lfs's) still runs, as it did before; one the commit
     // names and no config defines does nothing.
@@ -993,8 +1054,97 @@ pub(crate) fn clone(repo: &Path, commit: &str, work: &Path) -> Result<(), String
         .map_or(Ok(()), fs::create_dir_all)
         .and_then(|()| fs::write(&attributes, "* -text -ident -working-tree-encoding\n"))
         .map_err(|e| format!("the clone's attributes: {e}"))?;
+    let listed = git_given(work, &["ls-tree", "-r", "-z", commit], "")?;
+    let listed = String::from_utf8_lossy(&listed);
+    // `<mode> <type> <object>\t<path>`.
+    let (secret, kept): (Vec<_>, Vec<_>) = (listed.split_terminator('\0'))
+        .filter_map(|entry| entry.split_once('\t'))
+        .filter_map(|(about, path)| Some((about.rsplit_once(' ')?.1, path)))
+        .partition(|(_, path)| secret_named(path).is_some() && !test_data(path));
+    if !secret.is_empty() {
+        let mut patterns = String::from("/*\n");
+        for (_, path) in &secret {
+            writeln!(patterns, "!/{}", exact_pattern(path)).ok();
+        }
+        let sparse = ["sparse-checkout", "set", "--no-cone", "--stdin"];
+        git_given(work, &sparse, &patterns)?;
+    }
     git(work, &["checkout", "-q", "--detach", commit])?;
-    git(work, &["remote", "remove", "origin"])
+    let left_out: Vec<(String, &str)> = (secret.iter())
+        .map(|(_, path)| ((*path).to_owned(), run_copy::SECRET_NAMED))
+        .collect();
+    let dir = work.parent().unwrap_or(work);
+    run_copy::log_left_out(dir, &left_out)?;
+    run_copy::note_source(dir, repo, commit)?;
+    git(work, &["remote", "remove", "origin"])?;
+    // The same text in a file that stays is that file's.
+    let mut contents: HashSet<&str> = secret.iter().map(|(object, _)| *object).collect();
+    for (object, _) in &kept {
+        contents.remove(object);
+    }
+    if contents.is_empty() {
+        return Ok(());
+    }
+    drop_contents(work, commit, &contents)
+}
+
+/// Makes the git data of `work`, checked out at `commit`, anew without the objects `contents`. The tree and the index still name
+/// them, so `git status` shows no change; a command that asks for one, such as `git show HEAD:.npmrc`, fails.
+fn drop_contents(work: &Path, commit: &str, contents: &HashSet<&str>) -> Result<(), String> {
+    let git = |args: &[&str], input: &str| {
+        run_until_with_input(run::git(work).args(args), input.as_bytes(), HOST_GIT_LIMIT)
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .map_err(|e| e.to_string())
+    };
+    let named = git(&["rev-list", "--objects", "--all", commit], "")?;
+    let mut keep = String::with_capacity(named.len());
+    // `<object>`, and for a tree or a file its path after a space.
+    for object in named.lines().filter_map(|line| line.split(' ').next()) {
+        if !contents.contains(object) {
+            writeln!(keep, "{object}").ok();
+        }
+    }
+    let (objects, kept) = (work.join(".git/objects"), work.join(".git/objects-kept"));
+    let failed = |e: std::io::Error| format!("the clone's git data: {e}");
+    fs::create_dir_all(kept.join("pack")).map_err(failed)?;
+    git(
+        &["pack-objects", "-q", ".git/objects-kept/pack/pack"],
+        &keep,
+    )?;
+    fs::remove_dir_all(&objects).map_err(failed)?;
+    fs::rename(&kept, &objects).map_err(failed)
+}
+
+/// Why an object that a partial clone lacks did not come from its remote, out of what `git` said; `None` when it said
+/// something else. A remote that no longer has the object is told from one that could not be asked.
+fn not_fetched(said: &str) -> Option<String> {
+    let (_, object) = said.split_once("could not fetch ")?;
+    let (object, _) = object.split_once(" from promisor remote")?;
+    if said.contains("not our ref") {
+        return Some(format!(
+            "this repository is a partial clone, and its remote no longer has an object it lacks: {object}"
+        ));
+    }
+    let why = said.lines().find_map(|line| line.split_once("fatal: "));
+    let why = why.map_or("", |(_, why)| why.trim());
+    Some(format!(
+        "this repository is a partial clone, and the files it lacks could not be fetched from its remote: {why}"
+    ))
+}
+
+/// `path` as a gitignore pattern that matches it alone. A line can't hold a line end, so `?` stands for one, and
+/// `*` for the bytes of a name that is no UTF-8.
+fn exact_pattern(path: &str) -> String {
+    let mut pattern = String::with_capacity(path.len());
+    for c in path.chars() {
+        match c {
+            '\n' => pattern.push('?'),
+            char::REPLACEMENT_CHARACTER => pattern.push('*'),
+            '\\' | '*' | '?' | '[' | ' ' => pattern.extend(['\\', c]),
+            c => pattern.push(c),
+        }
+    }
+    pattern
 }
 
 /// Runs git in Daniel's repository or the temporary worktree, on the host: never his hooks, which could run the new test
@@ -1275,6 +1425,51 @@ pub fn patch_paths(patch: &str) -> Result<Vec<String>, String> {
     Ok(paths)
 }
 
+/// The settings of the `srt` a proof in `clone` runs in, its temp folder `tmp`: it may read neither plotkeeper's data folder
+/// `data`, nor the credential folders of `home`, nor the project's `checkouts`.
+pub fn proof_settings(
+    home: &Path,
+    data: &Path,
+    clone: &Path,
+    tmp: &Path,
+    checkouts: &[PathBuf],
+) -> serde_json::Value {
+    let mut deny = vec![data.to_path_buf()];
+    deny.extend(
+        [
+            ".claude",
+            ".claude.json",
+            ".ssh",
+            ".aws",
+            ".config/gh",
+            ".npmrc",
+            ".netrc",
+            ".cargo/credentials.toml",
+            ".gnupg",
+            ".kube",
+        ]
+        .map(|each| home.join(each)),
+    );
+    deny.extend(checkouts.iter().cloned());
+    let mut settings = serde_json::json!({
+        "network": { "allowedDomains": [], "deniedDomains": [], "allowLocalBinding": true },
+        "filesystem": { "denyRead": deny, "allowWrite": [clone, tmp], "denyWrite": shared_tmp() },
+    });
+    // As for a run (`runner::sandbox_settings`): on Linux a denied file is a bind a rename uncovers (#1306), so the
+    // whole home folder is denied and the clone and the toolchains are read back (#1312).
+    if cfg!(target_os = "linux")
+        && let Some(deny) = settings["filesystem"]["denyRead"].as_array_mut()
+    {
+        deny.insert(1, home.to_string_lossy().into());
+    }
+    if runner::reads_back(clone, checkouts) {
+        let mut back = vec![clone.to_path_buf()];
+        back.extend(HOME_READ_BACK.map(|path| home.join(path)));
+        settings["filesystem"]["allowRead"] = serde_json::json!(back);
+    }
+    settings
+}
+
 /// The host-side sandbox a proof runs each command in: `srt` with no network, loopback open, writes only to the clone and
 /// a private temp folder, never to Claude Code's shared temp folder ([`shared_tmp`]), and none of the folders a run may
 /// not read.
@@ -1301,39 +1496,11 @@ impl Sandbox {
         dir: &Path,
         clone: &Path,
         data: &Path,
+        checkouts: &[PathBuf],
     ) -> Result<Sandbox, LawError> {
         let tmp = private_tmp(clone);
         let home = home.ok_or(LawError::NoHome)?;
-        let mut deny = vec![data.to_path_buf()];
-        deny.extend(
-            [
-                ".claude",
-                ".claude.json",
-                ".ssh",
-                ".aws",
-                ".config/gh",
-                ".npmrc",
-                ".netrc",
-                ".cargo/credentials.toml",
-                ".gnupg",
-                ".kube",
-            ]
-            .map(|each| home.join(each)),
-        );
-        let mut settings = serde_json::json!({
-            "network": { "allowedDomains": [], "deniedDomains": [], "allowLocalBinding": true },
-            "filesystem": { "denyRead": deny, "allowWrite": [clone, &tmp], "denyWrite": shared_tmp() },
-        });
-        // As for a run (`runner::sandbox_settings`): on Linux a denied file is a bind a rename uncovers (#1306), so the
-        // whole home folder is denied and the clone and the toolchains are read back (#1312).
-        if cfg!(target_os = "linux") {
-            if let Some(deny) = settings["filesystem"]["denyRead"].as_array_mut() {
-                deny.insert(1, home.to_string_lossy().into());
-            }
-            let mut back = vec![clone.to_path_buf()];
-            back.extend(HOME_READ_BACK.map(|path| home.join(path)));
-            settings["filesystem"]["allowRead"] = serde_json::json!(back);
-        }
+        let settings = proof_settings(home, data, clone, &tmp, checkouts);
         let file = dir.join("srt.json");
         if let Err(error) = fs::write(&file, settings.to_string()) {
             return Err(LawError::Settings { file, error });
@@ -1472,7 +1639,7 @@ fn prove_in(
     if head.trim() != asked.commit {
         return Err("The run moved the clone's HEAD: a run never commits".into());
     }
-    let diff = "diff --binary --no-renames --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/";
+    let diff = "diff --binary --no-renames --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ -U3 --inter-hunk-context=0 --submodule=short";
     let test = sandbox.git(clone, &format!("{diff} --cached"))?;
     let plant = sandbox.git(clone, diff)?;
     if test.trim().is_empty() {

@@ -101,6 +101,7 @@ body[data-layout="focus"] .list { visibility: hidden; }
 /* The writer section (spec #320) in the Settings panel (#387): a label over each picker, then Test and its outcome. */
 .panel-view.settings { padding: 0 var(--sp-6) var(--sp-6); }
 .writers, .switchboard-status-line { display: flex; flex-direction: column; white-space: normal; gap: var(--sp-4); }
+.writers[hidden] { display: none; }
 .writers .side-title { margin: 0; font-size: var(--size-small); font-weight: 500; color: var(--faint); }
 .writer-hint, .writer-outcome, .writer-briefs { margin: 0; color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
 .writer-field { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); font-size: var(--size-small); }
@@ -300,6 +301,8 @@ h1 { margin: 0 0 var(--sp-4); }
 .message-body { min-width: 0; max-height: 35vh; overflow: auto; display: grid; gap: var(--sp-2);
                 padding: var(--sp-4) var(--sp-2) var(--sp-4) var(--sp-5); overflow-wrap: anywhere; }
 .message-body p, .message-body pre { margin: 0; white-space: pre-wrap; }
+.saved-diffs-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.saved-diffs-actions[hidden] { display: none; }
 .message-body pre { margin-top: var(--sp-2); color: var(--muted); }
 .message-body summary { cursor: pointer; }
 .message-body summary:focus-visible { outline-offset: calc(-1 * var(--mark)); }
@@ -724,6 +727,8 @@ h1 { margin: 0 0 var(--sp-4); }
 .evidence-rows[hidden], .evidence-output[hidden], .evidence-hunk[hidden], .evidence-edit[hidden] { display: none; }
 .evidence-rows li { margin: 0 0 var(--sp-2); min-width: 0; overflow-wrap: anywhere; }
 .evidence-agent { color: var(--muted); margin-left: 0.6em; }
+/* What the server left out of a row, a call or a request, said in place. */
+.removed-line, .evidence-not-kept, .not-shown { margin: var(--sp-1) 0 0; color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
 .evidence-fail { display: block; width: 100%; text-align: start; background: none; border: 0; padding: 0; color: var(--fg); cursor: pointer; }
 .evidence-hunk { margin: var(--sp-2) 0 0; padding: var(--sp-3); overflow: auto; white-space: pre; font-size: var(--size-small); background: var(--surface); border-radius: var(--radius-small); }
 .evidence-edit { margin-top: var(--sp-2); font-size: var(--size-small); }
@@ -1245,7 +1250,7 @@ button.tray-row { display: block; width: 100%; font: inherit; color: inherit; te
 .run-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-3); align-items: baseline; padding: var(--sp-3); border-radius: var(--radius); }
 .run-title { font-weight: 500; }
 .run-row[data-state="queued"] .run-title { color: var(--muted); }
-.run-note, .run-cost, .run-warning, .run-denials, .run-copied, .run-row .ratify-prompt { grid-column: 1 / -1; }
+.run-note, .run-cost, .run-warning, .run-denials, .run-copied, .run-row .ratify-prompt, .run-row .removed-line { grid-column: 1 / -1; }
 .run-cost { margin: 0; font-size: var(--size-xs); color: var(--muted); }
 .run-note, .run-warning, .run-denials, .run-copied, .runs-paused { font-size: var(--size-xs); color: var(--faint); }
 .run-denials { margin: var(--sp-2) 0 0; padding-inline-start: var(--sp-5); font-family: var(--mono); overflow-wrap: anywhere; }

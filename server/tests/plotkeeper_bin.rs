@@ -345,6 +345,59 @@ fn a_start_with_a_store_file_that_does_not_parse_serves_and_a_page_asks_for_its_
     assert_eq!(std::fs::read(aside).unwrap(), b"[{\"request\": ");
 }
 
+/// The question about the saved diffs an earlier version left: only a data folder that held a saved state before the first
+/// start asks it, also at the next start, when the first one has saved a state of its own.
+#[test]
+fn only_a_data_folder_of_an_earlier_version_asks_about_saved_diffs() {
+    isolated_home::set();
+    for (before, asks) in [
+        (None, false),
+        (Some("studio-state.json"), true),
+        // One an earlier start could not take, and set aside.
+        (Some("studio-state.format-3.1764424800000.json"), true),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let repo = repo_in(home.path(), "repo");
+        let saved = "refs/plotkeeper/turns/s/0/x-start";
+        git(&repo, &["update-ref", saved, "HEAD^{tree}"]);
+        let log = studio_hook::event_log(home.path());
+        std::fs::create_dir_all(&log).unwrap();
+        let line = serde_json::json!({
+            "session_id": "s", "cwd": "/nowhere", "hook_event_name": "SessionStart",
+            "studio_received_ms": studio_understanding::millis(),
+        });
+        studio_server::append_to(&log, &[line]).unwrap();
+        if let Some(name) = before {
+            std::fs::write(log.with_file_name(name), "studio-state 3\n{}").unwrap();
+        }
+        for start in ["the first start", "the next one"] {
+            let mut running = Stopped(plotkeeper(home.path()));
+            let url = address(&mut running.0);
+            let (port, token) = url
+                .strip_prefix("http://127.0.0.1:")
+                .and_then(|rest| rest.split_once("/?token="))
+                .unwrap();
+            let args = serde_json::json!({ "project": repo });
+            let wait = Some(Duration::from_secs(10));
+            let port = port.parse().unwrap();
+            let state =
+                studio_server::web::call_with(port, token, "saved_diffs", &args, wait).unwrap();
+            let expected = serde_json::json!({ "ask": asks, "found": true });
+            assert_eq!(state, expected, "{before:?}, {start}");
+            // This version's own state, which the next start finds.
+            let own = || {
+                let state = std::fs::read_to_string(studio_hook::state_file(&log));
+                state.is_ok_and(|state| state.len() > 100)
+            };
+            let until = Instant::now() + Duration::from_secs(10);
+            while !own() {
+                assert!(Instant::now() < until, "no state saved");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+}
+
 /// Start-up registration (spec #753, "Projects"): a start in a repository adds it and opens the page on its map; a second start,
 /// in a task's worktree of another, adds that one's main checkout through the running server and opens the page on it, not on the
 /// one shown last. The repositories are under `/var/tmp`, as the system's temporary folders are never saved.

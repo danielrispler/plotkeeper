@@ -7,6 +7,7 @@
 
 import { type AlsoRow, alsoRows, commitOnlyLine, RATIFY_ALONE } from "./map-brief-model.js";
 import { counted } from "./map-model.js";
+import { NOT_SENT, removedLine } from "./words.js";
 import { briefRatify, type LawsInUse, statusWords, stillTrueRows } from "./ratify.js";
 import type { BriefInfo, BriefView, Figure, MapReview, MapState, PastGh, PastReason, PrPanel, RatifyRow, ReadyPr } from "./types.js";
 
@@ -70,7 +71,7 @@ function storyOf(panel: PrPanel, brief: BriefView | null, asking: boolean, gh: P
   if (asking) return { kind: "writing", line: "Writing the story…" };
   const why = past.reason && WHY[past.reason];
   const price = why ? { cost: null, sent: null } : { cost: { figure: past.estimate, ms: past.median_ms }, sent: gh === "missing" || gh === "installed" ? SENDS_COMMIT : SENDS_PR };
-  if (past.state === "failed") return { kind: "failed", line: "The story could not be written.", why, ...price };
+  if (past.state === "failed") return { kind: "failed", line: past.not_sent ? NOT_SENT : "The story could not be written.", why, ...price };
   if (past.state === "stored") return past.rewrite_with_gh && gh === "account" ? { kind: "button", label: "Write it again with the PR's description", why, note: null, again: true, ...price } : null;
   // A short brief, which code wrote while the PR was open, stays to be read beside the button.
   if (brief && !brief.brief.short) return null;
@@ -92,6 +93,10 @@ export type PrPanelView = {
   story: PrStory;
   whatsNew: NewRow[];
   chapters: ChapterRow[];
+  // The "Since you read" story was not sent, while the brief itself is as it says (`not_sent` with no `failed`).
+  sinceNotSent: string | null;
+  // What the secret check took out of the stored brief's requests.
+  removed: string | null;
   // "N of M read", null with no stored brief.
   read: string | null;
   // Continue reading's chapter: the first unread, else "Read again" from the first; null with no chapter.
@@ -142,7 +147,10 @@ function askOf(input: PrPanelInput): PrAsk {
   if (isWriting(input) || !untold(info, briefs, brief)) return null;
   const stale = !!brief && !!info?.stale;
   const failed = !!info?.failed;
-  const lead = failed ? (stale ? "The brief could not be written for the newest push; the one below is of an older push." : "The brief could not be written.") : stale ? "This brief is of an older push." : null;
+  const why = info?.not_sent
+    ? [NOT_SENT, ...(stale ? ["The brief below is of an older push."] : [])].join(" ")
+    : stale ? "The brief could not be written for the newest push; the one below is of an older push." : "The brief could not be written.";
+  const lead = failed ? why : stale ? "This brief is of an older push." : null;
   const cost = panel.usage ? { figure: panel.usage.estimate, ms: panel.usage.median_ms } : null;
   return { question: consent === "ask", lead, failed, label: failed ? "Try again" : stale ? "Explain it again" : "Explain this PR", cost, sent: SENDS_PR };
 }
@@ -196,6 +204,8 @@ export function prPanelView(input: PrPanelInput): PrPanelView {
     story,
     whatsNew,
     chapters,
+    sinceNotSent: !panel.merged && input.info?.not_sent && !input.info.failed ? NOT_SENT : null,
+    removed: removedLine(brief?.brief.removed),
     read: brief ? `${chapters.filter((chapter) => chapter.read).length} of ${chapters.length} read` : null,
     next,
     // The short brief's own sentence, sent by the server, so the two say it alike.

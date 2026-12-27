@@ -773,6 +773,36 @@ fn checkouts(main: &Path) -> Result<Vec<Checkout>, String> {
         .collect())
 }
 
+/// Every folder that holds the files or the history of the project at `project`: its checkouts, and the git folder they share when
+/// it lies in none of them. Only the path itself when nothing is there.
+pub(crate) fn project_folders(project: &Path) -> Result<Vec<PathBuf>, String> {
+    if matches!(project.try_exists(), Ok(false)) {
+        return Ok(vec![project.to_path_buf()]);
+    }
+    let unlisted = |e: String| format!("The project's checkouts couldn't be listed: {e}");
+    let shared = run_until(
+        git(project).args(["rev-parse", "--git-common-dir"]),
+        DEADLINE,
+    )
+    .map_err(|e| unlisted(e.to_string()))?;
+    let shared = String::from_utf8_lossy(&shared.stdout)
+        .trim_end()
+        .to_owned();
+    let mut found: Vec<PathBuf> = checkouts(project)?.into_iter().map(|c| c.root).collect();
+    for folder in [project.to_path_buf(), project.join(shared)] {
+        found.push(folder.canonicalize().map_err(|e| unlisted(e.to_string()))?);
+    }
+    // A folder sorts before what lies in it.
+    found.sort();
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for folder in found {
+        if !folders.iter().any(|kept| folder.starts_with(kept)) {
+            folders.push(folder);
+        }
+    }
+    Ok(folders)
+}
+
 /// The checkout `cwd` lies in: git's top level of it, as `canonicalize` spells it; none outside a repository.
 pub(crate) fn checkout_of(cwd: &Path) -> Option<PathBuf> {
     let mut top = git(cwd);

@@ -26,10 +26,11 @@ use studio_core::{
 };
 use studio_test_support::git;
 use studio_understanding::{
-    AnswerSource, CardStore, CardWriter, Core, Effects, FakeWriter, Fingerprints, FormAnswers,
-    MapPart, MapParts, PartGroup, Pick, Round, RoundAnswer, RoundStatus, Row, RuledOutNote,
-    RuledOutRequest, StoredSummary, SummarySetup, Tag, TurnPaths, TurnSummary, TurnWriting, Writer,
-    You, answer_by_form, copy_reply, diff_turn, fingerprint_changes, found_files, worktree_root,
+    AnswerSource, CallError, CardStore, CardWriter, Core, Effects, FakeWriter, Fingerprints,
+    FormAnswers, MapPart, MapParts, PartGroup, Pick, Round, RoundAnswer, RoundStatus, Row,
+    RuledOutNote, RuledOutRequest, StoredSummary, SummarySetup, Tag, TurnPaths, TurnSummary,
+    TurnWriting, Writer, Written, You, answer_by_form, copy_reply, diff_turn, fingerprint_changes,
+    found_files, worktree_root,
 };
 
 /// What the callback and the writer were told, in order, as short lines.
@@ -56,12 +57,12 @@ struct Recorded {
 type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 impl CardWriter for Recorded {
-    fn goal(&self, prompts: &[&str]) -> Result<String, String> {
+    fn goal(&self, prompts: &[&str]) -> Result<Written, CallError> {
         self.events.lock().unwrap().push("goal written".into());
         FakeWriter.goal(prompts)
     }
 
-    fn design(&self, sources: &[(String, String)]) -> Result<String, String> {
+    fn design(&self, sources: &[(String, String)]) -> Result<Written, CallError> {
         self.events.lock().unwrap().push("design written".into());
         FakeWriter.design(sources)
     }
@@ -71,7 +72,7 @@ impl CardWriter for Recorded {
         setup: &SummarySetup,
         request: &SummaryRequest,
         earlier: &[TurnSummary],
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         self.summaries.fetch_add(1, Ordering::SeqCst);
         if self.failing.load(Ordering::SeqCst) {
             return Err("the writer is away".into());
@@ -81,10 +82,10 @@ impl CardWriter for Recorded {
         if !self.why.load(Ordering::SeqCst) {
             return Ok(reply);
         }
-        let mut value: Value = serde_json::from_str(&reply).unwrap();
+        let mut value: Value = serde_json::from_str(&reply.text).unwrap();
         let why = json!({ "kind": "why", "text": "It was done this way, on purpose." });
         value["lines"].as_array_mut().unwrap().push(why);
-        Ok(value.to_string())
+        Ok(value.to_string().into())
     }
 
     fn name(
@@ -93,11 +94,11 @@ impl CardWriter for Recorded {
         prompt: &str,
         response: Option<&str>,
         folder: &str,
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         FakeWriter.name(setup, prompt, response, folder)
     }
 
-    fn round(&self, setup: &SummarySetup, request: &RoundRequest) -> Result<String, String> {
+    fn round(&self, setup: &SummarySetup, request: &RoundRequest) -> Result<Written, CallError> {
         self.events.lock().unwrap().push("round written".into());
         let meanwhile = self.meanwhile.lock().unwrap().take();
         if let Some(step) = meanwhile {
@@ -105,19 +106,26 @@ impl CardWriter for Recorded {
         }
         let scripted = self.round.lock().unwrap().clone();
         match scripted {
-            Some(reply) => reply,
+            Some(reply) => Ok(reply?.into()),
             None => FakeWriter.round(setup, request),
         }
     }
 
-    fn ruled_out(&self, setup: &SummarySetup, request: &RuledOutRequest) -> Result<String, String> {
+    fn ruled_out(
+        &self,
+        setup: &SummarySetup,
+        request: &RuledOutRequest,
+    ) -> Result<Written, CallError> {
         self.distilled.lock().unwrap().push(request.clone());
         let meanwhile = self.meanwhile.lock().unwrap().take();
         if let Some(step) = meanwhile {
             step();
         }
         let scripted = self.ruled_out.lock().unwrap().clone();
-        scripted.map_or_else(|| FakeWriter.ruled_out(setup, request), Ok)
+        scripted.map_or_else(
+            || FakeWriter.ruled_out(setup, request),
+            |reply| Ok(reply.into()),
+        )
     }
 }
 
@@ -914,13 +922,13 @@ struct ReadingWriter {
 }
 
 impl CardWriter for ReadingWriter {
-    fn goal(&self, prompts: &[&str]) -> Result<String, String> {
+    fn goal(&self, prompts: &[&str]) -> Result<Written, CallError> {
         let kept = prompts.iter().map(ToString::to_string).collect();
         self.reading.goals.lock().unwrap().push(kept);
         self.recorded.goal(prompts)
     }
 
-    fn design(&self, sources: &[(String, String)]) -> Result<String, String> {
+    fn design(&self, sources: &[(String, String)]) -> Result<Written, CallError> {
         self.recorded.design(sources)
     }
 
@@ -929,7 +937,7 @@ impl CardWriter for ReadingWriter {
         setup: &SummarySetup,
         request: &SummaryRequest,
         earlier: &[TurnSummary],
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         self.recorded.summarize(setup, request, earlier)
     }
 
@@ -939,7 +947,7 @@ impl CardWriter for ReadingWriter {
         prompt: &str,
         response: Option<&str>,
         folder: &str,
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         self.recorded.name(setup, prompt, response, folder)
     }
 }

@@ -8,6 +8,8 @@ use super::{
     flow_key, ids, no_extractor, same_day, section, split_diff, trim_spec,
 };
 use crate::logic_file::{is_logic, is_test};
+use crate::outgoing::{Cleared, add_up};
+use crate::{CallError, Removed};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -16,8 +18,14 @@ pub fn tracks(tier: &str, id: &str, map_diff: &str) -> bool {
     tier == "core" || (tier == "interface" && map_diff.contains(&format!(r#""{id}""#)))
 }
 
-/// Assembles the writer's facts: structure first, then the diff hunk by hunk inside `BUDGET`.
-pub fn build_facts(source: &PrSource) -> Result<Facts, String> {
+/// Assembles the writer's facts from `source`, its texts checked first: structure, then the diff hunk by hunk inside `BUDGET`.
+pub fn build_facts(source: &PrSource) -> Result<Facts, CallError> {
+    let (source, removed) = source.cleared()?;
+    facts_of(&source, removed)
+}
+
+/// `build_facts` of a source that is checked already and lost `removed`.
+pub(crate) fn facts_of(source: &PrSource, mut removed: Vec<Removed>) -> Result<Facts, CallError> {
     let map = system_map::parse_lenient(&source.map_text)?;
     let mj: serde_json::Value =
         serde_json::from_str(&source.map_text).map_err(|e| e.to_string())?;
@@ -74,6 +82,9 @@ pub fn build_facts(source: &PrSource) -> Result<Facts, String> {
     ));
     sections.push(("DIFF".into(), diff_text));
     let text: String = sections.iter().map(|(n, t)| section(n, t)).collect();
+    let checked = Cleared::check(&text)?;
+    add_up(&mut removed, checked.removed());
+    let text = checked.text().to_string();
     budget.total_bytes = text.len();
     budget.sections = sections
         .iter()
@@ -95,6 +106,7 @@ pub fn build_facts(source: &PrSource) -> Result<Facts, String> {
         instructions: None,
         guard,
         partial_facts,
+        removed,
     })
 }
 

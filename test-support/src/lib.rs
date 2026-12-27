@@ -106,6 +106,56 @@ pub fn origin() -> Origin {
     }
 }
 
+/// The files under `dir`, in any depth, that hold `text`.
+pub fn holding(dir: &Path, text: &str) -> Vec<PathBuf> {
+    let (mut found, mut folders) = (Vec::new(), vec![dir.to_path_buf()]);
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if let Ok(bytes) = fs::read(&path)
+                && bytes
+                    .windows(text.len())
+                    .any(|each| each == text.as_bytes())
+            {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+/// A made-up GitHub token, joined here so that no file of the repository holds a whole one.
+pub fn made_up_token() -> String {
+    ["ghp", &"a1B2".repeat(9)].join("_")
+}
+
+/// Writes the pause every queue of the runs folder `runs` waits on once a runner picks it up.
+pub fn pause_runs(runs: &Path) {
+    fs::create_dir_all(runs).unwrap();
+    fs::write(runs.join("paused.json"), "{}").unwrap();
+}
+
+/// Makes each run in `runs` that has not started read as one a build from before the secret check queued: how many.
+pub fn queue_before_the_check(runs: &Path) -> usize {
+    let mut queued = 0;
+    for run in fs::read_dir(runs).unwrap() {
+        let run = run.unwrap().path();
+        let Ok(text) = fs::read(run.join("run.json")) else {
+            continue;
+        };
+        if run.join("launch.json").exists() {
+            continue;
+        }
+        let mut stored: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        stored.as_object_mut().unwrap().remove("checked");
+        fs::write(run.join("run.json"), stored.to_string()).unwrap();
+        queued += 1;
+    }
+    queued
+}
+
 /// Stops, when dropped, every `plotkeeper-run` launcher a test started under a runs folder, so a test that ends with a
 /// run still going leaves no launcher polling for its limit. A panicking test drops it while unwinding.
 ///

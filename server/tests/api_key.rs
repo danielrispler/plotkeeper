@@ -164,7 +164,7 @@ fn a_planted_key_is_saved_replaced_and_removed_and_never_reaches_the_page_or_the
     // A summary call that fails goes to the log, as the turn writing logs it, and to the notice the page reads.
     app.writer
         .use_writer(studio_understanding::WriterKind::Anthropic);
-    let line = app.writer.goal(&["hello"]).unwrap_err();
+    let line = app.writer.goal(&["hello"]).unwrap_err().to_string();
     studio_server::report(line);
     call("writer_notice", Value::Null);
 
@@ -186,7 +186,7 @@ fn a_planted_key_is_saved_replaced_and_removed_and_never_reaches_the_page_or_the
         app.keys.get(studio_understanding::WriterKind::Anthropic),
         None
     );
-    let error = app.writer.goal(&["hello"]).unwrap_err();
+    let error = app.writer.goal(&["hello"]).unwrap_err().to_string();
     assert!(error.contains("no API key"), "{error}");
 
     // The OpenAI-compatible API (#367): its base URL and key saved together, its key sent as a bearer, a refused one read

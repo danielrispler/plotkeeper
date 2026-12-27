@@ -6,7 +6,9 @@
 
 use crate::{
     App, CardsKey, HistoryCounts, PROCESS_CHECK, append_to, cards, current_cards_key, history_mark,
-    process_ends, refresh_landed, report, resume, save_roots, save_state, selected,
+    process_ends, refresh_landed, report, resume, save_roots, save_state,
+    saved_diffs::CleanUp,
+    selected,
     session_files::{self, Again, Moved, SessionFiles},
     sessions, set_state_aside, unsaved, warn_log,
 };
@@ -99,10 +101,15 @@ fn see_projects(app: &App) {
 }
 
 /// The turns whose files the core asks for (danielrispler/plotkeeper#111): each is diffed by `git`
-/// with the core unlocked, then handed back. A final answer is also kept in `kept` (`turn-files.jsonl`, #1082), so a
+/// with the core unlocked, then handed back. An ended one's trees are saved first, unless a deletion of the saved
+/// diffs came after its start (`clean_up`). A final answer is also kept in `kept` (`turn-files.jsonl`, #1082), so a
 /// restart takes it instead of diffing the turn again. Returns whether any was asked, and what the stores asked for: a
 /// turn's round and summary, which its `Stop` held until its files were stored or given up on (spec #967).
-fn turn_files(state: &Mutex<studio_core::Studio>, kept: &Path) -> (bool, Vec<Output>) {
+fn turn_files(
+    state: &Mutex<studio_core::Studio>,
+    clean_up: &CleanUp,
+    kept: &Path,
+) -> (bool, Vec<Output>) {
     /// At most this many turns a pass, so a launch over a long log does not hold the loop.
     const PER_PASS: usize = 8;
     let (asks, mut outputs) = {
@@ -110,6 +117,7 @@ fn turn_files(state: &Mutex<studio_core::Studio>, kept: &Path) -> (bool, Vec<Out
         (core.turn_diffs(millis(), PER_PASS), core.released())
     };
     for ask in &asks {
+        clean_up.save(ask);
         let diffs = diff_turn(state, ask, &mut warn_log);
         let found = found_files(state, ask, diffs, compute_turn_files);
         let line = {
@@ -437,7 +445,7 @@ impl Follower {
         // Reads the transcripts' lines and nothing else (`AGENTS.md`).
         let transcripts_changed = app.core().follow_transcripts(report);
         let list_changed = app.list_changed.swap(false, Ordering::AcqRel);
-        let (files_changed, held) = turn_files(&app.core, &kept_file(&self.log));
+        let (files_changed, held) = turn_files(&app.core, &app.clean_up, &kept_file(&self.log));
         for output in held {
             self.act(output);
         }

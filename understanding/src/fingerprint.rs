@@ -610,13 +610,13 @@ fn os_file(path: &str) -> bool {
 /// `git`'s output in `folder`, or `None` when it fails. It takes no optional locks, so it never
 /// holds up the agent's own `git` commands in the same worktree.
 pub(crate) fn git(folder: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    use studio_workbench::run::{git, run_until};
-    let output = run_until(git(folder).args(args), GIT_LIMIT).ok()?;
+    use studio_workbench::run::{git_args, run_until};
+    let output = run_until(&mut git_args(folder, args), GIT_LIMIT).ok()?;
     Some(output.stdout)
 }
 
 /// The longest a read of a worktree may take.
-const GIT_LIMIT: Duration = Duration::from_secs(30);
+pub(crate) const GIT_LIMIT: Duration = Duration::from_secs(30);
 
 #[cfg(test)]
 mod tests {

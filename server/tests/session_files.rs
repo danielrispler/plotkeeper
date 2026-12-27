@@ -340,6 +340,7 @@ fn kept(id: &str, index: usize, prompt: &str) -> String {
         added: Some(3),
         removed: Some(1),
         agent: None,
+        not_kept: false,
     };
     let trees = (format!("{prompt}-start"), Some(format!("{prompt}-end")));
     let line = studio_core::KeptTurnFiles {
@@ -969,6 +970,46 @@ fn an_id_that_is_no_file_name_has_a_file_too() {
     assert_eq!(running.turns(id), ["p1", "p2"]);
 }
 
+/// The file of a session that wrote a secret-named file, by a call and by a request Daniel answered, names it and holds none of
+/// its text; its row still says so once the session is read back.
+#[test]
+fn a_stored_sessions_file_holds_no_text_of_a_secret_named_file() {
+    const PLANTED: &str = "planted-value-of-a-secret-file";
+    let folder = Folder::new();
+    let mut lines = turn("a", "p1", MIDNIGHT);
+    let write = json!({ "prompt_id": "p1", "tool_name": "Write", "tool_use_id": "w-1",
+        "tool_input": { "file_path": "/w/app/.env.local", "content": format!("KEY={PLANTED}\n") } });
+    for (n, name) in (1..).zip(["PreToolUse", "PermissionRequest", "PostToolUse"]) {
+        let mut line = line("a", name, MIDNIGHT + 9_000 + n, write.clone());
+        // What the hook does with a line before it logs it.
+        assert!(studio_hook::secrets::leave_out_contents(&mut line));
+        lines.insert(lines.len() - 1, line);
+    }
+    lines.push(end("a", MIDNIGHT + HOUR));
+    folder.write(&lines);
+    let row = kept("a", 0, "p1").replace("p1.rs", ".env.local").replace(
+        r#""added":3,"removed":1"#,
+        r#""added":null,"removed":null,"not_kept":true"#,
+    );
+    assert!(row.contains("not_kept"), "{row}");
+    folder.append(KEPT, &row);
+
+    let running = folder.start(MIDNIGHT + 12 * DAY);
+
+    assert_eq!(folder.stored(), ["a"]);
+    let file = std::fs::read(folder.path("sessions/a.session")).unwrap();
+    let head = file.iter().position(|b| *b == b'\n').unwrap() + 1;
+    let mut text = String::from_utf8(file[..head].to_vec()).unwrap();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&file[head..]), &mut text)
+        .unwrap();
+    text += &std::fs::read_to_string(folder.path("sessions/index.jsonl")).unwrap();
+    assert!(text.contains("/w/app/.env.local"), "{text}");
+    assert!(!text.contains(PLANTED), "{text}");
+    let stored = running.app.session_files().load("a").unwrap();
+    let files = stored.session().turns[0].files.clone().unwrap().files;
+    assert_eq!(files.iter().map(|f| f.not_kept).collect::<Vec<_>>(), [true]);
+}
+
 /// A turn's line goes from `turn-files.jsonl` once its session's file has its files, and no other: not of a session in memory,
 /// of one that is nowhere, nor one whose turn has other trees, so its files are not in the file.
 #[test]
@@ -1125,6 +1166,7 @@ fn the_first_start_moves_every_old_session_of_an_older_state() {
         ("state-v19", "2026-12-01.jsonl", 14_384),
         ("state-v19-2", "2026-12-24.jsonl", 3_476),
         ("state-v19-3", "2026-12-26.jsonl", 1_450),
+        ("state-v19-5", "2026-12-26.jsonl", 895),
     ] {
         let state = std::fs::read(samples.join(sample).join("studio-state.json")).unwrap();
         let mut whole = studio_core::Studio::default();

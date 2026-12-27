@@ -221,7 +221,8 @@ fn more_map_versions_commits_and_tagged_files_start_no_more_gits_than_their_batc
         let (found, gits) =
             trace.of(|| gather(dir.path(), "HEAD^", "HEAD", PrMeta::default(), None).unwrap());
         let tests: Vec<_> = found.tagged.into_iter().map(|tag| tag.test).collect();
-        let expected: Vec<_> = (0..files).map(|n| format!("test_{n}")).collect();
+        // The whole line: the brief takes the name out of it after the secret check.
+        let expected: Vec<_> = (0..files).map(|n| format!("fn test_{n}() {{}}")).collect();
         assert_eq!(tests, expected);
         gits
     };

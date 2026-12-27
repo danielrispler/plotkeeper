@@ -38,7 +38,8 @@ export function exploreOffers(worlds: MicroWorlds | null | undefined, key: strin
     case "failed":
       return [
         ...open,
-        { label: "Copy prompt", title: "Copy a prompt that builds it, to paste into your own agent", act: "copy" },
+        // No prompt when the secret check failed on it, so there is nothing to copy.
+        ...(world.prompt === null ? [] : [{ label: "Copy prompt", title: "Copy a prompt that builds it, to paste into your own agent", act: "copy" } as const]),
         { label: "Try again", title: "Start another run", act: "explore" },
       ];
   }
@@ -166,7 +167,10 @@ function noteNodes(key: string): HTMLElement[] {
 // The copy's outcome is drawn in `row` at once: a copy changes nothing on the server, so the map is not drawn again; later draws read it
 // from `copied`. Its line is said once, here (`sayAction`, #465), as the row and its note are drawn again with the map.
 async function copyPrompt(key: string, prompt: string, row: HTMLElement) {
-  const note = overturnReport(await copyOverturn(prompt, navigator.clipboard?.writeText?.bind(navigator.clipboard)), prompt);
+  showNote(key, overturnReport(await copyOverturn(prompt, navigator.clipboard?.writeText?.bind(navigator.clipboard)), prompt), row);
+}
+
+function showNote(key: string, note: { line: string; manual: string | null }, row: HTMLElement) {
   copied.set(key, note);
   for (const child of [...row.children]) if (child.className === "run-copied" || child.className === "ratify-prompt") row.removeChild(child);
   row.append(...noteNodes(key));
@@ -178,7 +182,13 @@ async function copyPrompt(key: string, prompt: string, row: HTMLElement) {
  */
 export function exploreSubject(project: string, key: string, subject: { kind: "flow"; id: string } | { kind: "figure"; pr: number; chapter: number; step: number }, row: HTMLElement) {
   invoke("micro_world_explore", { project, subject })
-    .then((explored) => (explored.started || !explored.prompt ? reloadMap() : copyPrompt(key, explored.prompt, row)))
+    .then((explored) => {
+      if (explored.started) return reloadMap();
+      if (explored.prompt) return copyPrompt(key, explored.prompt, row);
+      // No prompt when the secret check failed on it, and no run started to say why: the server's line shows here.
+      if (explored.line) showNote(key, { line: explored.line, manual: null }, row);
+      return reloadMap();
+    })
     .catch(failure("micro_world_explore", "error"));
 }
 

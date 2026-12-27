@@ -319,7 +319,7 @@ test("[why?] asks once per anchor and keeps its answer in page memory; a later t
   const { whyAnswer } = await import("../../dist/ask.js");
   /** @type {any[]} */
   const asked = [];
-  let answer = (/** @type {number} */ to) => `It went in at turn ${to}.`;
+  let answer = (/** @type {number} */ to) => ({ text: `It went in at turn ${to}.` });
   replies.ask_anchor = ({ anchor, question }) => {
     asked.push([anchor.to, question]);
     return answer(anchor.to);
@@ -355,7 +355,7 @@ test("[why?] asks once per anchor and keeps its answer in page memory; a later t
   const failed = whyAnswer("p1", part(4), "Core");
   await later();
   assert.match(said(failed), /No answer: the writer is off/);
-  answer = () => "Now it answers.";
+  answer = () => ({ text: "Now it answers." });
   replies.ask_anchor = () => answer(4);
   /** @type {any} */ (failed.querySelector(".why-retry")).click();
   await later();
@@ -369,7 +369,7 @@ test("a part row's [why?] after a later turn changed the part asks with the new 
   const asked = [];
   replies.ask_anchor = ({ anchor }) => {
     asked.push(anchor.to);
-    return `It went in at turn ${anchor.to}.`;
+    return { text: `It went in at turn ${anchor.to}.` };
   };
   forgetPanel();
   const box = connect(document.createElement("div"));

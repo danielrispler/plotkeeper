@@ -8,11 +8,12 @@ import { availability, failure, held, hint, invoke, isUnavailable, keepOnly, mes
 import { keyLabel, primary } from "./keys.js";
 import { rendered } from "./markdown.js";
 import { platform } from "./settings.js";
-import type { Anchor, Facts, Hunk } from "./types.js";
+import type { Anchor, Facts, Hunk, Removed } from "./types.js";
+import { NOT_KEPT, removedNodes } from "./words.js";
 
 /** A hunk as plain text; `more` ends it with "… N more lines" when the cap left some out, for a view with no button of its own. */
 export const hunkText = (h: Hunk | null, more = true) =>
-  h === null ? "The hunk could not be read." : h.binary ? "Binary file: no lines to show." : h.text + (more && h.left_out ? `… ${h.left_out} more lines` : "");
+  h === null ? "The hunk could not be read." : h.not_kept ? NOT_KEPT : h.binary ? "Binary file: no lines to show." : h.text + (more && h.left_out ? `… ${h.left_out} more lines` : "");
 
 // Two or three questions each anchor type offers, after the question types developers ask of a trace (Sillito et al. 2006).
 const questions: Record<Anchor["kind"], string[]> = {
@@ -97,7 +98,8 @@ function whyNode(session: string, anchor: Anchor, what: string): HTMLElement {
     answer.setAttribute("aria-busy", "true");
     answer.replaceChildren(text("p", "Asking…", "asking"));
     try {
-      answer.replaceChildren(rendered("div", await invoke("ask_anchor", { session, anchor, what, question }), ""));
+      const got = await invoke("ask_anchor", { session, anchor, what, question });
+      answer.replaceChildren(rendered("div", got.text, ""), ...removedNodes(got.removed));
     } catch (e) {
       const retry = hint(pressable(text("button", "Retry", "why-retry"), null, ask), "Ask why again");
       answer.replaceChildren(text("p", `No answer: ${messageOf(e)}.`, "ask-error"), retry);
@@ -159,9 +161,9 @@ function askBox(session: string, anchor: Anchor, what: string): HTMLDetailsEleme
     availability(send, sendHover, "Waiting for the answer to your question");
     reply.replaceChildren(text("p", "Asking…", "asking"));
     try {
-      const answer = await invoke("ask_anchor", { session, anchor, what, question });
+      const { text: answer, removed } = await invoke("ask_anchor", { session, anchor, what, question });
       // The recorded facts are above; the answer is the model's reading of them.
-      reply.replaceChildren(text("p", "Interpretation", "label"), rendered("div", answer, ""));
+      reply.replaceChildren(text("p", "Interpretation", "label"), rendered("div", answer, ""), ...removedNodes(removed));
     } catch (e) {
       const retry = hint(button("Retry"), "Ask the same question again");
       retry.addEventListener("click", ask);
@@ -201,7 +203,7 @@ function askBox(session: string, anchor: Anchor, what: string): HTMLDetailsEleme
  * What was recorded about `name`, then the writer's possible reasons folded under their own label, so a guess never reads as a
  * fact. With nothing recorded there are no reasons, as there was no call.
  */
-export function whyNotElement(name: string, result: { facts: Facts; reasons: string | null }): HTMLElement {
+export function whyNotElement(name: string, result: { facts: Facts; reasons: string | null; removed?: Removed[] }): HTMLElement {
   const node = document.createElement("div");
   node.className = "ask-why-not";
   const sections = result.facts.sections;
@@ -216,6 +218,7 @@ export function whyNotElement(name: string, result: { facts: Facts; reasons: str
     reasons.append(hint(text("summary", "possible reasons (not recorded)"), "Show or hide the writer's guesses, which nothing recorded"), rendered("div", result.reasons, ""));
     node.append(reasons);
   }
+  node.append(...removedNodes(result.removed));
   return node;
 }
 

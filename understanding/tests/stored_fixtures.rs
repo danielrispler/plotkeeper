@@ -724,6 +724,32 @@ fn the_sample_of_a_requests_answered_questions_loads_with_its_values() {
     }
 }
 
+/// `summaries.json` as written once a summary keeps what was removed from its request (`removed`). `full-15/` holds that file alone.
+/// The older samples, with no `removed`, read with none.
+// @law: old-stored-files-load
+#[test]
+fn the_sample_of_what_a_summarys_request_lost_loads_with_its_counts() {
+    let removed = |store: &CardStore| -> Vec<(String, usize)> {
+        (store.summaries().iter())
+            .flat_map(|s| s.removed.iter().map(|r| (r.kind.clone(), r.count)))
+            .collect()
+    };
+    let from =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stored/full-15/summaries.json");
+    let data = tempfile::tempdir().unwrap();
+    fs::copy(&from, data.path().join("summaries.json")).expect("sample `full-15/summaries.json`");
+    let store =
+        CardStore::open(data.path().join("cards-v2.json")).expect("the `full-15` sample loads");
+    assert_eq!(
+        removed(&store),
+        [("GitHub token".into(), 2), ("private key".into(), 1)]
+    );
+    for sample in ["full", "minimal"] {
+        let (_data, store) = open(sample);
+        assert_eq!(removed(&store), [], "{sample}");
+    }
+}
+
 /// #1528: `live-facts.json` as written once the turns seen are kept by when the last of them started (`seen_at`), beside
 /// their count. The sample in `full-14/` has a session with turns seen, one with none, and one with two. The older
 /// samples, with no `seen_at`, read with none, and so keep their count.
@@ -784,7 +810,7 @@ fn a_summary_stored_with_its_diff_loses_only_the_diff_at_the_next_write() {
         let (mut request, summary) = (kept.request.clone(), kept.summary.clone());
         request.id = "sess-1@1761744000000".into();
         request.facts.files[0].hunk = "@@ -2 +2 @@\n-old code\n+newer code\n".into();
-        store.add_summary(request, summary).unwrap();
+        store.add_summary(request, summary, Vec::new()).unwrap();
 
         let text = fs::read_to_string(&path).unwrap();
         let written: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -1012,4 +1038,35 @@ fn the_saved_state_of_format_19_with_a_turn_that_ended_on_an_error_loads() {
     };
     assert_eq!(over(&studio.save()), Some(1_798_279_308_900));
     assert_eq!(over(&saved), Some(1_798_279_308_900));
+}
+
+// @law: old-stored-files-load
+#[test]
+fn the_saved_state_of_format_19_with_a_file_whose_contents_are_not_kept_loads() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stored/state-v19-5/studio-state.json");
+    let mut studio = Studio::default();
+
+    let at = studio.resume(&fs::read(sample).unwrap(), |file| {
+        (file == "2026-12-26.jsonl").then_some(u64::MAX)
+    });
+
+    assert!(at.is_some(), "the sample is taken");
+    let session = studio.session("sess-9").unwrap();
+    let files = session.turns[0].files.clone().unwrap().files;
+    let files: Vec<_> = (files.iter())
+        .map(|f| (f.path.as_str(), f.added, f.not_kept))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            (".env", None, true),
+            ("logo.png", None, false),
+            ("src/a.rs", Some(3), false),
+        ]
+    );
+    // A file row written before the field.
+    let (_data, store) = open("full");
+    let row = &store.summaries()[0].request.facts.files[0].file;
+    assert!(!row.not_kept, "{row:?}");
 }

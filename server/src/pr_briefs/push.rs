@@ -7,7 +7,10 @@ use std::{
     path::Path,
     sync::Mutex,
 };
-use studio_understanding::pr_brief::{MapCounts, PrSource, StoredBrief, gather, recount};
+use studio_understanding::{
+    CallError,
+    pr_brief::{MapCounts, PrSource, StoredBrief, gather, recount},
+};
 
 /// What a PR was judged by to touch no part that would fog: Daniel's tiers, and the map of a repository that has not committed one. A
 /// committed map is the one at the PR's head, which never changes.
@@ -26,6 +29,14 @@ impl JudgedBy {
     }
 }
 
+/// A write of a brief that failed.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Failure {
+    pub(super) head: String,
+    /// The secret check failed, so nothing was sent.
+    pub(super) not_sent: bool,
+}
+
 /// The heads the lookups saw last, per PR, for "the same head at two lookups in a row".
 #[derive(Default)]
 pub struct Seen {
@@ -34,7 +45,9 @@ pub struct Seen {
     /// while what they were judged by stands. A brief stored at the head ends it.
     pub(super) quiet: HashMap<(u64, String), JudgedBy>,
     /// The head whose write failed, per PR: it is not retried at every lookup, only when the head changes or Daniel opens the brief.
-    pub(super) failed: HashMap<u64, String>,
+    pub(super) failed: HashMap<u64, Failure>,
+    /// The head whose "Since you read" story the secret check stopped, per PR, until a write of it gets past the check.
+    pub(super) since_not_sent: HashMap<u64, String>,
     /// The PRs and heads whose brief needs the writer, which the lookup did not have (no `claude`, or a project that is not "on"), and
     /// those that were open when the project was turned on (#1486): no failure, and not gathered again. A press, an open that writes
     /// or the next push ends it.
@@ -52,7 +65,21 @@ impl Seen {
     }
 
     pub(super) fn has_failed(&self, pr: u64, head: &str) -> bool {
-        self.failed.get(&pr).is_some_and(|h| h == head)
+        self.failed.get(&pr).is_some_and(|f| f.head == head)
+    }
+
+    /// Whether the secret check stopped the last write of PR `pr`'s brief, or of its since story, at `head`.
+    pub(super) fn not_sent(&self, pr: u64, head: &str) -> bool {
+        (self.failed.get(&pr)).is_some_and(|f| f.head == head && f.not_sent)
+            || self.since_not_sent.get(&pr).is_some_and(|h| h == head)
+    }
+
+    pub(super) fn brief_failed(&mut self, pr: u64, head: &str, why: &CallError) {
+        let failure = Failure {
+            head: head.to_string(),
+            not_sent: why.not_sent(),
+        };
+        self.failed.insert(pr, failure);
     }
 
     /// The tray's note for PR `pr` at `head`.
@@ -261,10 +288,12 @@ pub fn push_of(
         };
         // A repository that never committed a map is placed by the one in its checkout or pending PR, as its brief is.
         let passed = crate::map::uncommitted_map(repo);
-        return match gather(repo, old, new, meta, passed.as_deref()).and_then(|mut source| {
-            source.tier_overrides = tiers.clone();
-            fogs_nothing(&source)
-        }) {
+        return match gather(repo, old, new, meta, passed.as_deref())
+            .map_err(CallError::from)
+            .and_then(|mut source| {
+                source.tier_overrides = tiers.clone();
+                fogs_nothing(&source)
+            }) {
             Ok(true) => (Push::Quiet, true),
             Ok(false) => (Push::Since(old.to_string()), true),
             Err(_) => (Push::Rewrite(Some(PUSHED.into())), false),
@@ -306,9 +335,9 @@ fn whole_patch(repo: &Path, reference: &str, head: &str) -> Option<String> {
 
 /// The patch-ids `git patch-id --stable` reads from the output of `git args`, in order.
 fn patch_ids(repo: &Path, args: &[&str]) -> Option<Vec<String>> {
-    use studio_workbench::run::{git, run_until, run_until_with_input};
+    use studio_workbench::run::{git, git_args, run_until, run_until_with_input};
     let limit = crate::map::GIT_READ_LIMIT;
-    let log = run_until(git(repo).args(args), limit).ok()?;
+    let log = run_until(&mut git_args(repo, args), limit).ok()?;
     let mut ids = git(repo);
     let out = run_until_with_input(ids.args(["patch-id", "--stable"]), &log.stdout, limit).ok()?;
     Some(

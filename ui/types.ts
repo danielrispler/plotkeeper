@@ -32,7 +32,13 @@ export type Anchor =
 /** The recorded facts, in sections: `at` is Unix milliseconds when known. */
 export type Facts = { sections: { label: string; facts: { at: number | null; text: string }[] }[] };
 
-export type Hunk = { text: string; left_out: number; binary: boolean; first_line: number };
+// `not_kept`: the file is secret-named, or its text may come from such a file, so there are no lines to show.
+export type Hunk = { text: string; left_out: number; binary: boolean; not_kept?: boolean; first_line: number };
+
+/** What the secret check took out of a text before it was sent: how many of one kind, such as "GitHub token". */
+export type Removed = { kind: string; count: number };
+/** An Ask's answer, with what was taken out of its request. */
+export type AskAnswer = { text: string; removed?: Removed[] };
 
 /** A check's output, as the server reads it: its exit code and the tail of what it printed. */
 export type CheckOutput = { exit_code: number | null; tail: string };
@@ -193,9 +199,10 @@ export type Turn = {
 /**
  * A file that differs between a turn's trees: its worktree's root, its path from there (a rename's new one),
  * a rename's old path, its lines added and removed (null for a binary file), and the name of the agent whose call
- * names it or whose worktree holds it (null when none does, as for Daniel's own edit).
+ * names it or whose worktree holds it (null when none does, as for Daniel's own edit). `not_kept`: its contents are not
+ * kept (`Hunk`), so it has no counts either; absent when they are.
  */
-export type TurnFile = { root: string; path: string; from: string | null; added: number | null; removed: number | null; agent: string | null };
+export type TurnFile = { root: string; path: string; from: string | null; added: number | null; removed: number | null; not_kept?: boolean; agent: string | null };
 // What a turn changed: every file that differs between its trees, but those another call names, and the files
 // a move of `HEAD` (a merge, a pull, a rebase, a checkout) brought in, which are only counted in `merged`.
 // `null` while the trees are not yet diffed, and for an agent that reports no trees.
@@ -412,6 +419,8 @@ export type TurnSummary = {
     prompts?: ReplyPrompt[] | null;
   };
   taps?: QuizTap[];
+  // What the secret check took out of its request; absent when nothing.
+  removed?: Removed[];
   // The self-test's arm (#130), kept in the store.
   arm?: "quiz_first" | "body_only" | null;
 };
@@ -736,10 +745,11 @@ export type BackLawStarted = { kind: "run"; id: string } | { kind: "refused"; li
  * when the last write for it failed; or the chapter of the one PR's brief that lights the part. `outline`, with `ready`: what the sheet's
  * catch-up card shows of the stored one (#636), never its gist. `older`, while none is stored for the current list: the stored one written
  * for an earlier list whose every entry is still fogged (#638), its outline and the fog entries it covers (`fog`, their commits). `muted`:
- * why a press cannot write one (no `claude`), while none is stored for the current list (#1671).
+ * why a press cannot write one (no `claude`), while none is stored for the current list (#1671). `not_sent`, with `failed`: nothing was
+ * sent, as the secret check failed.
  */
 export type CatchUpOffer =
-  | { kind: "catch-up"; ready: boolean; writing: boolean; failed: boolean; stage?: CatchUpStage; outline?: CatchUpOutline; older?: { outline: CatchUpOutline; fog: string[] }; muted?: string }
+  | { kind: "catch-up"; ready: boolean; writing: boolean; failed: boolean; not_sent?: boolean; stage?: CatchUpStage; outline?: CatchUpOutline; older?: { outline: CatchUpOutline; fog: string[] }; muted?: string }
   | { kind: "chapter"; pr: number; chapter: number };
 /**
  * A stored part catch-up's title and, per step of its one chapter, the step's kind (`k`), headline (`h`) and, on a Must stay true
@@ -751,7 +761,7 @@ export type CatchUpStage = { kind: "writing" } | { kind: "checking" } | { kind: 
 /**
  * A part catch-up as `part_catch_up` returns it (`understanding/src/part_catch_up.rs`): the story in the PR brief's shape and the fog list it covers.
  * Over more than a few fog entries it carries `summary`: the full fog list, oldest first, and the line an older one says of it, empty since #1229.
- * `body`: always empty in a summary's list; the window never reads it.
+ * `body`: always empty in a summary's list; the window never reads it. `removed`: what the secret check took out of its requests.
  */
 export type FogListEntry = { commit: string; pr: number | null; title: string; body?: string };
 export type StoredCatchUp = {
@@ -763,6 +773,7 @@ export type StoredCatchUp = {
   partial: boolean;
   brief: PrBrief;
   summary?: { line: string; entries: FogListEntry[] };
+  removed?: Removed[];
 };
 /**
  * A part catch-up while it is written (#1229, `part_catch_up::Draft`): the story so far, the call that runs now, the steps it rewrites
@@ -786,9 +797,9 @@ export type IssueTitle = { title: string; url: string };
 export type Expected = { expected: string[]; touched: string[] };
 // A background run (`server/src/runner.rs`): a headless agent run Daniel started with a click, queued one at a time per project. `at` is when
 // it was asked for, started or ended, by its state. An ended run says how it ended in `line`, lists the tool calls it was denied, and
-// carries its `prompt` to copy on every end but a clean one. `paused` is why every queue waits, null while they run.
+// carries its `prompt` to copy on every end but a clean one. `removed` is what the secret check took out of its prompt and files. `paused` is why every queue waits, null while they run.
 type RunEnd = "done" | "denied" | "failed" | "timed-out" | "died" | "setup-failed" | "not-logged-in" | "rate-limited";
-export type RunView = { id: string; held?: boolean; kind: "back-law" | "micro-world" | "map-review" | "first-map" | "law-draft"; state: "queued" | "running" | "ended"; at: number; outcome: RunEnd | null; line: string | null; warning?: string | null; denials: string[]; prompt: string | null; cost?: Figure | null };
+export type RunView = { id: string; held?: boolean; kind: "back-law" | "micro-world" | "map-review" | "first-map" | "law-draft"; state: "queued" | "running" | "ended"; at: number; outcome: RunEnd | null; line: string | null; warning?: string | null; denials: string[]; prompt: string | null; cost?: Figure | null; removed?: Removed[] };
 // `total`: what every run of the last 7 days cost, all projects, dismissed runs included; null when that is nothing (#1060).
 export type Runs = { queued?: number; paused: string | null; runs: RunView[]; total?: Figure | null };
 /** Ratifying (`ratify.rs`): an item of a PR is a map change (kind part, zone, actor, link, law or flow) or a decision the agent declared. */
@@ -836,9 +847,10 @@ export type MapReview = { head: string; state: "idle" | "reviewing" | "done" | "
 // `read` and `chapters_read` (spec #957) count at the stored brief's head, the brief Daniel can see: `chapters_read` holds the indices of its chapters
 // read to their end, absent when none; a read at an older head does not count, one at the stored head does while the PR's head moved on (stale).
 // `asked`: the write running now (`writing`) was asked for by a press, or by an open in a project that is "on" (`pr_brief`), not written ahead; absent otherwise.
+// `not_sent`, with `failed`: nothing was sent, as the secret check failed. Without `failed`: only the "Since you read" story was stopped that way.
 // `quiet`: nothing tracked changed at this head, so there is nothing to explain; with `chapters`, those are of an older push's brief.
 export type BriefInfo = {
-  stale: boolean; writing: boolean; chapters: string[]; quiet: boolean; read?: boolean; chapters_read?: number[]; asked?: boolean; failed?: boolean; note?: string;
+  stale: boolean; writing: boolean; chapters: string[]; quiet: boolean; read?: boolean; chapters_read?: number[]; asked?: boolean; failed?: boolean; not_sent?: boolean; note?: string;
   since?: string; since_chapters?: string[]; short?: boolean;
 };
 export type ReadyPr = { number: number; title: string; head: string; branch?: string; brief: BriefInfo | null };
@@ -878,6 +890,8 @@ type StoredBrief = {
   loosenings?: Loosening[];
   // A short brief (#644): one step made by code, "The map in this PR", then Ratify.
   short?: boolean;
+  // What the secret check took out of its requests; absent when nothing.
+  removed?: Removed[];
 };
 // The cut diff's files none of whose hunks were sent and those sent in part, with its bytes sent and not sent; the claim check's error; the
 // extensions of the diff's source languages no extractor of the map reads (`understanding/src/pr_brief.rs`, `PartialFacts`).
@@ -914,7 +928,7 @@ export type PastOffer = {
   rewrite_with_gh: boolean;
   estimate: Figure;
   median_ms: number | null;
-} & ({ state: "ready" | "stored" | "failed" } | { state: "writing"; stage: CatchUpStage });
+} & ({ state: "ready" | "stored" } | { state: "failed"; /** The secret check failed, so nothing was sent. */ not_sent?: boolean } | { state: "writing"; stage: CatchUpStage });
 /**
  * What `pr_panel` answers (`PrPanel` in `server/src/pr_briefs/view.rs`, spec #957): what the PR panel shows beyond the stored brief, for an open or a
  * merged PR. `branch`: null once merged. `head`: the PR's head while open, its landed commit once merged. `brief_head`: the
@@ -977,6 +991,11 @@ export type PrDiffArgs = PrTarget & { head: string; title: string; parts?: strin
  * under one of the system's temporary folders (spec #659).
  */
 export type SavedProject = { path: string; gone: boolean; temporary: boolean };
+/**
+ * A repository's saved diffs (`server/src/saved_diffs.rs`): whether to ask about deleting those an earlier version saved, and whether
+ * there are any to delete.
+ */
+export type SavedDiffs = { ask: boolean; found: boolean };
 
 /**
  * The free scan of a git repository with no map (`server/src/map_scan.rs`, #753): the skeleton map with the computed edges as `import` links, as
@@ -1151,7 +1170,7 @@ type WriterOutcome = "passed" | "not_logged_in" | "quota" | "timeout" | "not_ins
 export type WriterTest = { outcome: WriterOutcome; line: string; settings: string | null };
 
 /** Why the session didn't touch a name (`ask_why_not`): its recorded facts, and the writer's possible reasons when it has any. */
-export type WhyNot = { facts: Facts; reasons: string | null };
+export type WhyNot = { facts: Facts; reasons: string | null; removed?: Removed[] };
 
 /**
  * An agent connected since `connected_at` (Unix ms): `id` is its sessions' `capabilities.agent`, `next` the words, a line each, for what it
@@ -1273,7 +1292,7 @@ export interface Commands {
     reply: void;
   };
   ask: { args: { session: string; item: string; question: string }; reply: string };
-  ask_anchor: { args: { session: string; anchor: Anchor; what: string; question: string }; reply: string };
+  ask_anchor: { args: { session: string; anchor: Anchor; what: string; question: string }; reply: AskAnswer };
   ask_facts: { args: { session: string; anchor: Anchor }; reply: Facts | null };
   ask_why_not: { args: { session: string; turn: number; name: string }; reply: WhyNot };
   cards: { args: None; reply: SessionCards };
@@ -1439,6 +1458,10 @@ export interface Commands {
   set_plan: { args: { kind: Plan["kind"] } & Expecting; reply: string };
   // Detect again: one reading now, and what it found (#1061).
   detect_plan: { args: None; reply: Detected };
+  // Any worktree of the repository gives its one answer. The two presses send `saved-diffs` with the project.
+  saved_diffs: { args: Project; reply: SavedDiffs };
+  delete_saved_diffs: { args: Project; reply: void };
+  keep_saved_diffs: { args: Project; reply: void };
   settings_files: { args: None; reply: SettingsFiles };
   store_notice: { args: None; reply: string | null };
   subagent_log: { args: { session: string; agentId: string; offset: number }; reply: SubagentLog | null };

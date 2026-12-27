@@ -4,6 +4,7 @@
 pub mod answer;
 mod paths;
 pub mod rollout;
+pub mod secrets;
 pub mod sys;
 
 use std::{
@@ -274,17 +275,19 @@ fn hold(log: &Path, patience: Duration) -> std::io::Result<Option<fs::File>> {
 /// response's `originalFile`, the whole file an `Edit` or `Write` changed, a `Read`'s file `content`
 /// and an image's `base64`, and a Bash `bashEditDiff`. A command's `stdout` and `stderr` each keep
 /// their last 40 lines, and those at most their last 64 KB. The hunks, errors and the rest stay.
-/// Returns whether it left anything out.
+/// Of a call on a secret-named file it leaves out the contents, [`secrets::leave_out_contents`]. Returns whether it left
+/// anything out.
 pub fn lighten(event: &mut serde_json::Value) -> bool {
     use serde_json::Value;
+    let mut left_out = secrets::leave_out_contents(event);
     let read = event.get("tool_name").and_then(Value::as_str) == Some("Read");
     let response = event
         .get_mut("tool_response")
         .and_then(Value::as_object_mut);
     let Some(response) = response else {
-        return false;
+        return left_out;
     };
-    let mut left_out = response.remove("originalFile").is_some();
+    left_out |= response.remove("originalFile").is_some();
     left_out |= response.remove("bashEditDiff").is_some();
     if read && let Some(file) = response.get_mut("file").and_then(Value::as_object_mut) {
         left_out |= file.remove("content").is_some();
@@ -393,7 +396,8 @@ pub fn staging_dir(log: &Path) -> PathBuf {
 }
 
 /// The migration's second step, with no lock: writes the lines of [`legacy_file`] into the migrated parts of their UTC
-/// days, `YYYY-MM-DD.migrated.jsonl`, by each line's `studio_received_ms`, each line [`lighten`]ed. A line with no time
+/// days, `YYYY-MM-DD.migrated.jsonl`, by each line's `studio_received_ms`, each line [`lighten`]ed; one
+/// that does not parse and names a secret-named file is left out. A line with no time
 /// goes with the line before it; those before the first dated line go to its day, or to `now`'s when none is dated.
 /// A line dated before the line before it also goes with that line, so the parts keep the old log's order.
 ///
@@ -427,10 +431,12 @@ pub fn split_legacy(log: &Path, now: u64) -> io::Result<()> {
             (None, Some(at)) => day = Some(at),
             _ => {}
         }
-        if let Some(event) = event.as_mut()
-            && lighten(event)
-        {
-            line = serde_json::to_vec(event)?;
+        if let Some(event) = event.as_mut() {
+            if lighten(event) {
+                line = serde_json::to_vec(event)?;
+            }
+        } else if secrets::unread_names(&String::from_utf8_lossy(&line)) {
+            continue;
         }
         line.push(b'\n');
         out.write_all(&line)?;
@@ -645,7 +651,8 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(20);
 /// The root of the git worktree that holds `folder`, or its nearest existing parent, and the git
 /// tree of its files as they are now, untracked ones included and ignored ones not (danielrispler/Falinks#486). `None`
 /// outside a worktree or when `git` fails. It writes the tree through a throwaway index, so the
-/// working tree, the real index and `git status` stay as they were.
+/// working tree, the real index and `git status` stay as they were. A secret-named file that `HEAD` does not hold as it
+/// is has a stand-in there, [`secrets::STAND_IN`]: git never reads its text, so no object of the tree has it.
 pub fn record_tree(folder: &Path) -> Option<(String, String)> {
     record_tree_within(folder, MAX_UNTRACKED_FILES, MAX_UNTRACKED_BYTES)
 }
@@ -654,10 +661,6 @@ pub fn record_tree(folder: &Path) -> Option<(String, String)> {
 /// untracked files or `bytes` of them.
 pub fn record_tree_within(folder: &Path, files: usize, bytes: u64) -> Option<(String, String)> {
     let root = worktree_root(folder)?;
-    if let Err(why) = untracked_within(Path::new(&root), files, bytes) {
-        eprintln!("plotkeeper-hook: no tree of {root}: {why}");
-        return None;
-    }
     let index = git(
         Path::new(&root),
         &["rev-parse", "--git-path", "index"],
@@ -681,8 +684,7 @@ pub fn record_tree_within(folder: &Path, files: usize, bytes: u64) -> Option<(St
             copy.set_modified(mtime).ok();
         }
     }
-    let added = git(Path::new(&root), &["add", "-A"], Some(&scratch));
-    let tree = added.and_then(|_| git(Path::new(&root), &["write-tree"], Some(&scratch)));
+    let tree = write_tree(Path::new(&root), &scratch, files, bytes);
     // Best effort: a file already gone is fine.
     fs::remove_file(&scratch).ok();
     // A killed `add` leaves its lock behind.
@@ -691,12 +693,137 @@ pub fn record_tree_within(folder: &Path, files: usize, bytes: u64) -> Option<(St
     Some((root, tree?))
 }
 
-/// `Ok` when the untracked, unignored files under the worktree `root` are at most `files` files
-/// and `bytes` bytes. It stops listing them at the first cap they pass, so a huge untracked
-/// directory costs no more than the caps.
-fn untracked_within(root: &Path, files: usize, bytes: u64) -> Result<(), String> {
+/// The tree of the worktree `root`'s files, written through the index `scratch`, a copy of its own, within
+/// `record_tree_within`'s caps. `git add -A` leaves out every secret name, so a file made while this runs is not read
+/// either. Each such file is then set by its own path: a stand-in for a secret-named one that `HEAD` does not hold as it is,
+/// its text for the rest. `None` when any step fails, so that no tree is written.
+fn write_tree(root: &Path, scratch: &Path, files: usize, bytes: u64) -> Option<String> {
+    // Staged versions go: from here on the index holds of these names what `HEAD` does, and nothing with no commit yet.
+    // The first of the two fails when there is one; it is the faster.
+    let same = ["diff", "--cached", "--quiet", "--no-ext-diff"];
+    if named(root, scratch, &same).is_none() {
+        named(root, scratch, &["reset", "-q"])?;
+    }
+    let untracked = match untracked_within(root, scratch, files, bytes) {
+        Ok(named) => named,
+        Err(why) => {
+            eprintln!("plotkeeper-hook: no tree of {}: {why}", root.display());
+            return None;
+        }
+    };
+    let changed = [
+        "diff",
+        "--raw",
+        "--no-abbrev",
+        "-z",
+        "--no-renames",
+        "--no-ext-diff",
+    ];
+    let changed = named(root, scratch, &changed)?;
+    let mut left_out = b":/\0".to_vec();
+    for spec in secrets::pathspecs("top,exclude") {
+        left_out.extend(format!("{spec}\0").into_bytes());
+    }
+    let add = ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"];
+    git_with(root, &add, Some(scratch), Some(&left_out))?;
+
+    let (mut entries, mut hidden, mut kept) = (Vec::new(), Vec::new(), String::new());
+    let mut set = |path: String, in_head: bool| {
+        let secret = secrets::secret_named(&path);
+        if secret.is_none() || in_head && secret == Some(secrets::Secret::UntilCommitted) {
+            kept.extend([path.as_str(), "\0"]);
+        } else {
+            hidden.push(path);
+        }
+    };
+    // `:mode mode id id status NUL path NUL`; a deleted file's new mode and id are zeros, which take it off the index.
+    let mut fields = changed.split('\0').filter(|f| !f.is_empty());
+    while let (Some(change), Some(path)) = (fields.next(), fields.next()) {
+        match change.split(' ').collect::<Vec<_>>()[..] {
+            [_, mode, _, id, "D"] => {
+                entries.extend(format!("{mode} {id}\t{path}\0").into_bytes());
+            }
+            // New to the index too: `git add -N` named it.
+            [.., "A"] => set(path.to_owned(), false),
+            _ => set(path.to_owned(), true),
+        }
+    }
+    for path in untracked {
+        set(path, false);
+    }
+    if !hidden.is_empty() {
+        // One file per stand-in, so that one `git` writes them all.
+        let texts = scratch.with_extension("stand-ins");
+        fs::create_dir(&texts).ok()?;
+        let ids = stand_ins(root, &hidden, &texts);
+        // Best effort: a file already gone is fine.
+        fs::remove_dir_all(&texts).ok();
+        for (id, path) in ids?.iter().zip(&hidden) {
+            entries.extend(format!("100644 {id}\t{path}\0").into_bytes());
+        }
+    }
+    if !entries.is_empty() {
+        let update = ["update-index", "-z", "--index-info"];
+        git_with(root, &update, Some(scratch), Some(&entries))?;
+    }
+    if !kept.is_empty() {
+        // Unlike `add`, it takes a path for that one file, never for the files of a folder now in its place.
+        let update = [
+            "update-index",
+            "--add",
+            "--replace",
+            "--remove",
+            "-z",
+            "--stdin",
+        ];
+        git_with(root, &update, Some(scratch), Some(kept.as_bytes()))?;
+    }
+    git(root, &["write-tree"], Some(scratch))
+}
+
+/// `git`'s output for `args` on the index `scratch`, over the paths with a secret name.
+fn named(root: &Path, scratch: &Path, args: &[&str]) -> Option<String> {
+    let specs: Vec<String> = secrets::pathspecs("top").collect();
+    let args: Vec<&str> = (args.iter().copied())
+        .chain(["--"])
+        .chain(specs.iter().map(String::as_str))
+        .collect();
+    git(root, &args, Some(scratch))
+}
+
+/// Writes a stand-in for each of `paths` as an object of the repository at `root`, through files in the folder `texts`;
+/// their ids, in order.
+fn stand_ins(root: &Path, paths: &[String], texts: &Path) -> Option<Vec<String>> {
+    let mut files = String::new();
+    for (i, path) in paths.iter().enumerate() {
+        let meta = fs::symlink_metadata(root.join(path)).ok();
+        let size = meta.as_ref().map_or(0, fs::Metadata::len);
+        let changed = (meta.and_then(|m| m.modified().ok()))
+            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |at| at.as_nanos());
+        let file = texts.join(i.to_string());
+        let text = format!("{}\nsize {size}\nchanged {changed}\n", secrets::STAND_IN);
+        fs::write(&file, text).ok()?;
+        files.push_str(file.to_str()?);
+        files.push('\n');
+    }
+    let hash = ["hash-object", "-w", "--no-filters", "--stdin-paths"];
+    let ids = git_with(root, &hash, None, Some(files.as_bytes()))?;
+    let ids: Vec<String> = ids.lines().map(Into::into).collect();
+    (ids.len() == paths.len()).then_some(ids)
+}
+
+/// Those with a secret name among the files under the worktree `root` that the index `scratch` does not hold and git does not
+/// ignore, when all of these are at most `files` files and `bytes` bytes. It stops listing them at the first cap they pass,
+/// so a huge untracked directory costs no more than the caps.
+fn untracked_within(
+    root: &Path,
+    scratch: &Path,
+    files: usize,
+    bytes: u64,
+) -> Result<Vec<String>, String> {
     let args = ["ls-files", "-z", "--others", "--exclude-standard"];
-    let mut child = command(root, &args, None)
+    let mut child = command(root, &args, Some(scratch))
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -713,6 +840,7 @@ fn untracked_within(root: &Path, files: usize, bytes: u64) -> Result<(), String>
     });
     let deadline = Instant::now() + GIT_TIMEOUT;
     let (mut count, mut size) = (0, 0);
+    let mut named = Vec::new();
     let passed = loop {
         let path = match listed.recv_timeout(Duration::from_millis(20)) {
             Ok(path) => path,
@@ -733,6 +861,12 @@ fn untracked_within(root: &Path, files: usize, bytes: u64) -> Result<(), String>
         if size > bytes {
             break Some(format!("more than {bytes} bytes of untracked files"));
         }
+        if secrets::name_matches(&path) {
+            if path.contains(char::REPLACEMENT_CHARACTER) {
+                break Some("a secret-named file's path is not UTF-8".into());
+            }
+            named.push(path);
+        }
     };
     if let Some(why) = passed {
         // The child may have exited already.
@@ -744,27 +878,32 @@ fn untracked_within(root: &Path, files: usize, bytes: u64) -> Result<(), String>
     let status = child.wait().map_err(|e| format!("git ls-files: {e}"))?;
     status
         .success()
-        .then_some(())
+        .then_some(named)
         .ok_or_else(|| "git ls-files failed".into())
 }
 
 /// The names in `git ls-files -z` output, as text. A name that is not UTF-8 is skipped, so it counts for nothing and
-/// costs nothing: `git` gives a name as bytes, and only Unix can turn those into a path without text.
+/// costs nothing: `git` gives a name as bytes, and only Unix can turn those into a path without text. A secret-named one
+/// is not skipped, so that its text is not kept unseen: it comes with replacement characters.
 fn utf8_paths(listing: impl BufRead) -> impl Iterator<Item = String> {
     listing
         .split(b'\0')
         .map_while(Result::ok)
-        .filter_map(|name| String::from_utf8(name).ok())
+        .filter_map(|name| match String::from_utf8(name) {
+            Ok(name) => Some(name),
+            Err(e) => {
+                let name = String::from_utf8_lossy(e.as_bytes()).into_owned();
+                secrets::secret_named(&name).map(|_| name)
+            }
+        })
 }
 
 /// The hook's `git` in `folder`, with `index` as its index when given. It takes no optional locks,
 /// so it never holds up the agent's own `git` commands, and never starts auto maintenance, whose
 /// repacks stacked up by the dozen in #141.
 fn command(folder: &Path, args: &[&str], index: Option<&Path>) -> Command {
-    let mut command = studio_workbench::run::git(folder);
-    command
-        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
-        .args(args);
+    let quiet = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
+    let mut command = studio_workbench::run::git_args(folder, &[&quiet, args].concat());
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
     }
@@ -774,11 +913,22 @@ fn command(folder: &Path, args: &[&str], index: Option<&Path>) -> Command {
 /// `git`'s trimmed output in `folder`, with `index` as its index when given, or `None` when it
 /// fails or runs past `GIT_TIMEOUT`, when it is killed.
 fn git(folder: &Path, args: &[&str], index: Option<&Path>) -> Option<String> {
+    git_with(folder, args, index, None)
+}
+
+/// [`git`], with `input` on its stdin when given.
+fn git_with(
+    folder: &Path,
+    args: &[&str],
+    index: Option<&Path>,
+    input: Option<&[u8]>,
+) -> Option<String> {
     if abandoned() {
         return None;
     }
     use studio_workbench::run::{RunError, run_until_unless};
-    let ran = run_until_unless(&mut command(folder, args, index), GIT_TIMEOUT, &abandoned);
+    let mut command = command(folder, args, index);
+    let ran = run_until_unless(&mut command, input, GIT_TIMEOUT, &abandoned);
     if matches!(ran, Err(RunError::TimedOut(_))) && !abandoned() {
         let args = args.join(" ");
         eprintln!(
@@ -971,10 +1121,7 @@ type Line = serde_json::Map<String, serde_json::Value>;
 // The patch reading copies `patched_file` in core/src/codex.rs, as the hook does not depend on core.
 // shortcut: a patch that changes several files is taken as touching its first.
 fn patched_file(patch: &str) -> Option<&str> {
-    patch.lines().find_map(|line| {
-        let line = line.trim_start().strip_prefix("*** ")?;
-        Some(line.split_once(" File: ")?.1.trim())
-    })
+    patch.lines().find_map(secrets::patched)
 }
 
 /// Makes `shaped` an `Edit` of `file`, a path from the folder `cwd` the call ran in.
@@ -2115,13 +2262,15 @@ mod tests {
 
     use super::{INTERRUPTED, Turn, command, utf8_paths};
 
-    /// `git ls-files -z` output is read as UTF-8 names; a name that is not UTF-8 is skipped, not a panic.
+    /// `git ls-files -z` output is read as UTF-8 names; a name that is not UTF-8 is skipped, not a panic, unless it is
+    /// secret-named.
     #[test]
     fn a_listing_gives_its_utf8_names_and_skips_the_others() {
         for (listing, names) in [
             (&b"a.txt\0dir/b c.rs\0"[..], vec!["a.txt", "dir/b c.rs"]),
             (b"caf\xc3\xa9.txt\0", vec!["café.txt"]),
             (b"ok\0bad\xff\xfe\0also ok\0", vec!["ok", "also ok"]),
+            (b"bad\xff/.env\0", vec!["bad\u{fffd}/.env"]),
             (b"", vec![]),
         ] {
             assert_eq!(utf8_paths(listing).collect::<Vec<_>>(), names);

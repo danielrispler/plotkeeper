@@ -192,8 +192,9 @@ fn bench_on(run: Run, dsh: bool, sandbox: bool) -> Bench {
 }
 
 impl Bench {
+    /// As the page asks for it: `C:/…` on Windows, where the settings' folders are read so too.
     fn project(&self) -> String {
-        self.repo.to_string_lossy().into_owned()
+        studio_core::paths::read(&self.repo.to_string_lossy(), cfg!(windows)).into_owned()
     }
 
     fn head(&self) -> String {
@@ -325,6 +326,32 @@ fn a_page_passes_the_host_checks(sandbox: bool) {
     assert!(work.join("core/lib.rs").exists() && work.join("system-map.json").exists());
 }
 
+/// Its `setup` runs outside the sandbox, so npm must see what the project's `.npmrc` blocks; the run's agent must not see the file.
+#[test]
+fn a_setup_reads_the_projects_npmrc_and_the_run_does_not() {
+    let bench = bench(Run::Writes(GOOD), true);
+    let npmrc = "ignore-scripts=true\n//registry.corp.invalid/:_password=planted-value\n";
+    commit(&bench.repo, ".npmrc", npmrc);
+    let settings = bench.dir.path().join("data/settings.json");
+    let mut held: serde_json::Value =
+        serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+    held["setup"] = serde_json::json!({ bench.project(): "git init -q && npm config get ignore-scripts > ../ignore" });
+    fs::write(&settings, held.to_string()).unwrap();
+    assert!(bench.explore().started);
+    let view = bench.settled("flow:turn");
+    assert_eq!(view.phase, Phase::Ready, "{view:?}");
+    let runs = fs::read_dir(bench.dir.path().join("runs")).unwrap();
+    let mut runs = runs.flatten().map(|run| run.path());
+    let run = runs.find(|run| run.is_dir()).unwrap();
+    let said = fs::read_to_string(run.join("ignore")).unwrap();
+    assert_eq!(said.trim(), "true");
+    assert!(!run.join("work/.npmrc").exists());
+    assert_eq!(
+        studio_test_support::holding(&run, "planted-value"),
+        Vec::<PathBuf>::new()
+    );
+}
+
 #[test]
 fn the_api_serves_only_a_stored_checked_page() {
     // A page that fails a check, and one whose script fetches a URL, which the network guard aborts (on Windows too, #1298).
@@ -382,6 +409,62 @@ fn a_failing_page_is_rewritten_once_with_what_failed() {
         .worlds
         .state(&bench.project(), Some(&bench.head()), &bench.runner.costs());
     assert!(state.estimate.is_some(), "{state:?}");
+}
+
+// Unix only: its harness is a shell script that writes only when it finds no page.
+#[cfg(unix)]
+#[test]
+fn a_rewrite_gets_what_failed_and_the_page_with_no_part_of_a_secret() {
+    let token = studio_test_support::made_up_token();
+    let script = format!(
+        "[ -e .micro-world/template.html ] || {{ {}; }}; {COSTS}",
+        // The run's command keeps the script, so the token is in two pieces there.
+        writes(&token).replace("ghp_", "gh''p_")
+    );
+    let bench = bench(Run::Script(script), true);
+    // Its output says the page's text where a line's cut at 300 characters falls inside the token.
+    let build = "import pathlib, sys\nsys.exit('x ' * 145 + (pathlib.Path(sys.argv[1]) / 'template.html').read_text())\n";
+    fs::write(bench.dir.path().join("dsh-visual/scripts/build.py"), build).unwrap();
+    bench.explore();
+    let view = bench.settled("flow:turn");
+    assert_eq!(view.phase, Phase::Failed);
+    let runs = bench.runner.runs(&bench.project()).runs;
+    assert_eq!(runs.len(), 2, "one run and one rewrite");
+    let rewrite = bench.dir.path().join("runs").join(&runs[1].id);
+    let page = fs::read_to_string(rewrite.join("work/.micro-world/template.html")).unwrap();
+    assert_eq!(page, "[secret removed]");
+    for folder in [rewrite, bench.dir.path().join("data")] {
+        assert_eq!(
+            studio_test_support::holding(&folder, "ghp_"),
+            Vec::<PathBuf>::new()
+        );
+    }
+}
+
+#[test]
+fn a_topic_the_check_fails_on_starts_no_run_and_offers_no_prompt() {
+    studio_understanding::fail_check_on("topic-unchecked", studio_understanding::Fault::Error);
+    let bench = bench(Run::Writes(GOOD), true);
+    let topic = Topic {
+        text: "topic-unchecked".into(),
+        ..bench.turn()
+    };
+    let explored = bench.worlds.explore(&bench.project(), topic, &bench.head());
+    let line = Some("Not sent: the secret check failed".to_string());
+    assert_eq!(
+        explored,
+        Explored {
+            started: false,
+            line: line.clone(),
+            prompt: None,
+        }
+    );
+    let view = bench.settled("flow:turn");
+    assert_eq!(
+        (view.phase, view.line, view.prompt),
+        (Phase::Failed, line, None)
+    );
+    assert!(bench.runner.runs(&bench.project()).runs.is_empty());
 }
 
 #[test]
@@ -567,6 +650,27 @@ fn a_host_check_plotkeeper_stopped_in_fails_with_why_at_the_next_start() {
             .contains("plotkeeper stopped"),
         "{view:?}"
     );
+}
+
+#[test]
+fn a_run_queued_before_the_check_shows_why_it_did_not_start_and_a_new_press_works() {
+    let bench = bench(Run::Writes(GOOD), true);
+    let runs = bench.dir.path().join("runs");
+    studio_test_support::pause_runs(&runs);
+    bench.runner.pick_up();
+    assert!(bench.explore().started);
+    assert_eq!(studio_test_support::queue_before_the_check(&runs), 1);
+    bench.runner.pick_up();
+    bench.worlds.pick_up();
+    let view = bench.settled("flow:turn");
+    assert_eq!(view.phase, Phase::Failed);
+    assert_eq!(
+        view.line.as_deref(),
+        Some("Not started: asked for before the update. Press again.")
+    );
+    bench.runner.resume();
+    assert!(bench.explore().started);
+    assert_eq!(bench.settled("flow:turn").phase, Phase::Ready);
 }
 
 #[test]

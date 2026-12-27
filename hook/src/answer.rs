@@ -17,7 +17,8 @@
 //!   `{"session_id", "pid", "heartbeat_ms"}`.
 //! - `asks/<session>/<nonce>.json`, by the hook: `{"nonce", "hook_event_name", "tool_name", "tool_input", "agent_id",
 //!   "asked_ms"}`. A `PermissionRequest` names no call id, so the studio matches an ask to its call by tool, input and
-//!   agent.
+//!   agent. The input is the one the log keeps, without a secret-named file's contents
+//!   (`secrets::leave_out_contents`), as is every line the hook logs; the decision is made from the payload in memory.
 //! - `asks/<session>/<nonce>.answer.json`, by the studio: for a question `{"nonce", "answers"}`, each answer a
 //!   label or, for a multi-select, a list of labels; for a permission (danielrispler/Falinks#478)
 //!   `{"nonce", "decision"}`, `allow` or `deny`; for a plan (#892) `{"nonce", "decision": "allow", "mode"}`, `auto` or
@@ -318,7 +319,9 @@ pub fn wait_ended_line(payload: &Value, reason: &str) -> Value {
 /// Appends `line`, the hook's `what` line, to the event log under its lock and says whether it got there; the
 /// decision stands even if it cannot be logged.
 pub fn log_line(data: &Path, line: &Value, what: &str) -> bool {
-    match crate::append(&crate::event_log_in(data), line, crate::PATIENCE) {
+    let mut line = line.clone();
+    crate::secrets::leave_out_contents(&mut line);
+    match crate::append(&crate::event_log_in(data), &line, crate::PATIENCE) {
         Ok(true) => true,
         Ok(false) => {
             eprintln!("plotkeeper-answer: log the {what}: the log stayed locked");
@@ -347,7 +350,7 @@ pub fn run(payload: &Value, data: &Path, timeout: Option<Duration>) -> io::Resul
         answer_file(data, session, &nonce),
     );
     // `agent_id` (absent for the session's own agent) tells the studio whose card shows it.
-    let request = json!({
+    let mut request = json!({
         "nonce": nonce,
         "hook_event_name": payload["hook_event_name"],
         "tool_name": payload["tool_name"],
@@ -355,6 +358,7 @@ pub fn run(payload: &Value, data: &Path, timeout: Option<Duration>) -> io::Resul
         "agent_id": payload["agent_id"],
         "asked_ms": now_ms(),
     });
+    crate::secrets::leave_out_contents(&mut request);
     write_private(&ask, &request)?;
     let ended = wait(data, session, &nonce, how, timeout.unwrap_or(how.timeout()));
     // Only its own files: another call's ask waits on (critic #2). Best effort: a file already gone is fine.

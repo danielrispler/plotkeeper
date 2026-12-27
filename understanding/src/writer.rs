@@ -4,6 +4,7 @@
 //! failure classifier (`read_reply`) and a model list (`WriterKind::models`). The process handling is shared, in
 //! `ClaudeWriter`. An API-key writer takes the contract's HTTP path instead (`http_writer`, spec #320, "The contract gains
 //! an HTTP path"); both paths end in `finish`, so a caller cannot tell which one wrote.
+use crate::outgoing::{CheckFailed, Cleared, Removed, add_up};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -264,7 +265,7 @@ pub fn found_writers(shell: &Path) -> Vec<FoundWriter> {
         .collect()
 }
 
-/// One call of the contract.
+/// One call of the contract, in plain text: `clear` makes of it what a writer is sent.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WriterRequest {
     pub system: Option<String>,
@@ -275,6 +276,79 @@ pub struct WriterRequest {
     /// Empty or `None` leaves the model's default.
     pub effort: Option<String>,
     pub timeout: Duration,
+    /// What its texts lost already, those checked before they were cut to size.
+    pub removed: Vec<Removed>,
+}
+
+impl WriterRequest {
+    /// The request with its texts checked, which alone can be sent.
+    pub fn clear(&self) -> Result<ClearedRequest, CheckFailed> {
+        let system = self.system.as_deref().map(cleared).transpose()?;
+        let user = cleared(&self.user)?;
+        let mut removed = self.removed.clone();
+        for text in system.iter().chain([&user]) {
+            add_up(&mut removed, text.removed());
+        }
+        Ok(ClearedRequest {
+            system,
+            user,
+            schema: self.schema.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            timeout: self.timeout,
+            removed,
+        })
+    }
+}
+
+/// `text` checked without its NUL bytes, which a program is not given either: one inside a secret would hide it.
+pub(crate) fn cleared(text: &str) -> Result<Cleared, CheckFailed> {
+    Cleared::check(&text.replace('\0', ""))
+}
+
+/// A [`WriterRequest`] whose texts passed the secret check: what builds a program's command, its standard input or an HTTP
+/// body takes nothing else. Only [`WriterRequest::clear`] makes one.
+#[derive(Clone, Debug)]
+pub struct ClearedRequest {
+    system: Option<Cleared>,
+    user: Cleared,
+    schema: Option<Value>,
+    model: Option<String>,
+    effort: Option<String>,
+    timeout: Duration,
+    removed: Vec<Removed>,
+}
+
+impl ClearedRequest {
+    pub(crate) fn system(&self) -> Option<&str> {
+        self.system.as_ref().map(Cleared::text)
+    }
+
+    pub(crate) fn user(&self) -> &str {
+        self.user.text()
+    }
+
+    pub(crate) fn schema(&self) -> Option<&Value> {
+        self.schema.as_ref()
+    }
+
+    pub(crate) fn model(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
+
+    /// The effort, when it gives one.
+    pub(crate) fn effort(&self) -> Option<&str> {
+        self.effort.as_deref().filter(|e| !e.is_empty())
+    }
+
+    pub(crate) fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    /// What its texts lost, those cut to size before it was made included.
+    pub fn removed(&self) -> &[Removed] {
+        &self.removed
+    }
 }
 
 /// Tokens a call used, when the writer says.
@@ -291,6 +365,8 @@ pub struct WriterReply {
     /// The reply's JSON object, parsed, when the call had a schema.
     pub json: Option<Value>,
     pub usage: Option<Usage>,
+    /// What the request lost to the secret check.
+    pub removed: Vec<Removed>,
 }
 
 /// Why a call gave nothing.
@@ -302,6 +378,8 @@ pub enum FailureKind {
     Timeout,
     NotInstalled,
     Empty,
+    /// The secret check failed, so nothing was sent.
+    NotSent,
     Other,
 }
 
@@ -321,23 +399,110 @@ impl WriterError {
             detail: detail.into(),
         }
     }
+
+    pub(crate) fn not_sent(program: WriterKind, failed: CheckFailed) -> Self {
+        Self::new(FailureKind::NotSent, program, failed.to_string())
+    }
+}
+
+/// What a writer replied, and what its request lost to the secret check.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Written {
+    pub text: String,
+    pub removed: Vec<Removed>,
+}
+
+/// A reply to a request that lost nothing.
+impl From<String> for Written {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            removed: Vec::new(),
+        }
+    }
+}
+
+impl From<&str> for Written {
+    fn from(text: &str) -> Self {
+        text.to_string().into()
+    }
+}
+
+/// Why a writer's call gave nothing: the secret check failed, so nothing was sent, or one line for the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallError {
+    NotSent(CheckFailed),
+    Failed(String),
+}
+
+impl CallError {
+    pub fn not_sent(&self) -> bool {
+        matches!(self, Self::NotSent(_))
+    }
+}
+
+impl fmt::Display for CallError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::NotSent(failed) => failed.fmt(f),
+            Self::Failed(line) => f.write_str(line),
+        }
+    }
+}
+
+impl From<CheckFailed> for CallError {
+    fn from(failed: CheckFailed) -> Self {
+        Self::NotSent(failed)
+    }
+}
+
+impl From<String> for CallError {
+    fn from(line: String) -> Self {
+        Self::Failed(line)
+    }
+}
+
+impl From<&str> for CallError {
+    fn from(line: &str) -> Self {
+        Self::Failed(line.into())
+    }
+}
+
+impl From<WriterError> for CallError {
+    fn from(error: WriterError) -> Self {
+        match error.kind {
+            FailureKind::NotSent => Self::NotSent(CheckFailed),
+            _ => Self::Failed(error.to_string()),
+        }
+    }
+}
+
+/// For a caller that only tells its reader the line.
+impl From<CallError> for String {
+    fn from(error: CallError) -> Self {
+        error.to_string()
+    }
 }
 
 impl WriterError {
     /// The line the page shows: why no summary is written, and what to do about it. PR briefs are written by `claude`
     /// whatever writer is chosen, so the line speaks of summaries only (spec #320, "The writer's failure notice").
     pub fn notice(&self) -> String {
+        if self.kind == FailureKind::NotSent {
+            return self.detail.clone();
+        }
         format!("Summaries are off: {}", self.reason())
     }
 
     /// Why the call failed and what to do about it, each writer with its own fix: what a Test shows, and the notice's
     /// words after its opening.
     pub fn reason(&self) -> String {
-        if self.kind == FailureKind::NotInstalled
-            && matches!(
-                self.detail.as_str(),
-                NATIVE_CLAUDE_NEEDED | CLI_UNAVAILABLE_ON_WINDOWS
-            )
+        if self.kind == FailureKind::NotSent
+            || self.kind == FailureKind::NotInstalled
+                && matches!(
+                    self.detail.as_str(),
+                    NATIVE_CLAUDE_NEEDED | CLI_UNAVAILABLE_ON_WINDOWS
+                )
         {
             return self.detail.clone();
         }
@@ -382,7 +547,7 @@ impl WriterError {
             }
             (FailureKind::NotInstalled, "agent") => "Install the Cursor CLI, or fix its path.",
             (FailureKind::NotInstalled, _) => "Install Claude Code, or fix its path.",
-            (FailureKind::Empty, _) => {
+            (FailureKind::Empty | FailureKind::NotSent, _) => {
                 "Run it by hand to see why; it tries again at the next turn."
             }
             (FailureKind::Other, _) => {
@@ -404,6 +569,9 @@ impl WriterError {
 impl fmt::Display for WriterError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let program = self.program;
+        if self.kind == FailureKind::NotSent {
+            return f.write_str(&self.detail);
+        }
         let what = match self.kind {
             FailureKind::NotLoggedIn if program == "anthropic" || program == "openai" => {
                 "has no working API key"
@@ -413,7 +581,7 @@ impl fmt::Display for WriterError {
             FailureKind::Timeout => "ran past its timeout and was stopped",
             FailureKind::NotInstalled => "did not start",
             FailureKind::Empty => "printed nothing",
-            FailureKind::Other => "failed",
+            FailureKind::NotSent | FailureKind::Other => "failed",
         };
         match self.detail.as_str() {
             "" => write!(f, "`{program}` {what}"),
@@ -445,11 +613,11 @@ pub fn build_command(
     kind: WriterKind,
     program: &Path,
     folder: &Path,
-    request: &WriterRequest,
+    request: &ClearedRequest,
 ) -> (Command, String) {
     let mut command = Command::new(program);
-    let schema = request.schema.as_ref().map(Value::to_string);
-    let effort = request.effort.as_deref().filter(|e| !e.is_empty());
+    let schema = request.schema().map(Value::to_string);
+    let effort = request.effort();
     let stdin = match kind {
         WriterKind::Claude => {
             command
@@ -457,13 +625,13 @@ pub fn build_command(
                 .args(["--tools", "", "--strict-mcp-config", "--safe-mode"])
                 // Else Claude Code keeps a transcript of the run, a second copy of the user's prompts (#1526).
                 .arg("--no-session-persistence");
-            if let Some(model) = &request.model {
+            if let Some(model) = request.model() {
                 command.args(["--model", model]);
             }
             if let Some(effort) = effort {
                 command.args(["--effort", effort]);
             }
-            if let Some(system) = &request.system {
+            if let Some(system) = request.system() {
                 command.args(["--system-prompt", system]);
             }
             if let Some(schema) = &schema {
@@ -475,25 +643,22 @@ pub fn build_command(
                 .env_remove("ANTHROPIC_AUTH_TOKEN")
                 .env_remove("CLAUDE_CODE_PLUGIN_DIRS")
                 .env("FORCE_PROMPT_CACHING_5M", "1");
-            request.user.clone()
+            request.user().to_string()
         }
         WriterKind::Agy => {
             command.args(["--output-format", "json"]);
             if let Some(schema) = &schema {
                 command.args(["--json-schema", schema]);
             }
-            if let Some(model) = &request.model {
+            if let Some(model) = request.model() {
                 command.args(["--model", kind.model(model)]);
             }
             // The effort is part of an `agy` model id, so one that came with another writer's model is dropped.
-            let known = request
-                .model
-                .as_deref()
-                .is_none_or(|m| kind.models().contains(&m));
+            let known = request.model().is_none_or(|m| kind.models().contains(&m));
             if let Some(effort) = effort.filter(|_| known) {
                 command.args(["--effort", effort]);
             }
-            let minutes = request.timeout.as_secs().div_ceil(60).max(1);
+            let minutes = request.timeout().as_secs().div_ceil(60).max(1);
             command
                 // No flag turns `agy`'s tools off, and `--mode plan` writes a plan instead of the reply: its lockout is the
                 // deny rules, which refused every write asked for (#1260). No rule covers its web search or its image
@@ -513,7 +678,7 @@ pub fn build_command(
                 .args(["exec", "--skip-git-repo-check", "-s", "read-only"])
                 .args(["--ephemeral", "--ignore-user-config", "--ignore-rules"])
                 .arg("--json");
-            if let Some(model) = &request.model {
+            if let Some(model) = request.model() {
                 command.args(["--model", kind.model(model)]);
             }
             if let Some(effort) = effort {
@@ -541,7 +706,7 @@ pub fn build_command(
                 "--disable-builtin-mcps",
                 "--no-ask-user",
             ]);
-            if let Some(model) = &request.model {
+            if let Some(model) = request.model() {
                 command.arg(format!("--model={}", kind.model(model)));
             }
             // Without `-p`, Copilot reads the prompt from standard input, as `prompt_last` gives it on Windows.
@@ -554,7 +719,7 @@ pub fn build_command(
             // No flag turns Cursor's tools off: its lockout is ask mode, read-only, in the empty folder, trusted so that
             // no prompt waits. No schema flag: the object is read from its `result`.
             command.args(["-p", "--output-format", "json", "--mode", "ask", "--trust"]);
-            if let Some(model) = &request.model {
+            if let Some(model) = request.model() {
                 command.args(["--model", kind.model(model)]);
             }
             prompt_last(&mut command, lead(request))
@@ -610,10 +775,10 @@ fn prompt_last(command: &mut Command, prompt: String) -> String {
 
 /// The prompt as one text, for a writer with no system prompt flag: the system prompt leads it, and NUL bytes, which no
 /// argument can hold, are dropped.
-fn lead(request: &WriterRequest) -> String {
-    match &request.system {
-        Some(system) => format!("{system}\n\n{}", request.user),
-        None => request.user.clone(),
+fn lead(request: &ClearedRequest) -> String {
+    match request.system() {
+        Some(system) => format!("{system}\n\n{}", request.user()),
+        None => request.user().to_string(),
     }
     .replace('\0', "")
 }
@@ -717,6 +882,7 @@ pub fn read_reply(
             text: stdout.into(),
             json: None,
             usage: None,
+            removed: Vec::new(),
         }),
     }
 }
@@ -845,6 +1011,7 @@ pub(crate) fn finish(
         json: json.or_else(|| schema.then(|| crate::read_object(&text).ok()).flatten()),
         usage,
         text,
+        removed: Vec::new(),
     })
 }
 

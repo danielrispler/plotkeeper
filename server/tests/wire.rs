@@ -67,6 +67,7 @@ fn catch_ups() -> BTreeMap<String, studio_server::part_catch_ups::Offer> {
                 ready: true,
                 writing: false,
                 failed: false,
+                not_sent: false,
                 stage: None,
                 outline: Some(outline()),
                 older: None,
@@ -79,6 +80,7 @@ fn catch_ups() -> BTreeMap<String, studio_server::part_catch_ups::Offer> {
                 ready: false,
                 writing: true,
                 failed: false,
+                not_sent: true,
                 stage: Some(studio_understanding::pr_brief_check::Stage::Fixing { claims: 2 }),
                 outline: None,
                 older: Some(studio_server::part_catch_ups::Older {
@@ -226,6 +228,7 @@ fn ready() -> Vec<Ready> {
         asked: true,
         quiet: false,
         failed: true,
+        not_sent: true,
         note: Some("Rebased onto main, nothing new in the PR".into()),
         since: Some("What changed since you read".into()),
         since_chapters: vec!["The read".into(), "The fog".into()],
@@ -440,6 +443,12 @@ fn runs() -> Runs {
         denials: outcome.map_or_else(Vec::new, |_| vec!["Bash: git push".into()]),
         prompt: outcome.map(|_| "Write a test that backs the law.".into()),
         cost: outcome.map(|_| figure("about 1% of the 5-hour window, under 1% of the week", true)),
+        removed: outcome.map_or_else(Vec::new, |_| {
+            vec![studio_understanding::Removed {
+                kind: "GitHub token".into(),
+                count: 2,
+            }]
+        }),
     };
     let ends = [
         End::Done,
@@ -961,7 +970,15 @@ fn brief() -> studio_understanding::pr_brief::StoredBrief {
         }],
         // The tray says "map changed" (#644).
         short: true,
+        removed: removed(),
     }
+}
+
+fn removed() -> Vec<studio_understanding::Removed> {
+    vec![studio_understanding::Removed {
+        kind: "GitHub token".into(),
+        count: 2,
+    }]
 }
 
 // @law: wire-types-agree
@@ -1129,7 +1146,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         StopKind::GuardOffered,
         StopKind::GuardStarted,
     ];
-    let catch_up = |summary| StoredCatchUp {
+    let catch_up = |summary: Option<Summary>| StoredCatchUp {
         version: 1,
         part: "server".into(),
         fog: vec![COMMIT.into()],
@@ -1137,6 +1154,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         model: "claude-opus".into(),
         partial: true,
         brief: story(),
+        removed: if summary.is_some() { removed() } else { vec![] },
         summary,
     };
     let fog_entry = |pr: Option<u64>| FogEntry {
@@ -1265,6 +1283,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                     guard: None,
                     partial_facts: Default::default(),
                     link_evidence: Vec::new(),
+                    removed: vec![],
                     ..brief()
                 },
                 ..view(None)
@@ -1336,6 +1355,41 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
                 since_chapters: vec![],
                 map_changes: None,
                 files: vec![],
+            }),
+        ),
+        (
+            // A merged PR's story that the secret check stopped.
+            "PastOffer",
+            json(PastOffer {
+                state: PastState::Failed { not_sent: true },
+                reason: None,
+                rewrite_with_gh: false,
+                estimate: figure("$0.19–$0.34", false),
+                median_ms: None,
+            }),
+        ),
+        (
+            "PastOffer",
+            json(PastOffer {
+                state: PastState::Failed { not_sent: false },
+                reason: Some(PastReason::NoPart),
+                rewrite_with_gh: false,
+                estimate: figure("$0.19–$0.34", false),
+                median_ms: None,
+            }),
+        ),
+        (
+            "AskAnswer",
+            json(studio_server::AskAnswer {
+                text: "It keeps the order.".into(),
+                removed: removed(),
+            }),
+        ),
+        (
+            "AskAnswer",
+            json(studio_server::AskAnswer {
+                text: "It keeps the order.".into(),
+                removed: vec![],
             }),
         ),
         (
@@ -1610,6 +1664,13 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             }),
         ),
         (
+            "SavedDiffs",
+            json(studio_server::saved_diffs::State {
+                ask: true,
+                found: true,
+            }),
+        ),
+        (
             "BackLawStarted",
             json(Started::Run {
                 id: "19a2f-1".into(),
@@ -1765,6 +1826,8 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "Proof",
             "BriefView",
             "PrPanel",
+            "PastOffer",
+            "AskAnswer",
             "PastGh",
             "PrToTry",
             "PastStart",
@@ -1783,6 +1846,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             "PreFlight",
             "Explored",
             "SavedProject",
+            "SavedDiffs",
             "BackLawStarted",
             "LawPatchOpened",
             "NewLaw",

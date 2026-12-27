@@ -44,12 +44,71 @@ impl fmt::Display for RunError {
 
 impl std::error::Error for RunError {}
 
+/// Git's own values of settings that change the shape of a diff, a log, a search or a status, which plotkeeper parses, keeps
+/// and sends. Not all of them: `core.quotePath`, `core.abbrev`, `log.date` and `log.decorate` still follow the user's config,
+/// so a caller that reads what they change asks for its form with an argument.
+const PLAIN: [&str; 26] = [
+    "color.ui=false",
+    "color.diff=false",
+    "color.grep=false",
+    "color.status=false",
+    "diff.noprefix=false",
+    "diff.mnemonicPrefix=false",
+    "diff.srcPrefix=a/",
+    "diff.dstPrefix=b/",
+    "diff.context=3",
+    "diff.interHunkContext=0",
+    "diff.orderFile=/dev/null",
+    "diff.relative=false",
+    "diff.renames=true",
+    "diff.submodule=short",
+    "diff.suppressBlankEmpty=false",
+    "format.pretty=medium",
+    "grep.column=false",
+    "grep.fullName=false",
+    "grep.patternType=default",
+    "i18n.logOutputEncoding=UTF-8",
+    "log.diffMerges=separate",
+    "log.follow=false",
+    "log.showRoot=true",
+    // It prints lines a `--format` did not ask for.
+    "log.showSignature=false",
+    "status.branch=false",
+    "status.showUntrackedFiles=normal",
+];
+
 /// `git` in `dir`, to add arguments to. It takes no optional locks, so a read never holds `index.lock` against an
-/// agent's commit (#27), and it fails where it would ask for a password or a passphrase. The user's `log.showSignature`
-/// is off, since it prints lines a `--format` did not ask for.
+/// agent's commit (#27), and it fails where it would ask for a password or a passphrase. The settings of
+/// [`PLAIN`] are Git's own whatever the user's config says. Arguments that may print a diff go through [`git_args`].
 pub fn git(dir: &Path) -> Command {
     let mut command = quiet(Command::new("git"), dir);
-    command.args(["--no-optional-locks", "-c", "log.showSignature=false"]);
+    command
+        .arg("--no-optional-locks")
+        .env_remove("GIT_DIFF_OPTS");
+    for setting in PLAIN {
+        command.args(["-c", setting]);
+    }
+    command
+}
+
+/// [`git`] with `args`. A `diff`, a `show` or a `log` among them runs no program that the user set to show a file with:
+/// `diff.external`, or a driver of `.gitattributes`, whose `textconv` prints the text of a file that Git holds encrypted.
+/// No setting turns those off, so the subcommand gets a flag for each.
+pub fn git_args(dir: &Path, args: &[&str]) -> Command {
+    let mut command = git(dir);
+    let mut at = 0;
+    while args.get(at).is_some_and(|arg| arg.starts_with('-')) {
+        at += if args[at] == "-c" { 2 } else { 1 };
+    }
+    let Some(subcommand) = args.get(at) else {
+        command.args(args);
+        return command;
+    };
+    command.args(&args[..=at]);
+    if matches!(*subcommand, "diff" | "show" | "log") {
+        command.args(["--no-ext-diff", "--no-textconv"]);
+    }
+    command.args(&args[at + 1..]);
     command
 }
 
@@ -156,14 +215,15 @@ fn next_text(left: &mut &[u8]) -> Option<String> {
     (fields.next() == Some("blob")).then(|| String::from_utf8_lossy(content).into_owned())
 }
 
-/// [`run_until`], for a caller that may stop waiting first: once `given_up` is true the group is killed as at the
+/// [`run_until`], with `input` on the command's stdin when given, for a caller that may stop waiting first: once `given_up` is true the group is killed as at the
 /// deadline, and the run ends as [`RunError::TimedOut`].
 pub fn run_until_unless(
     command: &mut Command,
+    input: Option<&[u8]>,
     deadline: Duration,
     given_up: &dyn Fn() -> bool,
 ) -> Result<Output, RunError> {
-    run(command, None, deadline, given_up, true, &mut |_| {})
+    run(command, input, deadline, given_up, true, &mut |_| {})
 }
 
 fn run(

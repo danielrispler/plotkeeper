@@ -322,7 +322,8 @@ pub(crate) const GIT_READ_LIMIT: Duration = Duration::from_secs(30);
 
 /// What `git args` prints in `dir`, read within [`GIT_READ_LIMIT`]; else what went wrong, for a failed git its own message.
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = run_until(run::git(dir).args(args), GIT_READ_LIMIT).map_err(|e| e.to_string())?;
+    let out =
+        run_until(&mut run::git_args(dir, args), GIT_READ_LIMIT).map_err(|e| e.to_string())?;
     Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
 }
 
@@ -350,7 +351,7 @@ impl std::fmt::Display for CheckFailed {
 
 /// [`git`] for the check of what landed, which must tell a git that failed from an answer; `of` is the commit or ref the read is of.
 pub(crate) fn checked_git(repo: &Path, of: &str, args: &[&str]) -> Result<String, CheckFailed> {
-    let out = run_until(run::git(repo).args(args), GIT_READ_LIMIT);
+    let out = run_until(&mut run::git_args(repo, args), GIT_READ_LIMIT);
     out.map(|out| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
         .map_err(|error| CheckFailed::Git {
             read: args.iter().map(ToString::to_string).collect(),

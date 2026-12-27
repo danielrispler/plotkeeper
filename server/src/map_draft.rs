@@ -35,7 +35,7 @@
 use crate::map::PendingFile;
 use crate::map_review::{self, ItemKind, Judged, ReviewItem, VERDICTS, Verdict, Wording};
 use crate::records::Notice;
-use crate::runner::{End, Kind, Limits, Outcome, Request, Runner};
+use crate::runner::{self, End, Kind, Limits, Outcome, Request, Runner};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -819,7 +819,7 @@ impl MapDrafts {
                 kind: Kind::FirstMap,
                 project: main.clone(),
                 folder,
-                prompt,
+                prompt: runner::cleared(&prompt)?,
                 limits: Limits::of(Kind::FirstMap),
                 model: None,
                 units: units_of(parts),
@@ -1038,7 +1038,7 @@ impl MapDrafts {
                 kind: Kind::FirstMap,
                 project: main.clone(),
                 folder,
-                prompt,
+                prompt: runner::cleared(&prompt)?,
                 limits: Limits::of(Kind::FirstMap),
                 model: None,
                 units,
@@ -1275,7 +1275,7 @@ impl MapDrafts {
             (None, Some(_)) => (
                 Outcome {
                     end: End::Cancelled,
-                    result: String::new(),
+                    result: runner.not_started(id).unwrap_or_default(),
                     denials: Vec::new(),
                     cost: None,
                     model: None,
@@ -1352,11 +1352,19 @@ impl MapDrafts {
             );
             return;
         }
+        // Checked before `read_writing` cuts it to its limits: a part of a secret would pass the check of the next prompt.
+        let answer = match runner::cleared(&outcome.result) {
+            Ok(answer) => answer,
+            Err(why) => {
+                fail(group, GroupState::WriterFailed, why);
+                return;
+            }
+        };
         let written = if group.zones.is_empty() {
-            read_writing(&outcome.result, "parts", &group.parts)
+            read_writing(answer.text(), "parts", &group.parts)
         } else {
             // The zone's name is the skeleton's: the zone run never changes it.
-            read_writing(&outcome.result, "zones", &group.zones).map(|(mut text, not_written)| {
+            read_writing(answer.text(), "zones", &group.zones).map(|(mut text, not_written)| {
                 for zone in text.values_mut() {
                     zone.name = None;
                     if let Some(purpose) = &mut zone.purpose {
@@ -1455,7 +1463,7 @@ impl MapDrafts {
             kind: Kind::FirstMap,
             project: draft.project.clone(),
             folder,
-            prompt,
+            prompt: runner::cleared(&prompt)?,
             limits: Limits::of(Kind::FirstMap),
             model: None,
             units: None,
@@ -2589,6 +2597,7 @@ pub(crate) fn ended(role: &str, outcome: &Outcome) -> String {
         End::RateLimited => {
             format!("Claude hit its usage or rate limit: Resume the runs, then retry the {role}")
         }
+        End::Cancelled if !outcome.result.is_empty() => outcome.result.clone(),
         End::Cancelled => format!("The {role} was cancelled: retry it"),
         End::Done | End::Denied | End::Failed | End::SetupFailed => {
             let first = outcome
@@ -2617,7 +2626,13 @@ fn reviewed(group: &mut Group, outcome: &Outcome, update: bool) {
     }
     let items = items_of(group);
     // One verdict an item: an item answered twice keeps its first, and one not asked about is never read.
-    let mut verdicts = map_review::read_answer(&outcome.result, &items);
+    let mut verdicts = match map_review::read_answer(&outcome.result, &items) {
+        Ok(verdicts) => verdicts,
+        Err(why) => {
+            fail(group, GroupState::ReviewerFailed, why);
+            return;
+        }
+    };
     let mut seen = std::collections::BTreeSet::new();
     verdicts.retain(|verdict| seen.insert(verdict.id.clone()));
     group.verdicts = verdicts;
@@ -3327,7 +3342,7 @@ fn add_writer_facts(prompt: &mut String, map: &Value, parts: &[String]) {
     .ok();
 }
 
-/// Share even an empty fallback marker. A writer saved by an older build has neither.
+/// Share even an empty fallback marker. A writer saved by an older build has neither, or facts from before the secret check.
 pub(crate) fn copy_facts(writer: &Path, reviewer: &Path) -> Result<bool, String> {
     let file = |folder: &Path| {
         folder
@@ -3339,9 +3354,11 @@ pub(crate) fn copy_facts(writer: &Path, reviewer: &Path) -> Result<bool, String>
     if !from.is_file() {
         return Ok(false);
     }
-    fs::copy(from, file(reviewer)?)
-        .map(|bytes| bytes > 0)
-        .map_err(|e| format!("Cannot copy group facts: {e}"))
+    let facts = fs::read_to_string(from).map_err(|e| format!("Cannot copy group facts: {e}"))?;
+    let to = file(reviewer)?;
+    let dir = to.parent().ok_or("Missing run directory")?;
+    crate::run_copy::write_checked(dir, &to, &facts)?;
+    Ok(!facts.is_empty())
 }
 
 /// The one-part redraft and its reviewer share the original group's prefix, including after a restart.
@@ -3383,8 +3400,7 @@ pub(crate) fn attach_facts(
         system_map::facts::DEFAULT_BUDGET,
     );
     let dir = folder.parent().ok_or("Missing run folder")?;
-    fs::write(dir.join(crate::runner::GROUP_FACTS), facts.text)
-        .map_err(|e| format!("Cannot save group facts: {e}"))?;
+    crate::run_copy::write_checked(dir, &dir.join(crate::runner::GROUP_FACTS), &facts.text)?;
     Ok(!facts.fallback)
 }
 
@@ -3393,8 +3409,8 @@ pub(crate) use crate::run_copy::Files;
 /// Fills a run's working `folder` with the repository's `files` and `map` as its `system-map.json`.
 pub(crate) fn fill(root: &Path, files: Files<'_>, folder: &Path, map: &str) -> Result<(), String> {
     crate::run_copy::fill(root, files, folder)?;
-    fs::write(folder.join(system_map::MAP_FILE), map)
-        .map_err(|e| format!("the run's map could not be written: {e}"))
+    let dir = folder.parent().ok_or("Missing run directory")?;
+    crate::run_copy::write_checked(dir, &folder.join(system_map::MAP_FILE), map)
 }
 
 /// Prefer a complete sentence, then a whole word. Even a single unbroken token must fit.

@@ -5,9 +5,12 @@
 //! on the map, a repeated quote is skipped, and `replaces` rewrites a stored note in place.
 
 use crate::grounding::{bare, quoted};
-use crate::{CardStore, CardWriter, MAX_CHANGE, Pick, Round, RoundQuestion, SummarySetup};
+use crate::outgoing::{Clearing, as_sent};
+use crate::{
+    CardStore, CardWriter, CheckFailed, MAX_CHANGE, Pick, Round, RoundQuestion, SummarySetup,
+};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fmt::Write as _, sync::Mutex};
 use studio_core::Decision;
 
@@ -177,8 +180,13 @@ impl crate::ClaudeWriter {
         &self,
         setup: &SummarySetup,
         request: &RuledOutRequest,
-    ) -> crate::WriterRequest {
-        self.request_with(Some(setup), Some(RULED_OUT), &ruled_out_input(request))
+    ) -> Result<crate::WriterRequest, CheckFailed> {
+        let mut clearing = Clearing::default();
+        let input = ruled_out_input(request, &mut clearing)?;
+        Ok(crate::WriterRequest {
+            removed: clearing.removed(),
+            ..self.request_with(Some(setup), Some(RULED_OUT), &input)
+        })
     }
 }
 
@@ -201,8 +209,11 @@ fn tail(text: &str) -> &str {
     &text[text.ceil_char_boundary(text.len().saturating_sub(MAX_CHANGE))..]
 }
 
-/// The writer's input.
-fn ruled_out_input(request: &RuledOutRequest) -> String {
+/// The writer's input, what is cut to size checked whole first.
+fn ruled_out_input(
+    request: &RuledOutRequest,
+    clearing: &mut Clearing,
+) -> Result<String, CheckFailed> {
     let mut input = String::from("PARTS (id: name (caption)):\n");
     // Writing to a `String` cannot fail.
     for part in &request.parts {
@@ -254,7 +265,11 @@ fn ruled_out_input(request: &RuledOutRequest) -> String {
         input.push_str("</round>\n");
     }
     for decision in &request.decisions {
-        let asked: String = decision.input.to_string().chars().take(2000).collect();
+        // An earlier version recorded a request with the contents of a secret-named file.
+        let mut call = json!({ "tool_name": decision.tool, "tool_input": decision.input });
+        studio_hook::secrets::leave_out_contents(&mut call);
+        let asked = clearing.text(&call["tool_input"].to_string())?;
+        let asked: String = asked.chars().take(2000).collect();
         writeln!(
             input,
             "\n<decision tool={:?}>\nAsked: {asked}\nAnswer: {}",
@@ -266,12 +281,14 @@ fn ruled_out_input(request: &RuledOutRequest) -> String {
         }
         input.push_str("</decision>\n");
     }
-    let agent = request.responses.join("\n\n");
+    let responses = (request.responses.iter()).map(|response| clearing.text(response));
+    let agent = responses.collect::<Result<Vec<_>, _>>()?.join("\n\n");
     writeln!(input, "\n<agent>\n{}\n</agent>", tail(&agent)).ok();
     if let Some(handback) = &request.handback {
-        writeln!(input, "\n<handback>\n{}\n</handback>", tail(handback)).ok();
+        let handback = clearing.text(handback)?;
+        writeln!(input, "\n<handback>\n{}\n</handback>", tail(&handback)).ok();
     }
-    input
+    Ok(input)
 }
 
 /// An item of the writer's reply, before code checks it.
@@ -287,14 +304,15 @@ struct Item {
     replaces: Option<String>,
 }
 
-/// The note `item` gives once code checked it against `request`, without its id; `None` when a check drops it.
+/// The note `item` gives once code checked it against `request`, without its id; `None` when a check drops it. It holds
+/// the record's texts as the writer was sent them.
 fn checked(item: Item, request: &RuledOutRequest) -> Option<RuledOutNote> {
     let text = item.text.split_whitespace().collect::<Vec<_>>().join(" ");
     let quote = item.quote.trim().to_string();
     if text.is_empty() {
         return None;
     }
-    let found = |source: &str| quoted(&quote, &bare(source));
+    let found = |source: &str| quoted(&quote, &bare(&as_sent(source)));
     // The quote is in the text its source names, the tag fits the source, and Daniel's side is filled from the record.
     let (you, agent_quote) = match (item.source.as_str(), item.tag) {
         ("agent", Tag::Agent) => {
@@ -315,7 +333,7 @@ fn checked(item: Item, request: &RuledOutRequest) -> Option<RuledOutNote> {
             let message = (request.decisions.iter())
                 .filter_map(|d| d.message.as_deref())
                 .find(|m| found(m))?;
-            let sent_back = message.to_string();
+            let sent_back = as_sent(message);
             (Some(You::SentBack { sent_back }), None)
         }
         (_, Tag::Agent) | ("agent", Tag::You) => return None,
@@ -330,7 +348,7 @@ fn checked(item: Item, request: &RuledOutRequest) -> Option<RuledOutNote> {
                 .collect();
             found(&join(&asked)).then_some(())?;
             let answer = round.answer.as_ref()?;
-            let (round_label, raw) = (label(i, question), answer.raw.clone());
+            let (round_label, raw) = (label(i, question), answer.raw.as_deref().map(as_sent));
             let you = match answer.picks.get(i)? {
                 Pick::Option { option } => You::Picked {
                     picked: question.options.get(*option)?.name.clone(),
@@ -341,7 +359,9 @@ fn checked(item: Item, request: &RuledOutRequest) -> Option<RuledOutNote> {
                     agreed: round_label,
                     raw,
                 },
-                Pick::Own { text } => You::Said { said: text.clone() },
+                Pick::Own { text } => You::Said {
+                    said: as_sent(text),
+                },
                 Pick::Skipped => return None,
             };
             (Some(you), Some(quote.clone()))
@@ -410,8 +430,8 @@ pub(crate) fn distil(
     mut log: impl FnMut(String),
 ) -> Option<Vec<RuledOutNote>> {
     let reply = writer.ruled_out(setup, request).and_then(|reply| {
-        let head: String = reply.chars().take(300).collect();
-        let value: Value = crate::read_object(&reply).map_err(|e| match e {
+        let head: String = reply.text.chars().take(300).collect();
+        let value: Value = crate::read_object(&reply.text).map_err(|e| match e {
             Some(e) => format!("the ruled-out reply does not parse ({e}): {head:?}"),
             None => format!("the ruled-out reply holds no JSON object: {head:?}"),
         })?;

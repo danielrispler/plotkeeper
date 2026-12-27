@@ -19,8 +19,11 @@ use studio_server::{
     ratify,
     runner::{self, Harness, HarnessCommand, Plan, Runner},
 };
-use studio_test_support::{LauncherGuard, bare, git};
-use studio_understanding::pr_brief::{BriefReply, BriefWriter, Guard, StoredBrief};
+use studio_test_support::{Behaviour, LauncherGuard, bare, calls, fake, git};
+use studio_understanding::{
+    CallError, ClaudeWriter, Fault, fail_check_on,
+    pr_brief::{BriefReply, BriefWriter, Guard, StoredBrief},
+};
 
 /// The fake agent: `sh -c <script>` in the run's working folder, whatever the prompt.
 struct Agent(String);
@@ -262,6 +265,21 @@ impl Bench {
         }
     }
 
+    /// The map's line on run `id`, which ended before its agent started.
+    fn ended(&self, id: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let runs = self.runner.runs(&self.project).runs;
+            let run = runs.iter().find(|run| run.id == id).unwrap();
+            if let Some(line) = &run.line {
+                return line.clone();
+            }
+            assert!(Instant::now() < deadline, "run {id} never ended: {run:?}");
+            // A timeout only means look again.
+            self.changes.recv_timeout(Duration::from_millis(500)).ok();
+        }
+    }
+
     fn work(&self, id: &str) -> PathBuf {
         self.dir
             .path()
@@ -395,6 +413,231 @@ fn the_clone_is_of_the_default_branch_with_no_remote() {
     assert_eq!(fs::read_to_string(run.join("head")).unwrap().trim(), "HEAD");
 }
 
+/// Local `main` is a commit behind `origin/main`, which has files whose names git's patterns read as more than a name.
+#[test]
+fn the_clone_is_at_origins_commit_without_the_secret_named_files_and_a_saved_diffs_text() {
+    let look = r#"git status --porcelain > ../status
+git reset -q --hard
+git status --porcelain >> ../status
+git rev-parse HEAD > ../head
+git cat-file --batch-all-objects --batch-check > ../objects
+git cat-file --batch-all-objects --batch > ../texts
+git log --format=%H > ../log
+for file in .npmrc .envrc .env tests/fixtures/.npmrc; do ! git show "HEAD:$file" >> ../texts 2>&1; done
+git log -p >> ../texts 2>&1 || true
+find . -name .git -prune -o -type f -print | LC_ALL=C sort > ../files
+"#;
+    let bench = bench(&format!("set -e\n{look}{TEST}{PLANT}{DONE}"));
+    let root = bench.dir.path().canonicalize().unwrap();
+    let seed = root.join("seed");
+    let secret = [
+        ".env",
+        "keys/[x].pem",
+        "keys/a*b.key",
+        "keys/a\\b.key",
+        "keys/!deploy /id_rsa",
+        "keys/#1/.env.local",
+        ".envrc",
+        ".npmrc",
+        "tests/fixtures/.npmrc",
+    ];
+    let kept = [".env.example", "keys/x.txt", "tests/fixtures/.env"];
+    // Of no format the secret check knows. What an older commit holds, a file since deleted too, is no more the run's to read.
+    for value in ["older-value", "planted-value"] {
+        for file in secret.iter().chain(&kept) {
+            let text = if kept.contains(file) { "x" } else { value };
+            let file = seed.join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, format!("{text}\n")).unwrap();
+        }
+        let gone = seed.join("gone.pem");
+        if value == "older-value" {
+            fs::write(gone, "older-value\n").unwrap();
+        } else {
+            fs::remove_file(gone).unwrap();
+        }
+        // The same text in an ordinary file is that file's.
+        fs::write(seed.join("keys/same.pem"), "x\n").unwrap();
+        git(&seed, &["add", "-Af"]);
+        git(&seed, &["commit", "-q", "-m", "More files"]);
+        git(&seed, &["tag", "-a", "-m", "A tag", &value[..5]]);
+    }
+    git(&seed, &["push", "-q", "origin", "main"]);
+    git(&bench.repo, &["fetch", "-q"]);
+    let head = git(&bench.repo, &["rev-parse", "origin/main"]);
+    assert_ne!(git(&bench.repo, &["rev-parse", "main"]), head);
+    // As a saved diff keeps a file never committed.
+    fs::write(root.join("draft.txt"), "never committed\n").unwrap();
+    let draft = root.join("draft.txt");
+    let saved = git(&bench.repo, &["hash-object", "-w", draft.to_str().unwrap()]);
+    git(
+        &bench.repo,
+        &["update-ref", "refs/plotkeeper/turns/1", &saved],
+    );
+
+    let id = bench.start();
+    let patch = bench.settled(&id);
+    assert_eq!(patch.state, PatchState::Proven, "{patch:?}");
+    let run = bench.work(&id).parent().unwrap().to_path_buf();
+    let read = |file: &str| fs::read_to_string(run.join(file)).unwrap();
+    assert_eq!(read("head").trim(), head);
+    assert_eq!(read("status"), "");
+    assert!(!read("objects").contains(&saved));
+    assert_eq!(read("log").trim(), head);
+    let texts = String::from_utf8_lossy(&fs::read(run.join("texts")).unwrap()).into_owned();
+    assert!(texts.contains("export const add"), "{texts}");
+    for value in ["older-value", "planted-value"] {
+        assert!(!texts.contains(value), "{value}: {texts}");
+    }
+    let mut files: Vec<String> = kept.map(|file| format!("./{file}")).into();
+    files.extend(
+        [
+            "src/add.mjs",
+            "src/twice.mjs",
+            "system-map.json",
+            "tests/twice.test.mjs",
+        ]
+        .map(|file| format!("./{file}")),
+    );
+    files.sort();
+    assert_eq!(read("files").lines().collect::<Vec<_>>(), files);
+    for file in secret {
+        assert!(
+            read("copy.log").contains(&format!("\n{file}: a secret-named file\n")),
+            "{file}"
+        );
+    }
+
+    bench.laws.open_pr(&bench.project, &id).unwrap();
+    let pushed = format!("back-a-law/{LAW}-{id}");
+    assert_eq!(
+        git(
+            &root.join("origin.git"),
+            &["diff", "--name-only", "main", &pushed]
+        ),
+        "system-map.json\ntests/add.test.mjs"
+    );
+}
+
+/// Commits a package whose install scripts its `.npmrc` blocks, that file as a `link` or not, and sets the project's `setup`.
+fn commit_npmrc(bench: &Bench, link: bool, setup: &str) {
+    let root = bench.dir.path().canonicalize().unwrap();
+    let seed = root.join("seed");
+    fs::create_dir_all(seed.join("sub")).unwrap();
+    let npmrc = "ignore-scripts=true\n@corp:registry=https://registry.corp.invalid/\n//registry.corp.invalid/:_password=planted-value\n";
+    if link {
+        std::os::unix::fs::symlink("sub/.npmrc", seed.join(".npmrc")).unwrap();
+    } else {
+        fs::write(seed.join(".npmrc"), npmrc).unwrap();
+    }
+    fs::write(seed.join("sub/.npmrc"), "; planted-value in sub\n").unwrap();
+    let package = r#"{ "name": "app", "version": "1.0.0", "scripts": { "preinstall": "touch ../script-ran", "postinstall": "touch ../script-ran" } }"#;
+    fs::write(seed.join("package.json"), package).unwrap();
+    let lock = r#"{ "name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": true, "packages": { "": { "name": "app", "version": "1.0.0", "hasInstallScript": true } } }"#;
+    fs::write(seed.join("package-lock.json"), lock).unwrap();
+    git(&seed, &["add", "-Af"]);
+    git(&seed, &["commit", "-q", "-m", "An installer's settings"]);
+    git(&seed, &["push", "-q", "origin", "main"]);
+    git(&bench.repo, &["fetch", "-q"]);
+    let settings = root.join("data/settings.json");
+    let mut held: serde_json::Value =
+        serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+    held["setup"] = serde_json::json!({ &bench.project: setup });
+    fs::write(&settings, held.to_string()).unwrap();
+}
+
+/// The project's `.npmrc` blocks install scripts and names a registry. Its `setup` runs outside the sandbox, so it must read
+/// them; the agent must not. When either can't be kept, the run ends before its agent starts.
+#[test]
+fn a_setup_runs_with_the_projects_npmrc_and_the_agent_without_it() {
+    const NPM: &str = "npm ci --offline --no-audit --no-fund && npm config get ignore-scripts --workspaces=false > ../ignore && npm config get @corp:registry --workspaces=false > ../registry && cat sub/.npmrc > ../sub";
+    let rows: [(&str, &str, bool, Result<(), &str>); 9] = [
+        ("npm", NPM, false, Ok(())),
+        (
+            "a setup that asks git",
+            "git status > ../said && git diff >> ../said",
+            false,
+            Ok(()),
+        ),
+        ("a setup that deletes it", "rm .npmrc", false, Ok(())),
+        (
+            "a setup that fails",
+            "cat sub/.npmrc > ../sub; exit 3",
+            false,
+            Err("setup command failed"),
+        ),
+        ("a setup that stages all", "git add -A", false, Ok(())),
+        (
+            "a setup that stores it",
+            "git hash-object -w .npmrc",
+            false,
+            Err("its setup put .npmrc in the clone's git data"),
+        ),
+        (
+            "a setup that puts another folder in place of the run's",
+            "mkdir -p ../other/sub && echo mine > ../other/.npmrc && echo mine > ../other/sub/.npmrc && cd .. && mv work work-moved && ln -s other work",
+            false,
+            Err("the run's folder is another one now"),
+        ),
+        (
+            "a setup that moves its folder out",
+            "mv sub ../moved && ln -s ../moved sub",
+            false,
+            Err("sub/.npmrc is no more in the run's folder"),
+        ),
+        (
+            "a link",
+            "touch ../setup-ran",
+            true,
+            Err("the project's .npmrc is a link"),
+        ),
+    ];
+    for (name, setup, link, ended) in rows {
+        let look = "touch ../agent-ran
+find . -name .npmrc > ../left
+git status --porcelain > ../status
+git cat-file --batch-all-objects --batch > ../texts
+";
+        let bench = bench(&format!("set -e\n{look}{TEST}{PLANT}{DONE}"));
+        commit_npmrc(&bench, link, setup);
+
+        let id = bench.start();
+        let run = bench.work(&id).parent().unwrap().to_path_buf();
+        let read = |file: &str| fs::read_to_string(run.join(file)).ok();
+        let Err(why) = ended else {
+            let patch = bench.settled(&id);
+            assert_eq!(patch.state, PatchState::Proven, "{name}: {patch:?}");
+            assert_eq!(read("left").as_deref(), Some(""), "{name}");
+            assert_eq!(read("status").as_deref(), Some(""), "{name}");
+            let texts = fs::read(run.join("texts")).unwrap();
+            let texts = String::from_utf8_lossy(&texts);
+            assert!(!texts.contains("planted-value"), "{name}: {texts}");
+            if setup == NPM {
+                assert_eq!(read("ignore").as_deref(), Some("true\n"), "{name}");
+                let registry = Some("https://registry.corp.invalid/\n");
+                assert_eq!(read("registry").as_deref(), registry, "{name}");
+                assert_eq!(read("sub").as_deref(), Some("; planted-value in sub\n"));
+                assert_eq!(read("script-ran"), None, "{name}: a blocked script ran");
+            }
+            continue;
+        };
+        let line = bench.ended(&id);
+        assert!(line.contains(why), "{name}: {line}");
+        assert_eq!(read("agent-ran"), None, "{name}");
+        assert_eq!(read("setup-ran"), None, "{name}");
+        if let Some(others) = read("other/.npmrc") {
+            assert_eq!(others, "mine\n", "{name}");
+            assert_eq!(
+                read("other/sub/.npmrc").as_deref(),
+                Some("mine\n"),
+                "{name}"
+            );
+        } else {
+            assert!(!run.join("work/.npmrc").exists(), "{name}");
+        }
+    }
+}
+
 impl Bench {
     /// Whether the sandbox was ever started.
     fn srt_started(&self) -> bool {
@@ -422,6 +665,23 @@ fn the_proofs_sandbox_denies_writes_to_the_shared_temp_folder() {
         settings["filesystem"]["denyWrite"],
         serde_json::json!(shared)
     );
+}
+
+#[test]
+fn the_proofs_sandbox_may_not_read_any_checkout_of_the_project() {
+    let bench = bench(&format!("set -e\n{TEST}{PLANT}{DONE}"));
+    git(
+        &bench.repo,
+        &["worktree", "add", "-q", "--detach", "../linked"],
+    );
+    let id = bench.start();
+    assert_eq!(bench.settled(&id).state, PatchState::Proven);
+    let settings = fs::read(bench.dir.path().join("srt.settings.json")).unwrap();
+    let settings: serde_json::Value = serde_json::from_slice(&settings).unwrap();
+    let denied = settings["filesystem"]["denyRead"].as_array().unwrap();
+    for checkout in [bench.repo.clone(), bench.repo.with_file_name("linked")] {
+        assert!(denied.contains(&serde_json::json!(checkout)), "{denied:?}");
+    }
 }
 
 /// The sandbox fails closed (#548): its deny list names folders of the home folder, so with none known no proof runs.
@@ -542,6 +802,137 @@ fn discard_deletes_the_patch() {
     assert!(bench.laws.discard(&bench.project, "../settings").is_err());
 }
 
+/// A partial clone fetches the files it lacks from its remote, which a clone of it does only when told to.
+#[test]
+fn a_run_on_a_partial_clone_starts_and_one_whose_files_do_not_come_says_why() {
+    type Break = fn(&Path, &str);
+    let leave: Break = |_, _| {};
+    // A partial clone's hash; none for a whole clone.
+    let sha1 = Some("sha1");
+    let rows: [(&str, Option<&str>, Break, Option<&str>); 5] = [
+        ("partial", sha1, leave, None),
+        ("partial, with SHA-256", Some("sha256"), leave, None),
+        (
+            "partial, with no remote",
+            sha1,
+            |origin, _| fs::rename(origin, origin.with_file_name("moved.git")).unwrap(),
+            Some("could not be fetched from its remote: '"),
+        ),
+        (
+            "partial, with an object its remote lost",
+            sha1,
+            |origin, id| fs::remove_file(object(origin, id)).unwrap(),
+            Some("its remote no longer has an object it lacks: "),
+        ),
+        (
+            "whole, with an object lost",
+            None,
+            |origin, id| fs::remove_file(object(&origin.with_file_name("repo/.git"), id)).unwrap(),
+            Some("unable to read "),
+        ),
+    ];
+    for (name, hash, breaks, refused) in rows {
+        let look = "git cat-file --batch-all-objects --batch-check > ../objects
+cat src/new.mjs > ../new
+";
+        let bench = bench(&format!("set -e\n{look}{TEST}{PLANT}{DONE}"));
+        let root = bench.dir.path().canonicalize().unwrap();
+        let (origin, seed) = (root.join("origin.git"), root.join("seed"));
+        let asked = root.join("prompts");
+        if let Some(hash) = hash {
+            partial_clone(&root, hash);
+            let pack = format!(
+                "echo \"$GIT_TERMINAL_PROMPT\" >> '{}'; git-upload-pack",
+                asked.display()
+            );
+            git(&bench.repo, &["config", "remote.origin.uploadpack", &pack]);
+        }
+        let mut lacked = Vec::new();
+        for text in ["one", "two"] {
+            fs::write(seed.join("src/new.mjs"), format!("// {name}: {text}\n")).unwrap();
+            git(&seed, &["add", "-A"]);
+            git(&seed, &["commit", "-q", "-m", text]);
+            lacked.push(git(&seed, &["rev-parse", "HEAD:src/new.mjs"]));
+        }
+        git(&seed, &["push", "-q", "origin", "main"]);
+        git(&bench.repo, &["fetch", "-q"]);
+        fs::write(root.join("draft.txt"), "never committed\n").unwrap();
+        let draft = root.join("draft.txt");
+        let saved = git(&bench.repo, &["hash-object", "-w", draft.to_str().unwrap()]);
+        let turn = ["update-ref", "refs/plotkeeper/turns/1", &saved];
+        git(&bench.repo, &turn);
+        breaks(&origin, &lacked[1]);
+        // The fetches above are the test's own.
+        fs::write(&asked, "").unwrap();
+
+        let started = bench.laws.start(&bench.project, LAW).unwrap();
+        let Some(why) = refused else {
+            let Started::Run { id } = started else {
+                panic!("{name}: {started:?}");
+            };
+            let patch = bench.settled(&id);
+            assert_eq!(patch.state, PatchState::Proven, "{name}: {patch:?}");
+            let run = bench.work(&id).parent().unwrap().to_path_buf();
+            let read = |file: &str| fs::read_to_string(run.join(file)).unwrap();
+            assert_eq!(read("new"), format!("// {name}: two\n"));
+            assert!(read("objects").contains(&lacked[1]), "{name}");
+            // Neither the file's older text or the checkout's commit, which were not asked for, nor a saved diff's text.
+            for other in [
+                &lacked[0],
+                &git(&bench.repo, &["rev-parse", "HEAD"]),
+                &saved,
+            ] {
+                assert!(!read("objects").contains(other), "{name}: {other}");
+            }
+            let asked = fs::read_to_string(asked).unwrap();
+            assert!(!asked.is_empty(), "{name}");
+            assert!(asked.lines().all(|prompt| prompt == "0"), "{asked}");
+            continue;
+        };
+        let Started::Refused { line, .. } = started else {
+            panic!("{name}: {started:?}");
+        };
+        assert!(line.starts_with("the clone failed: "), "{name}: {line}");
+        assert!(line.contains(why), "{name}: {line}");
+        assert_eq!(
+            line.contains("partial clone"),
+            hash.is_some(),
+            "{name}: {line}"
+        );
+        assert_eq!(
+            fs::read_dir(root.join("runs")).unwrap().count(),
+            0,
+            "{name}"
+        );
+    }
+}
+
+/// Makes `origin.git` and `seed` in `root` again, with `hash` for their objects, and `repo` a partial clone.
+fn partial_clone(root: &Path, hash: &str) {
+    let (origin, seed) = (root.join("origin.git"), root.join("seed"));
+    let format = format!("--object-format={hash}");
+    for old in [&origin, &seed.join(".git"), &root.join("repo")] {
+        fs::remove_dir_all(old).unwrap();
+    }
+    git(
+        root,
+        &["init", "-q", "--bare", "-b", "main", &format, "origin.git"],
+    );
+    git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+    git(&seed, &["init", "-q", "-b", "main", &format]);
+    git(&seed, &["remote", "add", "origin", "../origin.git"]);
+    git(&seed, &["add", "-A"]);
+    git(&seed, &["commit", "-q", "-m", "First"]);
+    git(&seed, &["push", "-q", "origin", "main"]);
+    let url = format!("file://{}", origin.display());
+    git(root, &["clone", "-q", "--filter=blob:none", &url, "repo"]);
+}
+
+/// The file that holds the object `id`, one in no pack, in the Git folder `git`.
+fn object(git: &Path, id: &str) -> PathBuf {
+    git.join("objects").join(&id[..2]).join(&id[2..])
+}
+
 #[test]
 fn without_srt_back_a_law_copies_the_runs_prompt_instead() {
     let bench = bench(DONE);
@@ -555,6 +946,67 @@ fn without_srt_back_a_law_copies_the_runs_prompt_instead() {
     assert!(
         prompt.contains("@law: adds") && prompt.contains("add sums its two numbers."),
         "{prompt}"
+    );
+    assert!(bench.runner.runs(&bench.project).runs.is_empty());
+}
+
+#[test]
+fn a_run_queued_before_the_check_shows_why_it_did_not_start_and_a_new_press_works() {
+    let bench = bench(&format!("set -e\n{TEST}{PLANT}{DONE}"));
+    let runs = bench.dir.path().canonicalize().unwrap().join("runs");
+    studio_test_support::pause_runs(&runs);
+    bench.runner.pick_up();
+    let id = bench.start();
+    assert_eq!(studio_test_support::queue_before_the_check(&runs), 1);
+    bench.runner.pick_up();
+    assert_eq!(
+        bench.rejected(&id),
+        "Not started: asked for before the update. Press again."
+    );
+    assert!(bench.runner.runs(&bench.project).runs.is_empty());
+    bench.runner.resume();
+    let again = bench.start();
+    assert_eq!(bench.settled(&again).state, PatchState::Proven);
+}
+
+#[test]
+fn a_law_whose_text_holds_a_secret_reaches_the_run_without_it() {
+    let token = studio_test_support::made_up_token();
+    let new = NewLaw {
+        text: format!("add never prints {token}."),
+        ..confirmed()
+    };
+    let clean = "add never prints [secret removed].";
+    let bench = bench(&format!("set -e\n{}{PLANT}{DONE}", new_law_test(clean)));
+    let started = bench.laws.start_new(&bench.project, &new, None).unwrap();
+    let Started::Run { id } = started else {
+        panic!("refused: {started:?}");
+    };
+    let patch = bench.settled(&id);
+    assert_eq!(patch.state, PatchState::Proven, "{patch:?}");
+    assert_eq!(patch.text.as_deref(), Some(clean));
+    let run = &bench.runner.runs(&bench.project).runs[0];
+    assert_eq!(run.removed[0].kind, "GitHub token");
+    for folder in ["runs", "data"] {
+        let folder = bench.dir.path().join(folder);
+        assert_eq!(
+            studio_test_support::holding(&folder, &token),
+            Vec::<PathBuf>::new()
+        );
+    }
+}
+
+#[test]
+fn a_prompt_the_check_fails_on_starts_no_run_and_is_not_offered_to_copy() {
+    studio_understanding::fail_check_on("law-unchecked", studio_understanding::Fault::Panic);
+    let bench = bench_on(&MAP.replace("add sums", "law-unchecked: add sums"), DONE);
+    let started = bench.laws.start(&bench.project, LAW).unwrap();
+    assert_eq!(
+        started,
+        Started::Refused {
+            line: "Not sent: the secret check failed".into(),
+            prompt: String::new(),
+        }
     );
     assert!(bench.runner.runs(&bench.project).runs.is_empty());
 }
@@ -964,7 +1416,7 @@ struct Writer {
 }
 
 impl BriefWriter for Writer {
-    fn write(&self, _model: &str, prompt: &str) -> Result<BriefReply, String> {
+    fn write(&self, _model: &str, prompt: &str) -> Result<BriefReply, CallError> {
         self.asked.lock().unwrap().push(prompt.into());
         Ok(BriefReply {
             text: self.reply.clone(),
@@ -992,6 +1444,38 @@ fn guarded_brief() -> StoredBrief {
         }),
         ..StoredBrief::default()
     }
+}
+
+/// The draft goes to `claude` as every PR brief does, so its request passes the same check, and a check that fails is the press's error.
+#[test]
+fn a_drafts_request_passes_the_secret_check() {
+    let key = &format!("ghp_{}", "a1B2c3D4e5".repeat(4))[..40];
+    let dir = tempfile::tempdir().unwrap();
+    let behaviour = Behaviour {
+        stdout: r#"{"on": "adder", "id": "adds-whole", "text": "add keeps integers."}"#.into(),
+        record: true,
+        ..Behaviour::default()
+    };
+    let claude = fake(dir.path(), "claude", &behaviour);
+    let writer = ClaudeWriter::new(claude.clone(), dir.path().into());
+    let draft = |text: &str| {
+        let mut brief = guarded_brief();
+        brief.brief.chapters[0].steps[0].b = text.into();
+        back_a_law::draft(&writer, "opus", MAP, &brief)
+    };
+    draft(key).unwrap();
+    let call = calls(&claude).remove(0);
+    let sent = format!("{}\n{}", call.args.join("\n"), call.stdin);
+    assert!(sent.contains("[secret removed]"), "{sent}");
+    assert!(!sent.contains(key), "{sent}");
+
+    let marker = "a-step-the-check-stops-on";
+    fail_check_on(marker, Fault::Error);
+    assert_eq!(
+        draft(marker).unwrap_err(),
+        "Not sent: the secret check failed"
+    );
+    assert_eq!(calls(&claude).len(), 1);
 }
 
 #[test]

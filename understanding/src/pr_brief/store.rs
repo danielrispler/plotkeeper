@@ -1,6 +1,7 @@
 //! Keeping briefs and records.
 
 use super::{Brief, BudgetRecord, CallUsage, Guard, LinkEvidence, PartialFacts, Shape};
+use crate::Removed;
 use serde::{Deserialize, Serialize};
 use std::{
     io::Write,
@@ -45,6 +46,9 @@ pub struct StoredBrief {
     /// changed". False in every brief the writer wrote, and in one stored before it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub short: bool,
+    /// What the write's calls lost to the secret check.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<Removed>,
 }
 
 /// A problem the head has against the base map and the changed Ratify items that clear it.
@@ -104,6 +108,9 @@ pub struct BriefRecord {
     /// The writer's call, the claim check's and the retry's, in that order, each when it was made.
     #[serde(default)]
     pub calls: Vec<CallUsage>,
+    /// What the write's facts and calls lost to the secret check so far, for the brief it stores.
+    #[serde(skip)]
+    pub removed: Vec<Removed>,
 }
 
 impl BriefRecord {
