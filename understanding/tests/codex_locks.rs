@@ -19,7 +19,7 @@ use studio_understanding::{
 
 const OK: &str = r#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
 const CANNOT: &str = "can't confirm that its tools are off, so nothing was sent. Update Codex, or pick another program.";
-const USED: &str = "Codex used a tool that should be off, so its reply was thrown away. It gets nothing more until Test passes in Settings.";
+const USED: &str = "Codex used a tool that should be off, so its reply was thrown away. It gets nothing more until Test passes in Settings or plotkeeper restarts.";
 
 const VERSION: &[&str] = &["--version"];
 const HELP: &[&str] = &["exec", "--help"];

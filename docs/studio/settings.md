@@ -43,7 +43,7 @@ No question calls a model. Each may take 10 seconds, and then it is ended with w
 
 What is left runs in Codex's read-only sandbox, which refuses its patches (a refusal can still tell it whether a line it guessed is in a file), without your Codex config, so without your MCP servers, and without your Codex rules (`--ignore-rules`).
 
-Then each reply is read for tools. A command, a web search, a file change, a subagent, or any item plotkeeper does not know throws the reply away, says "Codex used a tool that should be off, so its reply was thrown away. It gets nothing more until Test passes in Settings.", and stops every call to Codex until Test passes or plotkeeper restarts. Three pass, by their exact names: the two calls that list Codex's own resources (`list_mcp_resources` and `list_mcp_resource_templates` of the server `codex`), and `exec`, whose script does not run.
+Then each reply is read for tools. A command, a web search, a file change, a subagent, or any item plotkeeper does not know throws the reply away, says "Codex used a tool that should be off, so its reply was thrown away. It gets nothing more until Test passes in Settings or plotkeeper restarts.", and stops every call to Codex until Test passes or plotkeeper restarts. Three pass, by their exact names: the two calls that list Codex's own resources (`list_mcp_resources` and `list_mcp_resource_templates` of the server `codex`), and `exec`, whose script does not run.
 
 On Codex 0.180.0 the deprecated keys all still work, and `browser_use`, `computer_use`, `plugins` and `unified_exec` are on by default but give `codex exec` no tool once the shell and the apps are off, so they are left alone.
 

@@ -5288,32 +5288,45 @@ fn a_new_pr_is_written_ahead_and_at_an_open_only_by_a_writer_the_projects_yes_na
 #[test]
 fn an_automatic_write_that_waits_when_another_writer_is_picked_never_starts() {
     use WriterKind::{Claude, Codex};
-    // (what starts it, a press that meets it before Codex is picked, and one after, each naming who writes then)
-    for (start, before, after) in [
-        ("lookup", false, false),
-        ("open", false, false),
-        ("press", false, false),
-        ("lookup", true, false),
-        ("open", true, false),
-        ("lookup", false, true),
-        ("open", false, true),
+    // (what starts it, whether it is the "Since you read" story of a push after a full read, a press that meets it before Codex is
+    // picked, and one after, each naming who writes then)
+    for (start, since, before, after) in [
+        ("lookup", false, false, false),
+        ("open", false, false, false),
+        ("press", false, false, false),
+        ("lookup", false, true, false),
+        ("open", false, true, false),
+        ("lookup", false, false, true),
+        ("open", false, false, true),
+        ("lookup", true, false, false),
+        ("open", true, false, false),
     ] {
         let (press, pressed) = (start == "press", start == "press" || before || after);
-        let case = format!("{start}, pressed before {before}, after {after}");
+        let case = format!("{start}, since {since}, pressed before {before}, after {after}");
         let start = case.as_str();
         let mut prs = OpenPrs::new(Some(ON));
-        prs.push(1);
+        let mut head = prs.push(1);
+        if since {
+            prs.look();
+            prs.read(1, &head);
+            head = prs.push(1);
+            // The first lookup of the push only marks the brief stale.
+            prs.look();
+        }
         prs.list();
+        let (asked, told) = (prs.asked(1), prs.calls());
         // The write is held where it asks `gh`, before the writer.
         prs.hold_gh(true);
         let looking = if start.starts_with("lookup") {
             let (seq, ready) = prs.app.prs.ready_seq(&prs.repo.path);
             lookup_later(&prs.app, &prs.repo.path, ready, seq)
         } else {
-            assert_eq!(prs.ask(1, Some(press))["writing"], true, "{start}");
+            let args = serde_json::json!({ "number": 1, "full": !since, "press": press });
+            let reply = prs.save("pr_brief", args).unwrap();
+            assert_eq!(reply["writing"], true, "{start}");
             vec![]
         };
-        prs.until(|| prs.asked(1) > 0);
+        prs.until(|| prs.asked(1) > asked);
         if before {
             assert_eq!(prs.press(1, Claude)["writing"], true, "{start}");
         }
@@ -5325,14 +5338,19 @@ fn an_automatic_write_that_waits_when_another_writer_is_picked_never_starts() {
         for thread in looking {
             thread.join().unwrap();
         }
+        let written = || prs.store().get(1, &head).is_some();
         if pressed {
-            prs.until(|| prs.written() == [1]);
+            prs.until(written);
         }
         prs.settle(1);
-        let written: &[u64] = if pressed { &[1] } else { &[] };
-        assert_eq!(prs.written(), written, "{start}");
         let calls = prs.calls();
-        assert_eq!(calls > 0, pressed, "{start}");
+        assert_eq!(calls > told, pressed, "{start}");
+        // The brief's own record says which writer the press ended on.
+        let named = if after { Codex } else { Claude };
+        let by = prs.store().get(1, &head).map(|brief| brief.model);
+        let want = pressed.then(|| named.brief_models()[0].model.to_string());
+        assert_eq!(by, want, "{start}");
+        assert!(prs.store().since(1, &head).is_none(), "{start}");
         assert!(prs.tray(1).is_none_or(|info| !info.failed), "{start}");
         // Under Codex, and back under Claude Code, a new PR waits, and the project is asked.
         for (number, writer) in [(2, Codex), (3, Claude)] {

@@ -14,7 +14,7 @@
 // Map changes' Ratify and a decision's press play the Ratify step alone (#963) from the stored brief, writing nothing; when the brief closes
 // the panel reads the PR again, so what was ratified shows.
 
-import { briefWriters, insteadNodes, namedProviders, namedWriter, onBriefWriters } from "./brief-writer.js";
+import { briefWriters, insteadNodes, namedProviders, namedWriter, onBriefWriters, refresh } from "./brief-writer.js";
 import { AGAIN, checksLine, goesLine } from "./brief-writer-model.js";
 import { canWrite } from "./brief-writer-model.js";
 import { availability, code, failure, held, hint, invoke, isUnavailable, keyed, listen, messageOf, patch, pressable, statusLine, text } from "./dom.js";
@@ -132,6 +132,7 @@ async function answer(at: Shown, on: boolean) {
   } catch (e) {
     failure("set_pr_briefs_auto")(e);
     pressed.unsaved = `Your answer could not be saved: ${messageOf(e)}`;
+    void refresh();
   }
   saving.delete(project);
   if (text === null) return draw();

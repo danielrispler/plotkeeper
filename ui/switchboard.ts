@@ -34,8 +34,8 @@ export type SwitchboardHooks = {
   saved: (settings: string) => void;
 };
 
-/** Who writes PR explanations (`brief-writer.ts`, which this module cannot import: the settings read it first), each change of it, and everyone a yes names. */
-export type Explainers = { who: () => BriefWriters | null; onWho: (run: () => void) => void; named: () => WriterKind[] };
+/** Who writes PR explanations (`brief-writer.ts`, which this module cannot import: the settings read it first), each change of it, everyone a yes names, and a new reading of them. */
+export type Explainers = { who: () => BriefWriters | null; onWho: (run: () => void) => void; named: () => WriterKind[]; refresh: () => Promise<void> };
 
 /** The section: the "Open files in" select, and the status-line snippet with Copy. */
 export function switchboardSection(hooks: SwitchboardHooks & Explainers): HTMLElement {
@@ -185,6 +185,7 @@ function autoBriefsField(hooks: SwitchboardHooks & Explainers): HTMLElement {
       .catch((e: unknown) => {
         failure("set_pr_briefs_auto")(e);
         failed = { over: hooks.answer()?.project ?? null, words: `Not saved for ${name}: ${messageOf(e)}` };
+        void hooks.refresh();
       })
       .finally(() => {
         saving.delete(project);

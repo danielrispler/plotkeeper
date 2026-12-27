@@ -938,6 +938,28 @@ test("after another writer was picked the panel says why it asks again, names ev
   await pick("claude", both);
 });
 
+test("a yes refused because others get the code by now leaves its reason, shows who they are, and the next yes names them", async () => {
+  const { startBriefWriter } = await import("../../dist/brief-writer.js");
+  writers = writtenBy("codex", undefined, "claude");
+  startBriefWriter();
+  await later();
+  const { server, box, press, sent } = await askPage("/refused-yes");
+  assert.match(box().textContent, /Claude Code also gets a read-only copy/);
+  // Claude Code is removed while the page is open: no settings change tells the page.
+  writers = writtenBy("codex", ["codex"]);
+  server.refuses = "set_pr_briefs_auto";
+  await press(AUTO);
+  await later();
+  assert.equal(box().querySelector(".status-error")?.textContent, "Your answer could not be saved: the settings changed on disk");
+  assert.doesNotMatch(box().querySelector(".pr-ask").textContent, /Claude Code/);
+  server.refuses = null;
+  await press(AUTO);
+  assert.deepEqual(sent().slice(0, 2), [saved("/refused-yes", true, null, ["codex", "claude"]), saved("/refused-yes", true, null, ["codex"])]);
+  writers = writtenBy("claude");
+  startBriefWriter();
+  await later();
+});
+
 test("with only Codex installed the panel offers it, says that OpenAI gets the code, and a press picks it and explains nothing", async () => {
   writers = writtenBy("claude", ["codex"]);
   (await import("../../dist/brief-writer.js")).startBriefWriter();

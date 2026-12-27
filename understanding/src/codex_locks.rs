@@ -191,7 +191,7 @@ fn cannot(version: &str) -> WriterError {
 /// Why a reply is thrown away, and why the calls after it are not made.
 pub(crate) fn used_a_tool() -> WriterError {
     locks_failed(
-        "Codex used a tool that should be off, so its reply was thrown away. It gets nothing more until Test passes in Settings.",
+        "Codex used a tool that should be off, so its reply was thrown away. It gets nothing more until Test passes in Settings or plotkeeper restarts.",
     )
 }
 
