@@ -43,6 +43,18 @@ fn read_paths(mut event: Event) -> Event {
     event
 }
 
+/// Whether conversation `id` is a subagent of the session of `root`, its root: once that one is in memory, unless `id` has a
+/// row of its own (#1786).
+fn joins(
+    sessions: &HashMap<String, Session>,
+    rows: &HashMap<String, String>,
+    id: &str,
+    root: &str,
+) -> bool {
+    let root = rows.get(root).map_or(root, String::as_str);
+    !sessions.contains_key(id) && sessions.contains_key(root)
+}
+
 impl Studio {
     /// Takes one live event log line that the shell took no fingerprint for, and returns what the
     /// shell must do.
@@ -86,9 +98,38 @@ impl Studio {
         let mut outputs = Vec::new();
         for mut event in events {
             event.line = at.clone();
+            let own = event.agent_id.is_none().then(|| event.session_id.clone());
             outputs.extend(self.take_event(event, &mut changes, replay));
+            if let Some(id) = own {
+                self.join_workers(&id);
+            }
         }
         outputs
+    }
+
+    /// Makes each session that works for session `root`, whose line came just now, a subagent of it (#1786).
+    fn join_workers(&mut self, root: &str) {
+        let mut workers: Vec<(u64, String)> = (self.agy.conversations.iter())
+            .filter(|(_, conversation)| conversation.root.as_deref() == Some(root))
+            .filter_map(|(id, _)| Some((self.sessions.get(id)?.agent.started_at, id.clone())))
+            .collect();
+        workers.sort();
+        for (_, id) in workers {
+            if !self.sessions.contains_key(root) {
+                return;
+            }
+            let Some(worker) = self.sessions.remove(&id) else {
+                continue;
+            };
+            if let Some(session) = self.sessions.get_mut(root) {
+                session.take_in(worker, |call| agy::own_call(&id, call), &self.roots);
+            }
+            if self.selected.as_ref() == Some(&id) {
+                self.selected = Some(root.into());
+                self.viewed = Some(id.clone());
+            }
+            self.rows.insert(id, root.into());
+        }
     }
 
     /// The events of one log line, read by the agent its hook entry named (#355): Claude's, agy's,
@@ -98,7 +139,10 @@ impl Studio {
         let events = match claude::parse(line) {
             Ok(event) => vec![event],
             Err(_) => match Named::of(line) {
-                Named::Agy => self.agy.events(line).unwrap_or_default(),
+                Named::Agy => {
+                    let joins = |id: &str, root: &str| joins(&self.sessions, &self.rows, id, root);
+                    self.agy.events(line, joins).unwrap_or_default()
+                }
                 Named::Parsed(parse, at) => match parse(line) {
                     Ok(event) => vec![event],
                     Err(_) => {
@@ -120,7 +164,10 @@ impl Studio {
         match claude::parse(line) {
             Ok(event) => Some(event),
             Err(_) => match Named::of(line) {
-                Named::Agy => self.agy.peek(line),
+                Named::Agy => {
+                    let joins = |id: &str, root: &str| joins(&self.sessions, &self.rows, id, root);
+                    self.agy.peek(line, joins)
+                }
                 Named::Parsed(parse, _) => parse(line).ok(),
                 Named::Other(_) => None,
             },

@@ -1087,3 +1087,28 @@ fn the_saved_state_of_format_19_with_a_file_whose_contents_are_not_kept_loads() 
     let row = &store.summaries()[0].request.facts.files[0].file;
     assert!(!row.not_kept, "{row:?}");
 }
+
+// @law: old-stored-files-load
+#[test]
+fn the_saved_state_of_format_19_with_an_agy_worker_loads() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stored/state-v19-6/studio-state.json");
+    let mut studio = Studio::default();
+
+    let at = studio.resume(&fs::read(sample).unwrap(), |file| {
+        (file == "2026-12-26.jsonl").then_some(u64::MAX)
+    });
+
+    assert!(at.is_some(), "the sample is taken");
+    assert_eq!(studio.ids_in_memory("sess-10"), ["sess-10", "worker-10"]);
+    assert_eq!(
+        studio.session("sess-10").unwrap().agents[0].name,
+        "Reviewer"
+    );
+    // The other one's root was not seen yet, and it joins it at its first line.
+    assert_eq!(studio.session("worker-11").unwrap().agent.id, "worker-11");
+    let line = r#"{"conversationId":"sess-11","rootConversationId":"sess-11","hookEventName":"SessionStart",
+        "cwd":"/w/app","studio_agent":"agy","studio_received_ms":1798279320000}"#;
+    studio.replay(line);
+    assert_eq!(studio.session("worker-11").unwrap().agent.id, "sess-11");
+}

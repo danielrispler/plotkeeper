@@ -11,6 +11,8 @@ const GONE_2: &str = "9a7d3e21-0c4b-4e8f-b6a2-71d5c0e9f384";
 const OTHER: &str = "c3f0a8d2-6e17-4b59-9d4c-2a8e5f1b7c06";
 /// An agy conversation.
 const AGY: &str = "e1b7c2d4-93a5-4f08-8c6e-5d2f7a90b3c1";
+/// A worker of it.
+const WORKER: &str = "7f3e9d10-5b28-4c6a-b1d7-0e4a8c2f6b95";
 /// When it was deleted.
 const AT: u64 = 100_000;
 
@@ -66,6 +68,14 @@ fn agy(at: u64) -> String {
     .to_string()
 }
 
+/// agy's conversation `WORKER`, which works for `AGY` (#1786).
+fn agy_worker(at: u64) -> String {
+    let mut line: Value = serde_json::from_str(&agy(at)).unwrap();
+    line["conversationId"] = WORKER.into();
+    line["rootConversationId"] = AGY.into();
+    line.to_string()
+}
+
 fn erasure(ids: &[&str]) -> Erasure {
     Erasure {
         ids: ids.iter().map(|id| (*id).to_owned()).collect(),
@@ -88,13 +98,15 @@ fn an_erased_session_leaves_the_studio_as_if_it_had_never_been_there() {
     let never = kept(&Studio::replayed(turn(OTHER, "p1", 2_000)));
     let mut lines = whole_session();
     lines.extend(turn(OTHER, "p1", 2_000));
-    lines.push(agy(2_500));
+    lines.extend([agy(2_500), agy_worker(2_600)]);
     let mut studio = Studio::replayed(&lines);
     studio.select(GONE_2);
     studio.mark_unseen(GONE_2);
 
     studio.erase(&erasure(&[GONE, GONE_2]));
-    studio.erase(&erasure(&[AGY]));
+    let agys = studio.ids_in_memory(AGY);
+    assert_eq!(agys, [AGY, WORKER], "a worker's lines go with its session");
+    studio.erase(&erasure(&[AGY, WORKER]));
     assert_eq!(kept(&studio), never);
     assert!(studio.selection().is_none());
 
@@ -106,9 +118,9 @@ fn an_erased_session_leaves_the_studio_as_if_it_had_never_been_there() {
         json!({ "notification_type": "idle_prompt" }),
     );
     let own = erasure(&[GONE, GONE_2]).line().to_string();
-    for line in lines[..lines.len() - 3]
+    for line in lines[..lines.len() - 4]
         .iter()
-        .chain([&agy(AT), &late, &own])
+        .chain([&agy(AT), &agy_worker(AT), &late, &own])
     {
         if !line.contains(OTHER) {
             assert_eq!(studio.apply(line), []);
@@ -306,4 +318,42 @@ fn only_the_state_without_the_session_passes_as_it() {
     ] {
         assert!(!is_state_without(wrong, &state, &both), "{wrong:.60}");
     }
+}
+
+/// A worker with a row of its own, whose root was deleted, waits for it no more: no saved state names a deleted session.
+#[test]
+fn a_saved_states_worker_forgets_its_deleted_root() {
+    let saved = String::from_utf8(Studio::replayed([agy_worker(AT + 1)]).save()).unwrap();
+    assert!(saved.contains(AGY));
+    let left = state_without(&saved, &erasure(&[AGY])).unwrap().unwrap();
+    assert!(!left.contains(AGY));
+    assert!(
+        left.contains(&format!(r#""{WORKER}":{{"#)),
+        "the worker stays"
+    );
+    assert!(is_state_without(&left, &saved, &erasure(&[AGY])));
+
+    // Nor does the studio, so a resume of the deleted session does not take it in.
+    let mut studio = Studio::replayed([agy_worker(AT + 1)]);
+    studio.erase(&erasure(&[AGY]));
+    studio.apply(&agy(AT + 2));
+    assert_eq!(studio.ids_in_memory(AGY), [AGY]);
+    assert_eq!(studio.ids_in_memory(WORKER), [WORKER]);
+}
+
+/// A stored session whose worker became a session of its own meanwhile comes back without it, and leaves that one as it is.
+#[test]
+fn a_stored_session_comes_back_without_a_worker_that_is_a_session_of_its_own() {
+    let mut studio = Studio::replayed([agy(1_000), agy_worker(1_100)]);
+    let mut stored = studio.stored(AGY).unwrap();
+    studio.let_go(&[AGY.into()]);
+    studio.apply(&agy_worker(2_000));
+    stored.keep_aliases(&[AGY.into()]);
+    let text = serde_json::to_string(&stored).unwrap();
+    let conversations = text.split_once("subagent_conversations");
+    assert!(conversations.is_none(), "no part of it stays in the file");
+    studio.come_back(stored);
+
+    assert_eq!(studio.ids_in_memory(WORKER), [WORKER]);
+    assert_eq!(studio.ids_in_memory(AGY), [AGY]);
 }

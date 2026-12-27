@@ -11,12 +11,15 @@ pub struct StoredSession {
     /// `Session::pid_first_seen`, which the saved state leaves out.
     #[serde(default)]
     pid_first_seen: Option<u64>,
-    /// The ids each `/clear` gave it, beside its own.
+    /// The ids each `/clear` gave it, and those of its subagents that are agy conversations of their own, beside its own.
     #[serde(default)]
     aliases: Vec<String>,
     /// agy's own state of it, for a session of agy.
     #[serde(default)]
     conversation: Option<agy::Conversation>,
+    /// And of each of its subagents, by its id (#1786).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    subagent_conversations: BTreeMap<String, agy::Conversation>,
 }
 
 /// What an ended session out of memory tells the estimates of those that work on.
@@ -46,6 +49,7 @@ impl StoredSession {
     /// Drops each alias that is not in `ids`: it names another session now.
     pub fn keep_aliases(&mut self, ids: &[String]) {
         self.aliases.retain(|alias| ids.contains(alias));
+        (self.subagent_conversations).retain(|alias, _| ids.contains(alias));
     }
 }
 
@@ -81,7 +85,8 @@ impl Studio {
             .get(self.rows.get(id).map_or(id, String::as_str))
     }
 
-    /// The ids that name the session `id`, its own id, in memory: that one, then each a `/clear` gave it. None when it is not there.
+    /// The ids that name the session `id`, its own id, in memory: that one, then its aliases
+    /// (`StoredSession`). None when it is not there.
     pub fn ids_in_memory(&self, id: &str) -> Vec<String> {
         let mut ids: Vec<String> = (self.rows.iter())
             .filter(|(_, row)| *row == id)
@@ -177,16 +182,27 @@ impl Studio {
             turn.files_due = false;
         }
         session.transcript.handback = None;
+        let aliases = self.ids_in_memory(id).split_off(1);
+        let mut conversation = self.agy.conversations.get(id).cloned();
+        // Once it has a file of its own it stays a session of its own, though its root comes later.
+        if let Some(conversation) = &mut conversation {
+            conversation.root = None;
+        }
+        let subagents = aliases.iter().filter_map(|id| {
+            let conversation = self.agy.conversations.get(id)?;
+            Some((id.clone(), conversation.clone()))
+        });
         Some(StoredSession {
             pid_first_seen: session.pid_first_seen.take(),
+            subagent_conversations: subagents.collect(),
             session,
-            aliases: self.ids_in_memory(id).split_off(1),
-            conversation: self.agy.conversations.get(id).cloned(),
+            aliases,
+            conversation,
         })
     }
 
-    /// Takes the sessions `ids`, each its own id, out of memory with all the studio keeps of them. Returns their ids, the
-    /// ones a `/clear` gave included.
+    /// Takes the sessions `ids`, each its own id, out of memory with all the studio keeps of them. Returns their ids, their
+    /// aliases included.
     pub fn let_go(&mut self, ids: &[String]) -> Vec<String> {
         let mut gone = Vec::new();
         for id in ids {
@@ -198,6 +214,7 @@ impl Studio {
         self.rows.retain(|own, row| {
             let goes = ids.contains(row);
             if goes {
+                self.agy.conversations.remove(own);
                 gone.push(own.clone());
             }
             !goes
@@ -214,6 +231,7 @@ impl Studio {
             pid_first_seen,
             aliases,
             conversation,
+            subagent_conversations,
         } = stored;
         session.pid_first_seen = pid_first_seen;
         let id = session.agent.id.clone();
@@ -221,6 +239,7 @@ impl Studio {
         if let Some(conversation) = conversation {
             self.agy.conversations.insert(id.clone(), conversation);
         }
+        self.agy.conversations.extend(subagent_conversations);
         self.sessions.insert(id, session);
     }
 }

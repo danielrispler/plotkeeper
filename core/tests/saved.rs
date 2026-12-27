@@ -163,6 +163,18 @@ fn late() -> (String, Vec<String>) {
     ("a late result, built here".into(), lines.into())
 }
 
+/// An agy session with two workers, each a conversation of its own whose lines go to that session (#1786).
+fn workers() -> (String, Vec<String>) {
+    let lines = crate::agy::root_with_two_workers();
+    ("agy's workers, built here".into(), lines)
+}
+
+/// One whose worker's lines came first. It is no case of a session that left memory: a worker with a file stays alone.
+fn worker_first() -> (String, Vec<String>) {
+    let lines = crate::agy::worker_before_its_root();
+    ("agy's worker before its root, built here".into(), lines)
+}
+
 /// The planning session's saved state holds its round's block: resumed before the newer round, it needs Daniel since
 /// that round.
 /// A round's block, and Codex's question (#1435), which no call holds.
@@ -201,9 +213,16 @@ fn saved_state_holds_a_block_that_no_call_holds() {
 #[test]
 fn a_launch_with_saved_state_gives_what_a_full_replay_gives() {
     let mut run_again = false;
-    for (name, lines) in [resumed_pid(), planning(), cleared(), late()]
-        .into_iter()
-        .chain(fixtures())
+    for (name, lines) in [
+        resumed_pid(),
+        planning(),
+        cleared(),
+        late(),
+        workers(),
+        worker_first(),
+    ]
+    .into_iter()
+    .chain(fixtures())
     {
         let studio = replayed(&file(&lines));
         run_again |= (studio.sessions().iter())
@@ -536,7 +555,7 @@ fn stored_at(lines: &[String], at: usize) -> Studio {
 /// every agent: also by an id a `/clear` gave it, by a subagent's line, and with agy's own state of it.
 #[test]
 fn a_session_that_left_memory_and_came_back_is_the_one_that_never_left() {
-    for (name, lines) in [resumed_pid(), planning(), cleared(), late()]
+    for (name, lines) in [resumed_pid(), planning(), cleared(), late(), workers()]
         .into_iter()
         .chain(fixtures())
     {

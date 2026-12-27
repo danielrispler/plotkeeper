@@ -10,7 +10,7 @@ use std::{borrow::Cow, collections::BTreeSet, fmt};
 /// session that its agent resumed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Erasure {
-    /// Every id that named the session: its own and those a `/clear` gave it.
+    /// Every id that named the session: its own, those a `/clear` gave it and those of its agy subagents.
     pub ids: BTreeSet<String>,
     /// When it was deleted, in Unix milliseconds.
     pub at: u64,
@@ -65,6 +65,10 @@ impl Studio {
         // An id that a `/clear` gave names no other session either, should one still list it.
         self.rows
             .retain(|alias, row| !ids.contains(alias) || ids.contains(row));
+        // A worker that waits for it as its root waits for none, as in a saved state (`state_without`).
+        for conversation in self.agy.conversations.values_mut() {
+            conversation.root.take_if(|root| gone.contains(root));
+        }
         self.slot
             .take_if(|s| gone.contains(&s.session().agent.id) && !resumed(s.session()));
         self.stored_work
@@ -148,6 +152,17 @@ pub fn state_without(state: &str, erasure: &Erasure) -> Result<Option<String>, N
     let named = |id: &str| serde_json::from_str::<String>(id).is_ok_and(|id| gone(&id));
     let deselects = (members(body)?.iter()).any(|(key, id)| key == "selected" && named(id));
     let by_id = |id: &str, _: &str| Ok(if gone(id) { Edit::Cut } else { Edit::Keep });
+    // One that stays can wait for the session as its root (#1786), and then waits for none.
+    let conversation = |id: &str, conversation: &str| {
+        if gone(id) {
+            return Ok(Edit::Cut);
+        }
+        let waits = |key: &str, root: &str| {
+            let cut = key == "root" && named(root);
+            Ok(if cut { Edit::Cut } else { Edit::Keep })
+        };
+        Ok(edited(conversation, waits)?.map_or(Edit::Keep, Edit::To))
+    };
     let cut = edited(body, |key, value| {
         let inner = match key {
             "sessions" => edited(value, by_id)?,
@@ -158,7 +173,7 @@ pub fn state_without(state: &str, erasure: &Erasure) -> Result<Option<String>, N
             })?,
             "agy" => edited(value, |key, value| {
                 Ok(match key {
-                    "conversations" => edited(value, by_id)?.map_or(Edit::Keep, Edit::To),
+                    "conversations" => edited(value, conversation)?.map_or(Edit::Keep, Edit::To),
                     _ => Edit::Keep,
                 })
             })?,

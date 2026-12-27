@@ -3,11 +3,13 @@
 //! event names, tool names, record types and files stay here.
 //!
 //! Unlike Claude's, the adapter has state: a turn's origin is read from the transcript once, and
-//! hooks that arrive out of order are tolerated by remembering which steps ended. A subagent's
-//! payload names no parent, so each conversation is a session of its own.
+//! hooks that arrive out of order are tolerated by remembering which steps ended. A conversation
+//! that another started names that one's root in each payload (`rootConversationId`, since 1.5.22),
+//! and is a subagent of the root's session (#1786).
 
 use crate::event::{
-    Capabilities, Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat, one_line,
+    Capabilities, Event, Happened, Origin, Spawned, Start, Tool, ToolKind, TranscriptFormat,
+    one_line,
 };
 use crate::ledger::Bytes;
 use serde::{Deserialize, Serialize};
@@ -101,7 +103,7 @@ impl Hook {
     }
 }
 
-/// One conversation, a session.
+/// One conversation: a session, or a subagent of its root's session.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Conversation {
     transcript: String,
@@ -114,6 +116,10 @@ pub(crate) struct Conversation {
     done: BTreeSet<String>,
     /// The transcript lines checked for unknown records.
     scanned: usize,
+    /// The conversation it works for, as its first line said; `None` for one that works for none, from an agy below 1.5.22,
+    /// and in a state saved before the field, so `FORMAT` stays and a worker's row from before stays where it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) root: Option<String>,
 }
 
 /// The adapter's state, one per studio.
@@ -124,8 +130,13 @@ pub(crate) struct Adapter {
 }
 
 impl Adapter {
-    /// The events of hook line `line`, or `None` when it is no JSON.
-    pub(crate) fn events(&mut self, line: &str) -> Option<Vec<Event>> {
+    /// The events of hook line `line`, or `None` when it is no JSON. `joins` says whether conversation
+    /// `.0` is a subagent of session `.1`, its root, or still a session of its own.
+    pub(crate) fn events(
+        &mut self,
+        line: &str,
+        joins: impl Fn(&str, &str) -> bool,
+    ) -> Option<Vec<Event>> {
         let raw: Value = serde_json::from_str(line).ok()?;
         let at = raw["studio_received_ms"].as_u64().unwrap_or_default();
         let named = (raw["conversationId"].as_str()).zip(raw["hookEventName"].as_str());
@@ -136,7 +147,13 @@ impl Adapter {
             return Some(Vec::new());
         };
         let id = id.to_owned();
-        let conversation = self.conversations.entry(id.clone()).or_default();
+        let root = raw["rootConversationId"].as_str();
+        let conversation = (self.conversations.entry(id.clone())).or_insert_with(|| Conversation {
+            root: root
+                .filter(|root| !root.is_empty() && *root != id)
+                .map(Into::into),
+            ..Conversation::default()
+        });
         if let Some(text) = raw["transcriptPath"].as_str().filter(|t| !t.is_empty()) {
             conversation.transcript = text.into();
         }
@@ -186,6 +203,10 @@ impl Adapter {
                     event.happened.push(Happened::Reply(reply));
                 }
                 event.happened.push(Happened::TurnEnd);
+                // Nothing it started runs any more, a worker that was stopped and sent no `Stop` included.
+                if raw["fullyIdle"] == true {
+                    event.happened.push(Happened::BackgroundTasks(Vec::new()));
+                }
                 if raw["terminationReason"] == "ERROR" {
                     let error = raw["error"].as_str().unwrap_or_default();
                     event.happened.push(Happened::Failed(reason(error)));
@@ -198,12 +219,22 @@ impl Adapter {
         if late {
             event.happened.push(Happened::Late);
         }
+        let root = self.conversations[&id].root.as_ref();
+        if let Some(root) = root.filter(|root| joins(&id, root)) {
+            // One that waits for what it started itself goes on.
+            let ends = raw["fullyIdle"] != false || event.failed().is_some();
+            as_worker(&mut event, root, ends);
+        } else if raw["rootConversationId"].as_str() != Some(&id) {
+            // What it started names the same root, or none below 1.5.22, so it is no subagent of this one.
+            let spawned = |h: &Happened| matches!(h, Happened::SubagentSpawned(_));
+            event.happened.retain(|h| !spawned(h));
+        }
         Some(vec![event])
     }
 
     /// The main event of `line` with the adapter's state left as it is: only the conversation of
     /// the line is copied, so it costs the same however many sessions there are.
-    pub(crate) fn peek(&self, line: &str) -> Option<Event> {
+    pub(crate) fn peek(&self, line: &str, joins: impl Fn(&str, &str) -> bool) -> Option<Event> {
         let raw: Value = serde_json::from_str(line).ok()?;
         let id = raw["conversationId"].as_str()?;
         let mut scratch = Adapter::default();
@@ -212,7 +243,7 @@ impl Adapter {
                 .conversations
                 .insert(id.into(), conversation.clone());
         }
-        scratch.events(line)?.pop()
+        scratch.events(line, joins)?.pop()
     }
 
     pub(crate) fn drift(&mut self, at: u64, kind: DriftKind) {
@@ -283,6 +314,21 @@ impl Adapter {
             conversation.open.remove(&step);
             conversation.done.insert(step.clone());
             let failed = raw["error"].as_str().is_some_and(|e| !e.is_empty());
+            if tool.kind == ToolKind::Spawn
+                && let Some(child) = raw["result"].as_str().and_then(started)
+            {
+                let text = |key: &str| call["args"][key].as_str().map(str::to_owned);
+                event.happened.push(Happened::SubagentSpawned(Spawned {
+                    child,
+                    call: step.clone(),
+                    name: text("Role").filter(|role| !role.is_empty()),
+                    prompt: text("Prompt").unwrap_or_default(),
+                    agent_type: text("TypeName"),
+                    worktree: false,
+                    // It reports by a message, which wakes the one that started it.
+                    finished: false,
+                }));
+            }
             let code = raw["result"].as_str().and_then(exit_code);
             // An `error` with no failing code is of a command that was cancelled.
             if tool.kind == ToolKind::Command && (!failed || code.is_some_and(|code| code != 0)) {
@@ -369,6 +415,60 @@ impl Adapter {
         }
         conversation.scanned = lines.len();
     }
+}
+
+/// Makes `event`, of a conversation that works for `root`, one of the root's session by its subagent. Its turns, model and
+/// branch are not the session's, and its turn's end is its own when `ends`.
+fn as_worker(event: &mut Event, root: &str, ends: bool) {
+    let worker = std::mem::replace(&mut event.session_id, root.into());
+    let starts = event.has(|h| matches!(h, Happened::TurnStart { .. }));
+    // agy numbers a call by its step in its conversation, so another agent of the session can have the same.
+    let own = |call: String| own_call(&worker, &call);
+    event.happened = std::mem::take(&mut event.happened)
+        .into_iter()
+        .filter_map(|happened| {
+            Some(match happened {
+                Happened::ToolStart { tool, id } => Happened::ToolStart { tool, id: own(id) },
+                Happened::ToolEnd { tool, id, failed } => Happened::ToolEnd {
+                    tool,
+                    id: own(id),
+                    failed,
+                },
+                Happened::CallNotice { id, on } => Happened::CallNotice {
+                    id: id.map(own),
+                    on,
+                },
+                Happened::SubagentSpawned(spawned) => Happened::SubagentSpawned(Spawned {
+                    call: own(spawned.call),
+                    ..spawned
+                }),
+                Happened::TurnEnd if ends => Happened::SubagentEnd,
+                Happened::ExitedNonZero
+                | Happened::ExitCode(_)
+                | Happened::CodeUnknown
+                | Happened::Reply(_)
+                | Happened::Failed(_)
+                | Happened::Late => happened,
+                _ => return None,
+            })
+        })
+        .chain([Happened::WorksForSession { starts }])
+        .collect();
+    event.agent_id = Some(worker);
+    event.prompt_id = None;
+}
+
+/// The id in its session of call `call` of worker `worker`.
+pub(crate) fn own_call(worker: &str, call: &str) -> String {
+    format!("{worker}/{call}")
+}
+
+/// The conversation that the `result` of a spawn's call says it started: the `conversationId` of the JSON object in its text.
+fn started(result: &str) -> Option<String> {
+    let object = &result[result.find('{')?..];
+    let mut values = serde_json::Deserializer::from_str(object).into_iter::<Value>();
+    let object = values.next()?.ok()?;
+    object["conversationId"].as_str().map(Into::into)
 }
 
 /// The reason a `Stop`'s `error` gives, once: agy says it twice, as `<what it was doing>: <reason>: <STATUS> (code 429):

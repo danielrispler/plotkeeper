@@ -17,7 +17,8 @@ use std::{cell::Cell, collections::BTreeMap, fmt};
 /// leaves out is added, so an older file is not read as the new shape and the first launch replays
 /// the whole log: a field the old file lacks makes it unreadable anyway, unless it has a default. #1601 left it at
 /// 19: a full replay would renumber the turns of old Codex sessions, which the kept turn files name by index. #1670 did too,
-/// so a Codex or agy command saved before it as succeeded stays so, a failed one included. A bump adds a
+/// so a Codex or agy command saved before it as succeeded stays so, a failed one included. #1786 did too, so an agy worker
+/// saved before it as a session of its own stays one. A bump adds a
 /// frozen sample and the reader of a session of the format before (`understanding/tests/fixtures/stored/README.md`, #1522).
 const FORMAT: u32 = 19;
 
@@ -75,6 +76,14 @@ impl Studio {
                 for session in state.sessions.values_mut() {
                     if session.project.is_empty() {
                         session.project = crate::session::project_of(&session.cwd).into();
+                    }
+                }
+                // A build from before #1786 drops the root that a worker's conversation names, and keeps the rest.
+                for (id, row) in &state.rows {
+                    if (state.sessions.get(row)).is_some_and(|s| s.subagent(id).is_some())
+                        && let Some(conversation) = state.agy.conversations.get_mut(id)
+                    {
+                        conversation.root.get_or_insert_with(|| row.clone());
                     }
                 }
                 *self = state;
