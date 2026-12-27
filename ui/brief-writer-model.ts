@@ -9,11 +9,14 @@ export const canWrite = (who: BriefWriters | null): boolean => !who || who.needs
 
 const goTo = (by: BriefWriterRow) => (by.kind === "claude" ? "the provider your Claude Code uses, normally Anthropic" : by.provider);
 
-/** What a press sends, and to whom: `what` of the change, its diff and the map. */
-export function sendsLine(who: BriefWriters | null, what: string): string {
+/** That a press sends `what`, and to whom. */
+export function sentLine(who: BriefWriters | null, what: string): string {
   const by = who?.by;
-  return `Sends ${by?.name ?? "the program picked in Settings"} ${what}, up to 64 KB of its diff, and your map.${by ? ` They go to ${goTo(by)}.` : ""}`;
+  return `Sends ${by?.name ?? "the program picked in Settings"} ${what}.${by ? ` They go to ${goTo(by)}.` : ""}`;
 }
+
+/** What a press sends, and to whom: `what` of the change, its diff and the map. */
+export const sendsLine = (who: BriefWriters | null, what: string): string => sentLine(who, `${what}, up to 64 KB of its diff, and your map`);
 
 /** Why `what`, such as "Stories", cannot be written, null when they can. */
 export const needsLine = (who: BriefWriters | null, what: string): string | null => (who?.needs ? `${what} need ${who.needs}` : null);
@@ -22,14 +25,15 @@ export const needsLine = (who: BriefWriters | null, what: string): string | null
 export const needsShort = (who: BriefWriters | null): string => `briefs need ${who?.by && !who.by.found ? who.by.name : "another writer"}`;
 
 const modelWords = (by: BriefWriterRow) => `${by.model}${by.effort ? `, ${by.effort} effort` : ""}`;
+const cheaper = (by: BriefWriterRow) => by.kind === "claude" && by.model === "sonnet";
 
-/** The name a choice is saved and picked by. */
-export const choiceId = (by: Pick<BriefWriterRow, "kind" | "model">): string => `${by.kind}/${by.model}`;
+/** The name a choice is picked by: with its effort, so one set by hand is not taken for the listed one. */
+export const choiceId = (by: Pick<BriefWriterRow, "kind" | "model" | "effort">): string => `${by.kind}/${by.model}/${by.effort}`;
 
-/** The options of the setting: each program and model that can write, the ones not found shown but not pickable, and one the file names that is not listed. */
+/** The options of the setting: each program and model that can write, the ones not found shown but not pickable, and one the file names that is not listed, by its model or its effort. */
 export function writerOptions(who: BriefWriters): { value: string; label: string; disabled: boolean }[] {
   const label = (by: BriefWriterRow) =>
-    `${by.name} · ${modelWords(by)}${by.kind === "claude" && by.model === "sonnet" ? " · costs less" : ""}${by.found ? "" : " (not found)"}`;
+    `${by.name} · ${modelWords(by)}${cheaper(by) ? " · costs less" : ""}${by.found ? "" : " (not found)"}`;
   const own = who.by && !who.choices.some((each) => choiceId(each) === choiceId(who.by as BriefWriterRow)) ? [who.by] : [];
   return [
     ...(who.by ? [] : [{ value: "", label: "Pick one…", disabled: true }]),

@@ -6,6 +6,8 @@
 // A brief of a PR that closes the pre-flighted issue, or a ticket under it, carries `expectedLine` (`map-brief.ts`).
 
 import { drawWithStatus, element, failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
+import { briefWriters, namedWriter } from "./brief-writer.js";
+import { sentLine } from "./brief-writer-model.js";
 import { currentMap, onDraw, onPlate, onZone, registerLayer, reloadMap, shownProject, type LoadedMap } from "./map.js";
 import { own } from "./map-model.js";
 import { staleWords } from "./refresher.js";
@@ -104,7 +106,7 @@ function startNodes(issues: Issues, act: PreFlightActs): HTMLElement[] {
   if (issues === null) list.append(statusLine("loading", statusWords({ kind: "start", issues })));
   else if ("failed" in issues) list.append(statusLine("error", statusWords({ kind: "start", issues })));
   else if (!issues.length) list.append(statusLine("empty", "No open issues"));
-  else list.append(...issues.map((issue) => button(`#${issue.number} ${issue.title}`, "Predict the parts this issue will cross", () => act.predict(issue.number, ""), "quiet pre-flight-issue")));
+  else list.append(...issues.map((issue) => button(`#${issue.number} ${issue.title}`, `Predict the parts this issue will cross. ${sentLine(briefWriters(), "its text and your map")}`, () => act.predict(issue.number, ""), "quiet pre-flight-issue")));
   const field = document.createElement("textarea");
   field.className = "pre-flight-text";
   field.rows = 2;
@@ -113,7 +115,7 @@ function startNodes(issues: Issues, act: PreFlightActs): HTMLElement[] {
   field.autocomplete = "off";
   field.placeholder = "Or one or two lines of what you are about to build…";
   field.setAttribute("aria-label", "What you are about to build");
-  const predict = button("Predict", "Predict the parts these lines will cross", () => {
+  const predict = button("Predict", `Predict the parts these lines will cross. ${sentLine(briefWriters(), "them and your map")}`, () => {
     const words = field.value.trim();
     if (words) act.predict(null, words);
   }, "primary");
@@ -227,6 +229,10 @@ function show(next: Phase | null) {
   paint();
 }
 
+// The prediction, asked of the writer the button named.
+const predicted = async (project: string, issue: number | null, words: string) =>
+  invoke("pre_flight_predict", { project, issue, text: issue === null ? words : null, writer: namedWriter() });
+
 // A pre-flight framed: logged for the stop rules, and the map read again, so its plates are marked.
 function framed(pre: PreFlight, project: string) {
   logStop("pre-flight-run", project);
@@ -239,7 +245,7 @@ const acts: PreFlightActs = {
     const project = shownProject();
     if (project === null) return;
     show({ kind: "predicting" });
-    void settle(invoke("pre_flight_predict", { project, issue, text: issue === null ? words : null }).then((pre) => framed(pre, project))).then((next) => {
+    void settle(predicted(project, issue, words).then((pre) => framed(pre, project))).then((next) => {
       if (phase?.kind === "predicting" && shownProject() === project) show(next);
     });
   },

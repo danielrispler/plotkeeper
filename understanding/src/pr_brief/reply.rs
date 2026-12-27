@@ -219,9 +219,10 @@ fn read_written(written: Written) -> Result<BriefReply, CallError> {
     })
 }
 
+/// Every call at `claude`'s own effort; `BriefsBy` gives a write its own.
 impl BriefWriter for ClaudeWriter {
     fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError> {
-        read_written(self.brief_stdout(model, CallKind::Plain, None, prompt)?)
+        read_written(self.brief_stdout((model, ""), CallKind::Plain, None, prompt)?)
     }
 
     fn write_with_facts(
@@ -231,7 +232,7 @@ impl BriefWriter for ClaudeWriter {
         facts: &str,
         prompt: &str,
     ) -> Result<BriefReply, CallError> {
-        read_written(self.brief_stdout(model, kind, Some(facts), prompt)?)
+        read_written(self.brief_stdout((model, ""), kind, Some(facts), prompt)?)
     }
 
     fn write_heard(
@@ -241,7 +242,7 @@ impl BriefWriter for ClaudeWriter {
         prompt: &str,
         heard: &mut dyn FnMut(&str),
     ) -> Result<BriefReply, CallError> {
-        read_written(self.brief_heard(model, facts, prompt, heard)?)
+        read_written(self.brief_heard((model, ""), facts, prompt, heard)?)
     }
 }
 
@@ -250,7 +251,7 @@ impl BriefWriter for ClaudeWriter {
 pub struct BriefsBy {
     pub writer: Arc<ClaudeWriter>,
     pub kind: WriterKind,
-    /// Every call's effort, the claim check's too, as in #1675's trial. Claude keeps its own two (`CallKind`).
+    /// Every call's effort, the claim check's too, as in #1675's trial; for Claude the write's and the retry's only (`brief_command`).
     pub effort: String,
 }
 
@@ -299,7 +300,12 @@ impl BriefWriter for BriefsBy {
         prompt: &str,
     ) -> Result<BriefReply, CallError> {
         match self.kind {
-            WriterKind::Claude => self.writer.write_with_facts(model, kind, facts, prompt),
+            WriterKind::Claude => read_written(self.writer.brief_stdout(
+                (model, &self.effort),
+                kind,
+                Some(facts),
+                prompt,
+            )?),
             _ => self.ask(model, Some(facts), prompt),
         }
     }
@@ -312,7 +318,8 @@ impl BriefWriter for BriefsBy {
         heard: &mut dyn FnMut(&str),
     ) -> Result<BriefReply, CallError> {
         if self.kind == WriterKind::Claude {
-            return self.writer.write_heard(model, facts, prompt, heard);
+            let by = (model, self.effort.as_str());
+            return read_written(self.writer.brief_heard(by, facts, prompt, heard)?);
         }
         let reply = self.ask(model, Some(facts), prompt)?;
         heard(&reply.text);

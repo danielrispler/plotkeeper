@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use studio_understanding::WriterKind;
 use studio_understanding::pr_brief::{BriefWriter, PrMeta, StoredBrief};
 use studio_understanding::pre_flight::{Closing, Expected, Input, PreFlight};
 
@@ -225,8 +226,10 @@ pub fn pre_flight_predict(
     project: String,
     issue: Option<u64>,
     text: Option<String>,
+    named: WriterKind,
 ) -> Result<PreFlight, String> {
-    let chosen = (app.briefs.chosen()).map_err(|needs| format!("A pre-flight needs {needs}"))?;
+    let chosen =
+        (app.briefs.chosen_as(named)).map_err(|needs| format!("A pre-flight needs {needs}"))?;
     let store = store_of(&project).ok_or("no data folder")?;
     let map_text = crate::map::read_map(Path::new(&project))
         .source

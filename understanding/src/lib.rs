@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::{
-        Arc, Mutex,
+        Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -578,8 +578,6 @@ pub struct ClaudeWriter {
     openai_url: Mutex<Option<String>>,
     /// The launcher's Windows policy. Tests can construct a writer over injected programs or an HTTP stand-in.
     native_windows: bool,
-    /// The effort of a PR brief's and a part catch-up's calls, read as each call starts; empty: `claude`'s own (#450).
-    brief_effort: Option<Arc<dyn Fn() -> String + Send + Sync>>,
 }
 
 /// The Test's one tiny call.
@@ -674,16 +672,6 @@ impl ClaudeWriter {
             api_url: http_writer::ANTHROPIC_URL.into(),
             openai_url: Mutex::new(None),
             native_windows: false,
-            brief_effort: None,
-        }
-    }
-
-    /// The writer whose PR brief and part catch-up writer and retry calls run at the effort `effort` gives as each starts
-    /// (#450); empty, or without it, `claude`'s own. The claim check, pre-flight and a law draft always run at `claude`'s own.
-    pub fn with_brief_effort(self, effort: impl Fn() -> String + Send + Sync + 'static) -> Self {
-        Self {
-            brief_effort: Some(Arc::new(effort)),
-            ..self
         }
     }
 
@@ -991,13 +979,13 @@ impl ClaudeWriter {
     /// `summaries.writer` says (danielrispler/plotkeeper#334, port decision Q4). One line for the log when the call failed.
     pub(crate) fn brief_stdout(
         &self,
-        model: &str,
+        (model, effort): (&str, &str),
         kind: pr_brief::CallKind,
         facts: Option<&str>,
         prompt: &str,
     ) -> Result<Written, CallError> {
         let timeout = self.timeout.unwrap_or(WriterKind::Claude.timeout());
-        let (run, removed) = self.brief_command_as("json", model, kind, facts, prompt)?;
+        let (run, removed) = self.brief_command_as("json", (model, effort), kind, facts, prompt)?;
         log_removed(&removed);
         let text = self.call(timeout, run, false)?.text;
         Ok(Written { text, removed })
@@ -1006,7 +994,7 @@ impl ClaudeWriter {
     /// `brief_stdout` of a write's first call, telling `heard` the reply's text so far as it comes: the same envelope in the end.
     pub(crate) fn brief_heard(
         &self,
-        model: &str,
+        (model, effort): (&str, &str),
         facts: &str,
         prompt: &str,
         heard: &mut dyn FnMut(&str),
@@ -1015,7 +1003,7 @@ impl ClaudeWriter {
         let mut streamed = pr_brief::Streamed::default();
         let kind = pr_brief::CallKind::Write;
         let (run, removed) =
-            self.brief_command_as("stream-json", model, kind, Some(facts), prompt)?;
+            self.brief_command_as("stream-json", (model, effort), kind, Some(facts), prompt)?;
         log_removed(&removed);
         let reply = self.call_running(
             WriterKind::Claude,
@@ -1045,26 +1033,26 @@ impl ClaudeWriter {
     /// `brief_command` of a write's first call, printing its reply as it is written.
     pub fn heard_command(
         &self,
-        model: &str,
+        (model, effort): (&str, &str),
         facts: &str,
         prompt: &str,
     ) -> Result<(Command, String), CheckFailed> {
         let kind = pr_brief::CallKind::Write;
-        self.brief_command_as("stream-json", model, kind, Some(facts), prompt)
+        self.brief_command_as("stream-json", (model, effort), kind, Some(facts), prompt)
             .map(|(run, _)| run)
     }
 
     /// The `claude -p --output-format json` run of a PR brief's call of kind `kind` at `model` on `prompt`, with `facts` appended to
-    /// the system prompt, and its standard input. A write's and a retry's call runs at the brief effort; a claim check's and
-    /// a plain call's (pre-flight, a law draft) at `claude`'s own (#450).
+    /// the system prompt, and its standard input. A write's and a retry's call runs at `effort`; a claim check's and
+    /// a plain call's (pre-flight, a law draft) at `claude`'s own, as does every call when `effort` is empty (#450).
     pub fn brief_command(
         &self,
-        model: &str,
+        (model, effort): (&str, &str),
         kind: pr_brief::CallKind,
         facts: Option<&str>,
         prompt: &str,
     ) -> Result<(Command, String), CheckFailed> {
-        self.brief_command_as("json", model, kind, facts, prompt)
+        self.brief_command_as("json", (model, effort), kind, facts, prompt)
             .map(|(run, _)| run)
     }
 
@@ -1072,7 +1060,7 @@ impl ClaudeWriter {
     fn brief_command_as(
         &self,
         format: &str,
-        model: &str,
+        (model, effort): (&str, &str),
         kind: pr_brief::CallKind,
         facts: Option<&str>,
         prompt: &str,
@@ -1081,7 +1069,7 @@ impl ClaudeWriter {
             user: prompt.into(),
             model: Some(model.into()),
             effort: match kind {
-                pr_brief::CallKind::Write => self.brief_effort.as_ref().map(|effort| effort()),
+                pr_brief::CallKind::Write => Some(effort.into()),
                 pr_brief::CallKind::Check | pr_brief::CallKind::Plain => None,
             },
             timeout: self.timeout.unwrap_or(WriterKind::Claude.timeout()),

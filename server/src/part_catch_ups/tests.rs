@@ -567,6 +567,7 @@ impl CatchUpRig {
         ask(
             &self.catch_ups,
             Ok(Chosen {
+                kind: WriterKind::Claude,
                 writer: writer.clone(),
                 model: "opus".into(),
             }),
@@ -1034,7 +1035,17 @@ fn showing_the_map_offers_a_catch_up_without_starting_a_write() {
     let app = open("events.jsonl", Some(writer.clone()));
     let state = crate::map::map_state(rig.main.clone(), true, &app).unwrap();
     // Opening it, while it is written, records no activity and clears nothing: only reading it to its end does (#1373).
-    let opened = part_catch_up(&app, rig.main.clone(), "a".into(), false).unwrap();
+    // A press whose words named another writer sends nothing.
+    let other = part_catch_up(&app, rig.main.clone(), "a".into(), false, WriterKind::Codex);
+    assert!(other.unwrap_err().contains("another press"));
+    let opened = part_catch_up(
+        &app,
+        rig.main.clone(),
+        "a".into(),
+        false,
+        WriterKind::Claude,
+    )
+    .unwrap();
     assert!(matches!(opened, Some(Opened::Writing { .. })), "{opened:?}");
     let user = read_user(&file, &rig.main);
     assert_eq!(user.staleness.parts.get("a"), None);

@@ -440,7 +440,7 @@ for (const way of waysIn) {
       await later();
       const add = find(els.get("map-brief")).find((node) => node.textContent === "Add a new law");
       add.click();
-      assert.deepEqual(asked("guard_draft"), [target]);
+      assert.deepEqual(asked("guard_draft"), [{ ...target, writer: "claude" }]);
     }
     player.close();
   });
@@ -584,7 +584,7 @@ test("Try again on a failed write writes it again and moves the focus to the Cha
   heading.focus = () => (focused = heading);
   again.click();
   await later();
-  assert.deepEqual(asked("pr_brief"), [{ project: "/s", number: 14, full: true, press: true }], "Try again presses for the full brief");
+  assert.deepEqual(asked("pr_brief"), [{ project: "/s", number: 14, full: true, press: true, writer: "claude" }], "Try again presses for the full brief");
   assert.ok(box().querySelector(".brief-writing"), "the waiting card takes the button's place");
   assert.equal(focused, heading, "the focus moves to the Chapters heading");
   assert.equal(heading.getAttribute("tabindex"), "-1", "the heading takes the focus without joining the tab order");
@@ -848,7 +848,7 @@ const askPage = async (project, { consent = "ask", brief = info(), story = null,
 };
 const EXPLAIN = "Explain this PR", AUTO = "Explain PRs automatically", NOT_NOW = "Not now";
 const shortStory = stored({ chapters: [chapter("The map in this PR", step("Now", ["hook"]))] }, { short: true, loosenings: [{ problem: "p", owners: [] }] });
-const written = (project, press) => ["pr_brief", { project, number: 40, full: true, ...(press && { press: true }) }];
+const written = (project, press) => ["pr_brief", { project, number: 40, full: true, ...(press && { press: true, writer: "claude" }) }];
 const saved = (project, on, expected = null) => ["set_pr_briefs_auto", { project, on, expected }];
 
 for (const [name, opts] of /** @type {[string, any][]} */ ([
@@ -1242,7 +1242,7 @@ test("the story button writes only when pressed, with the landed commit, and the
   story(box()).click();
   state_ = "writing";
   await later();
-  assert.deepEqual(asked("write_past_story"), [{ project: "/p1", number: 310, landed: SHA }]);
+  assert.deepEqual(asked("write_past_story"), [{ project: "/p1", number: 310, landed: SHA, writer: "claude" }]);
   assert.equal(box().querySelector(".brief-writing-stage")?.textContent, "Writing the story…");
   assert.equal(story(box()), undefined, "the card replaces the button");
   assert.equal(focused, heading);
@@ -1342,5 +1342,5 @@ test("a story from the commit only says so under its title, and offers Write it 
   assert.equal(again.textContent, "Write it again with the PR's description");
   again.click();
   await later();
-  assert.deepEqual(asked("write_past_story"), [{ project: "/p6", number: 315, landed: SHA }]);
+  assert.deepEqual(asked("write_past_story"), [{ project: "/p6", number: 315, landed: SHA, writer: "claude" }]);
 });

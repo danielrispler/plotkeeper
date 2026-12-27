@@ -208,7 +208,7 @@ test("while a newer catch-up is written, the card offers the one Daniel has, say
   globalThis.window.__TAURI__.event = /** @type {any} */ ({ listen: () => Promise.resolve(() => {}), connection: () => {} });
   read.listeners.click();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.deepEqual(calls[0], ["part_catch_up", { project: "/w/app", part: "store", older: true }]);
+  assert.deepEqual(calls[0], ["part_catch_up", { project: "/w/app", part: "store", older: true, writer: null }]);
   tauri([]);
   // No older one stored: no such button.
   const alone = cardOf(view({ offer: { ...writing, older: undefined } })).card;

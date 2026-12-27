@@ -108,18 +108,20 @@ fn every_writer_run_is_in_safe_mode_and_leaves_no_transcript() {
         (
             "brief",
             writer
-                .brief_command("opus", CallKind::Write, Some("facts"), "a prompt")
+                .brief_command(("opus", ""), CallKind::Write, Some("facts"), "a prompt")
                 .unwrap(),
         ),
         (
             "claim check",
             writer
-                .brief_command("opus", CallKind::Check, None, "a prompt")
+                .brief_command(("opus", ""), CallKind::Check, None, "a prompt")
                 .unwrap(),
         ),
         (
             "streamed brief",
-            writer.heard_command("opus", "facts", "a prompt").unwrap(),
+            writer
+                .heard_command(("opus", ""), "facts", "a prompt")
+                .unwrap(),
         ),
     ];
     let mut names = Vec::new();

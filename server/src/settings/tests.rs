@@ -624,12 +624,12 @@ fn who_writes_explanations_is_claude_at_opus_and_low_unless_the_settings_name_an
             "gpt-6.2-sol",
             "medium",
         ),
-        // A model of another writer is kept as it is written, so it is refused by name and never swapped.
+        // A model of another writer is kept as it is written, so it is refused by name and never swapped. Codex has one effort.
         (
             briefs(r#""writer": "codex", "model": "opus", "effort": "low""#),
             Some(Codex),
             "opus",
-            "low",
+            "medium",
         ),
         // One that writes none, or that nobody knows, is no writer: never Claude in its place.
         (briefs(r#""writer": "copilot""#), None, "opus", "low"),

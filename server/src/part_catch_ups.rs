@@ -11,11 +11,11 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
-use studio_understanding::CallError;
 use studio_understanding::part_catch_up::{
     CatchUpSource, CatchUpStore, Draft, StoredCatchUp, gather_catch_up, write_part_catch_up,
 };
 use studio_understanding::pr_brief_check::Stage;
+use studio_understanding::{CallError, WriterKind};
 
 /// What a fogged part's sheet offers.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -580,7 +580,7 @@ pub fn ask(
     if let Some(stored) = stored {
         return Ok(Opened::CatchUp(Box::new(stored)));
     }
-    let Chosen { writer, model } = chosen.map_err(|needs| muted_by(&needs))?;
+    let Chosen { writer, model, .. } = chosen.map_err(|needs| muted_by(&needs))?;
     // A click tries a failed write again.
     catch_ups
         .failed
@@ -669,6 +669,7 @@ pub fn part_catch_up(
     project: String,
     part: String,
     older: bool,
+    named: WriterKind,
 ) -> Result<Option<Opened>, String> {
     let file = crate::map::state_file()?;
     let fog = commits(&fog_of(&file, &project, &part));
@@ -680,7 +681,7 @@ pub fn part_catch_up(
     let landed = project.clone();
     let opened = ask(
         &app.catch_ups,
-        app.briefs.chosen(),
+        app.briefs.chosen_as(named),
         &project,
         &part,
         fog,

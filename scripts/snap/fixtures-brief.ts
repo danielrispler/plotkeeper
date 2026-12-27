@@ -1050,6 +1050,15 @@ export const mapCatchUpMuted = (): Fixture => {
       buttons[0].click();
       await wait(500);
       if (document.querySelector(".brief-writing") || !document.getElementById("error-toast").hidden) log("snap:fail the muted button did something");
+      // A save that is refused is said beside the button, which can be pressed again.
+      const { core } = window.__TAURI__;
+      const invoke = core.invoke.bind(core);
+      core.invoke = (command, args) => command === "set_brief_writer" ? Promise.reject(new Error("settings.json changed since")) : invoke(command, args);
+      const use = () => document.querySelector(".sheet .brief-writer-instead");
+      use().click();
+      await wait(300);
+      if (use().getAttribute("aria-disabled") === "true") log("snap:fail the refused press stays muted");
+      if (!document.querySelector(".sheet .catch-up-card").textContent.includes("Not saved: settings.json changed since")) log("snap:fail the refusal is not said");
       log("muted catch-up ok");`, {
       brief_writers: briefWritersOf({ found: ["codex"] }),
       map_state: mapState({

@@ -14,7 +14,7 @@
 // The sheet's left edge resizes it (#445), and a click on the empty map closes it and its drawer (`map.ts`'s `pan`).
 
 import { logStop, markMap } from "./stop-rules.js";
-import { insteadNodes } from "./brief-writer.js";
+import { briefWriters, insteadNodes, onBriefWriters } from "./brief-writer.js";
 import { age, availability, closeButton, cut, element, failure, hint, invoke, isUnavailable, keepsFold, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
 import { checkLanded, currentMap, lawMark, nameIn, onBuildRead, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
 import { partLawDraft } from "./law-draft.js";
@@ -597,7 +597,7 @@ function catchUpCard(view: MapView, part: string, sheet: Sheet): { catchUp: HTML
   card.append(text("p", changesLine(Math.max(1, entries.length)), "catch-up-eyebrow"));
   const source = entries.length ? unreadList(view.project, entries, law?.law) : undefined;
   if (outline) card.append(text("h3", outline.title, "catch-up-title"), ...(law ? [lawRow(sheet, law)] : []));
-  card.append(...catchUpActions(view, part, fogActions(shown, offer), entries));
+  card.append(...catchUpActions(view, part, fogActions(shown, offer, briefWriters()), entries));
   const older = offer?.kind === "catch-up" && !offer.ready ? offer.older : undefined;
   if (older) card.append(olderNodes(view, part, older));
   return { catchUp: card, source };
@@ -675,7 +675,7 @@ function catchUpActions(view: MapView, part: string, actions: ReturnType<typeof 
   }
   const row = text("div", "", "catch-up-actions");
   row.append(...buttons);
-  return [row, ...(actions.main?.note ? [text("p", actions.main.note, "sheet-catch-up-note")] : []), ...(actions.main?.why ? insteadNodes("sheet") : [])];
+  return [row, ...(actions.main?.note ? [text("p", actions.main.note, "sheet-catch-up-note")] : []), ...(actions.main?.why ? insteadNodes("sheet", view.project) : [])];
 }
 
 // "Read the one you have" (#638): the stored catch-up of an earlier fog list, played under its own list, so reading it to the end clears only
@@ -858,6 +858,11 @@ export function startMapSheet(given: SheetDeps) {
   });
   // The explanations switched on or off (#522): the open sheet draws again with or without them.
   onExplanations(() => {
+    const view = currentMap();
+    if (view && open) drawSheet(view);
+  });
+  // Another writer has other words and another offer, which the map's state may not show.
+  onBriefWriters(() => {
     const view = currentMap();
     if (view && open) drawSheet(view);
   });

@@ -138,8 +138,8 @@ export const writersOnlyCodex = () =>
     const who = document.getElementById("brief-writers");
     if (!who?.textContent.includes("They need Claude Code, which was not found.")) log("snap:fail the setting does not say what is missing");
     const pick = document.getElementById("brief-writer-pick");
-    if ([...pick.options].filter((o) => !o.disabled).map((o) => o.value).join() !== "codex/gpt-6.2-sol") log("snap:fail what can be picked: " + [...pick.options].map((o) => o.value + o.disabled).join());
-    pick.value = "codex/gpt-6.2-sol";
+    if ([...pick.options].filter((o) => !o.disabled).map((o) => o.value).join() !== "codex/gpt-6.2-sol/medium") log("snap:fail what can be picked: " + [...pick.options].map((o) => o.value + o.disabled).join());
+    pick.value = "codex/gpt-6.2-sol/medium";
     pick.dispatchEvent(new Event("change", { bubbles: true }));
     if (!document.getElementById("brief-writer-says")?.textContent.includes("they go to OpenAI.")) log("snap:fail the pick does not name OpenAI");
     if (document.getElementById("brief-writer-use")?.textContent !== "Use Codex") log("snap:fail no button saves the pick");

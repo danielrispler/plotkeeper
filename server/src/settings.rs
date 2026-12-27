@@ -566,6 +566,8 @@ fn brief_choice_in(text: &str) -> BriefChoice {
         _ => models[0].model,
     };
     let effort = match briefs["effort"].as_str().map(str::trim) {
+        // Another writer has the one effort its trial ran at (#1675).
+        _ if kind != WriterKind::Claude => models[0].effort,
         Some("default") => "",
         Some(effort) if kind.efforts().contains(&effort) => effort,
         // Claude's `low` was measured for every model of it (#450, `docs/studio/behaviour/pr-briefs.md`).
@@ -575,15 +577,6 @@ fn brief_choice_in(text: &str) -> BriefChoice {
         writer,
         model: model.to_string(),
         effort: effort.to_string(),
-    }
-}
-
-/// The effort of Claude's explanation calls: its default while another writer is chosen, for a write that started before.
-pub fn claude_brief_effort() -> String {
-    let choice = brief_choice();
-    match choice.writer {
-        Some(WriterKind::Claude) => choice.effort,
-        _ => WriterKind::Claude.brief_models()[0].effort.to_string(),
     }
 }
 

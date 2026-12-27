@@ -1526,20 +1526,17 @@ fn a_failed_call_or_an_unreadable_reply_stores_and_records_nothing() {
 #[test]
 fn a_briefs_call_runs_at_the_brief_effort_and_the_claim_check_and_an_unset_one_at_claudes_own() {
     use studio_understanding::ClaudeWriter;
-    let plain = || ClaudeWriter::new("/bin/claude".into(), "/w/card-writer".into());
-    let low = || plain().with_brief_effort(|| "low".into());
-    let unset = || plain().with_brief_effort(String::new);
-    // (writer, kind of call, the --effort it passes)
-    let rows: [(ClaudeWriter, CallKind, Option<&str>); 5] = [
-        (plain(), CallKind::Write, None),
-        (low(), CallKind::Write, Some("low")),
-        (unset(), CallKind::Write, None),
-        (low(), CallKind::Check, None),
-        (plain(), CallKind::Check, None),
+    let writer = ClaudeWriter::new("/bin/claude".into(), "/w/card-writer".into());
+    // (the write's effort, kind of call, the --effort it passes)
+    let rows: [(&str, CallKind, Option<&str>); 4] = [
+        ("low", CallKind::Write, Some("low")),
+        ("", CallKind::Write, None),
+        ("low", CallKind::Check, None),
+        ("", CallKind::Check, None),
     ];
-    for (n, (writer, kind, want)) in rows.iter().enumerate() {
+    for (n, (effort, kind, want)) in rows.iter().enumerate() {
         let args: Vec<String> = writer
-            .brief_command("opus", *kind, Some("FACTS"), "p")
+            .brief_command(("opus", effort), *kind, Some("FACTS"), "p")
             .unwrap()
             .0
             .get_args()
@@ -1555,7 +1552,12 @@ fn a_briefs_call_carries_its_facts_as_appended_system_text_and_its_own_rules_as_
     use studio_understanding::ClaudeWriter;
     let writer = ClaudeWriter::new("/bin/claude".into(), "/w/card-writer".into());
     let (command, stdin) = writer
-        .brief_command("opus", CallKind::Write, Some("FACTS text"), "the rules")
+        .brief_command(
+            ("opus", ""),
+            CallKind::Write,
+            Some("FACTS text"),
+            "the rules",
+        )
         .unwrap();
     let args: Vec<String> = command
         .get_args()
@@ -1639,7 +1641,12 @@ fn a_briefs_facts_with_a_nul_byte_still_spawn() {
     let folder = tempfile::tempdir().unwrap();
     let writer = ClaudeWriter::new("/usr/bin/true".into(), folder.path().into());
     let (mut command, _) = writer
-        .brief_command("opus", CallKind::Write, Some("FACTS\0 from a diff"), "p")
+        .brief_command(
+            ("opus", ""),
+            CallKind::Write,
+            Some("FACTS\0 from a diff"),
+            "p",
+        )
         .unwrap();
     let args: Vec<String> = command
         .get_args()
@@ -1668,8 +1675,11 @@ fn a_plain_write_runs_at_claudes_own_effort_whatever_the_brief_effort() {
             ..Default::default()
         },
     );
-    let writer =
-        ClaudeWriter::new(claude.clone(), dir.path().into()).with_brief_effort(|| "low".into());
+    let writer = BriefsBy {
+        writer: std::sync::Arc::new(ClaudeWriter::new(claude.clone(), dir.path().into())),
+        kind: studio_understanding::WriterKind::Claude,
+        effort: "low".into(),
+    };
 
     assert_eq!(writer.write("opus", "p").unwrap().text, "ok");
     let recorded = calls(&claude);

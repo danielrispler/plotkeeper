@@ -136,6 +136,23 @@ test("an answer given in the panel, Settings or another tab changes the drawn tr
   }
 });
 
+test("a row names the program its brief needs, as soon as another writes or the first one is there", async () => {
+  const { startBriefWriter } = await import("../../dist/brief-writer.js");
+  replies.map_state = state(null);
+  openMap("/writer");
+  await settle();
+  const note = () => rows()[0].querySelector(".tray-note").textContent;
+  for (const [who, want] of [[writtenBy("claude", ["codex"]), "#7 · briefs need Claude Code"], [writtenBy("codex", ["codex"]), "#7 · the brief is written when you open it"], [writtenBy("codex", []), "#7 · briefs need Codex"]]) {
+    replies.brief_writers = who;
+    startBriefWriter();
+    await settle();
+    assert.equal(note(), want);
+  }
+  replies.brief_writers = writtenBy("claude");
+  startBriefWriter();
+  await settle();
+});
+
 const tray = get("map-tray");
 const toggle = () => tray.querySelector(".tray-toggle");
 const show = async (count, project = "/z") => {

@@ -35,6 +35,7 @@ enum Writers {
 /// The writer and the model of one whole write, taken together so a change of the setting never mixes two.
 #[derive(Clone)]
 pub struct Chosen {
+    pub kind: WriterKind,
     pub writer: SharedWriter,
     pub model: String,
 }
@@ -70,8 +71,8 @@ enum Claim {
     Ahead,
     /// Asked for by an open, which holds only while the project is "on".
     Asked,
-    /// Asked for by a press on a button that says what is sent, which holds whatever the project's answer.
-    Pressed,
+    /// Asked for by a press on a button that says what is sent and to this writer, which holds whatever the project's answer.
+    Pressed(WriterKind),
     Past(Stage),
     /// `not_sent`: the secret check stopped it.
     Failed {
@@ -260,9 +261,23 @@ impl PrBriefs {
             _ => return Err("a writer".into()),
         };
         Ok(Chosen {
+            kind: choice.writer.unwrap_or_default(),
             writer,
             model: choice.model,
         })
+    }
+
+    /// `chosen` for a press whose words named `named`: another one chosen since, by another tab or by hand, gets nothing until a press
+    /// names it.
+    pub fn chosen_as(&self, named: WriterKind) -> Result<Chosen, String> {
+        let chosen = self.chosen()?;
+        if chosen.kind != named {
+            let (now, was) = (chosen.kind.agent(), named.agent());
+            return Err(format!(
+                "another press: {now} writes explanations now, not {was}."
+            ));
+        }
+        Ok(chosen)
     }
 
     fn found(&self, kind: WriterKind) -> bool {
@@ -286,8 +301,10 @@ impl PrBriefs {
                 "another `prBriefs.model` in settings.json, as {name} does not write them with \"{model}\"."
             ));
         }
-        (!self.found(kind))
-            .then(|| format!("{name}, which was not found. Install it, then restart plotkeeper."))
+        let install = kind
+            .install_words(cfg!(windows))
+            .unwrap_or("Install it, then restart plotkeeper.");
+        (!self.found(kind)).then(|| format!("{name}, which was not found. {install}"))
     }
 
     /// The chosen writer and every other the page offers.
@@ -352,7 +369,7 @@ impl PrBriefs {
             let latest = store.latest(pr.number);
             let claim = busy.get(&key(pr.number)).cloned();
             let writing = claim.as_ref().is_some_and(|c| *c != Claim::Looking);
-            let asked = matches!(claim, Some(Claim::Asked | Claim::Pressed));
+            let asked = matches!(claim, Some(Claim::Asked | Claim::Pressed(_)));
             let failed = !writing && failed.get(&pr.number).is_some_and(|f| f.head == pr.head);
             let quiet = !writing
                 && !failed
@@ -465,12 +482,17 @@ impl PrBriefs {
     /// Claims `pr` of `project` as being written because Daniel opened it, or pressed for it: as `claim`, and the tray says the write was
     /// asked for. When the PR is claimed already, that claim is marked asked, since Daniel has now asked for it, and the answer is
     /// `None`. A press is never forgotten for a later open.
-    pub(super) fn claim_asked(&self, project: &str, pr: u64, press: bool) -> Option<BusyGuard> {
+    pub(super) fn claim_asked(
+        &self,
+        project: &str,
+        pr: u64,
+        press: Option<WriterKind>,
+    ) -> Option<BusyGuard> {
         let key = (project.to_string(), Target::Open(pr));
-        let claim = if press { Claim::Pressed } else { Claim::Asked };
+        let claim = press.map_or(Claim::Asked, Claim::Pressed);
         match self.busy.lock().unwrap().entry(key.clone()) {
             Entry::Occupied(mut held) => {
-                if *held.get() != Claim::Pressed {
+                if press.is_some() || !matches!(held.get(), Claim::Pressed(_)) {
                     held.insert(claim);
                 }
                 return None;
@@ -495,7 +517,7 @@ impl PrBriefs {
         &self,
         project: &str,
         pr: u64,
-        press: bool,
+        press: Option<WriterKind>,
         write: impl FnOnce(BusyGuard) + Send + 'static,
     ) -> Opened {
         if let Some(claim) = self.claim_asked(project, pr, press) {
@@ -581,14 +603,17 @@ pub(super) fn chapters_read(
 pub(super) fn end_lookup(
     claim: BusyGuard,
     did: Did,
-    open: impl FnOnce(bool),
+    open: impl FnOnce(Option<WriterKind>),
     landed: impl FnOnce(),
 ) {
     let held = claim.release();
-    let press = held == Some(Claim::Pressed);
-    let asked = press || held == Some(Claim::Asked);
+    let press = match held {
+        Some(Claim::Pressed(named)) => Some(named),
+        _ => None,
+    };
+    let asked = press.is_some() || held == Some(Claim::Asked);
     if asked && matches!(did, Did::Kept | Did::Staled)
-        || press && matches!(did, Did::Wrote | Did::Failed)
+        || press.is_some() && matches!(did, Did::Wrote | Did::Failed)
     {
         open(press);
     }

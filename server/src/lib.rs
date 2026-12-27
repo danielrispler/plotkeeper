@@ -371,10 +371,7 @@ impl App {
         }
         .map_or_else(
             || pr_briefs::PrBriefs::new(None),
-            |programs| {
-                let programs = programs.with_brief_effort(settings::claude_brief_effort);
-                pr_briefs::PrBriefs::of(Arc::new(programs))
-            },
+            |programs| pr_briefs::PrBriefs::of(Arc::new(programs)),
         );
         let mut studio = Studio::with_roots(studio_understanding::worktree_root);
         studio.know_roots(saved_roots(log));

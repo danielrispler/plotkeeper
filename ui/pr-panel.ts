@@ -14,7 +14,7 @@
 // Map changes' Ratify and a decision's press play the Ratify step alone (#963) from the stored brief, writing nothing; when the brief closes
 // the panel reads the PR again, so what was ratified shows.
 
-import { briefWriters, insteadNodes, onBriefWriters } from "./brief-writer.js";
+import { briefWriters, insteadNodes, namedWriter, onBriefWriters } from "./brief-writer.js";
 import { canWrite } from "./brief-writer-model.js";
 import { availability, code, failure, held, hint, invoke, isUnavailable, keyed, listen, messageOf, patch, pressable, statusLine, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
@@ -105,7 +105,7 @@ async function write(at: Shown, press: boolean) {
   pressed.unwritten = null;
   draw();
   try {
-    const got = await invoke("pr_brief", { project: at.project, number: at.number, full: true, ...(press && { press }) });
+    const got = await invoke("pr_brief", { project: at.project, number: at.number, full: true, ...(press && { press, writer: namedWriter() }) });
     // A brief came at once (one stored meanwhile): it is read.
     if (got && !("writing" in got)) void read();
     await reloadMap().catch(failure("map"));
@@ -196,9 +196,9 @@ async function writeStory(at: Shown) {
   draw();
   at.box.querySelector(".pr-chapters")?.querySelector<HTMLElement>(".pr-section-title")?.focus();
   try {
-    await invoke("write_past_story", { project: at.project, number: at.number, landed: landedOf(at) ?? "" });
+    await invoke("write_past_story", { project: at.project, number: at.number, landed: landedOf(at) ?? "", writer: namedWriter() });
   } catch (e) {
-    failure("write_past_story")(e);
+    failure("write_past_story", "error")(e);
   }
   await read();
   at.asking = false;
@@ -306,7 +306,7 @@ function whatsNewNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
 
 // The brief's state while there is no current brief to read (#962): the waiting card while it is written, or why there is none; under the
 // explanations setting, a line on the waiting state.
-function waitNodes(sections: PrPanelView): HTMLElement[] {
+function waitNodes(project: string, sections: PrPanelView): HTMLElement[] {
   const wait = sections.wait;
   if (!wait) return [];
   if (wait.kind === "writing") {
@@ -318,7 +318,7 @@ function waitNodes(sections: PrPanelView): HTMLElement[] {
   const line = keyed(text("p", wait.line, "pr-quiet"), `wait-${wait.kind}`);
   if (wait.kind === "none") return [line];
   const block = keyed(text("div", "", "pr-story pr-instead"), "instead");
-  block.append(line, ...insteadNodes("pr"));
+  block.append(line, ...insteadNodes("pr", project));
   return [block];
 }
 
@@ -405,7 +405,7 @@ function storyNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   const press = () => {
     if (!isUnavailable(again)) void writeStory(at);
   };
-  const why = story.why ? [text("p", story.why, "pr-quiet pr-story-why"), ...(at.got?.panel.past?.reason === "no-writer" ? insteadNodes("pr") : [])] : [];
+  const why = story.why ? [text("p", story.why, "pr-quiet pr-story-why"), ...(at.got?.panel.past?.reason === "no-writer" ? insteadNodes("pr", at.project) : [])] : [];
   const again = keyed(pressable(text("button", story.kind === "failed" ? "Try again" : story.label, "primary pr-story-button"), null, press), "story-button");
   const { lines, share } = usageOf(story.cost);
   if (story.sent) {
@@ -429,7 +429,7 @@ function chaptersNode(at: Shown, sections: PrPanelView, got: Got): HTMLElement {
   const box = section("chapters", "Chapters", PR_PANEL.chapters, sections.read ?? "");
   // Focusable by code alone, for a press whose button goes.
   box.querySelector(".pr-section-title")?.setAttribute("tabindex", "-1");
-  box.append(...waitNodes(sections), ...askNodes(at, sections));
+  box.append(...waitNodes(at.project, sections), ...askNodes(at, sections));
   const story = storyNodes(at, sections);
   if (sections.removed) box.append(keyed(text("p", sections.removed, "removed-line"), "removed"));
   if (!got.brief || !sections.chapters.length) {

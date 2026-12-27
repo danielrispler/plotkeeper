@@ -3,7 +3,7 @@
 // to read or open has one row; a row opens the PR's panel (`pr-panel.ts`, spec #957). A map with no story yet also offers one merged PR to
 // try there (spec #1485), alone or as one line under the open PRs.
 
-import { briefWriters } from "./brief-writer.js";
+import { briefWriters, onBriefWriters } from "./brief-writer.js";
 import { canWrite, needsShort } from "./brief-writer-model.js";
 import { cut, failure, hint, invoke, keyed, pageStore, pressable, text } from "./dom.js";
 import { branchOf } from "./history.js";
@@ -189,6 +189,11 @@ const isOpen = () => toggleNow()?.getAttribute("aria-expanded") === "true";
 
 /** Hooks the tray into the map's draws. */
 export function startMapTray() {
+  // A row names the program its brief needs.
+  onBriefWriters(() => {
+    const view = currentMap();
+    if (view) paint(view, isOpen());
+  });
   onDraw((view) => {
     paint(view, isOpen());
     if (showsNow(view)) askOnce(view);

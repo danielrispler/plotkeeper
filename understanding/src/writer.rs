@@ -177,6 +177,11 @@ impl WriterKind {
         }
     }
 
+    /// What to install when it is not found, where its name alone misleads: on native Windows an npm `claude` does not count.
+    pub fn install_words(self, native_windows: bool) -> Option<&'static str> {
+        (native_windows && self == WriterKind::Claude).then_some(NATIVE_CLAUDE_NEEDED)
+    }
+
     /// Whether explanations may be written with `model`. `claude` takes any id, as it does for summaries.
     pub fn briefs_with(self, model: &str) -> bool {
         self == WriterKind::Claude || self.brief_models().iter().any(|m| m.model == model)

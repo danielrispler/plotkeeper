@@ -15,6 +15,15 @@ const hear: (() => void)[] = [];
 
 /** Who writes, null until the server said. */
 export const briefWriters = (): BriefWriters | null => who;
+/**
+ * The writer the words of a press name, which goes with it: the server sends nothing when another one writes by then. A press before the
+ * server said who writes is refused here, since its words could name nobody.
+ */
+export function namedWriter(): BriefWriterRow["kind"] | null {
+  if (who) return who.by?.kind ?? null;
+  if (unread) void refresh();
+  throw new Error("who writes explanations is not read yet. Try again in a moment.");
+}
 /** Runs `run` each time who writes changed. */
 export const onBriefWriters = (run: () => void) => void hear.push(run);
 
@@ -53,22 +62,24 @@ async function save(by: BriefWriterRow): Promise<string | null> {
   }
 }
 
-let offerError: string | null = null;
+// Why the last press on the offer was not saved, and where it was pressed: another panel, project or writer does not show it.
+let offerError: { at: string; said: string } | null = null;
 /**
  * Under a line that says the chosen program is missing: the button that picks the installed one, described by what that sends and to whom. The
- * press only picks it; the usual button then shows, with the new words. None when nothing else is installed.
+ * press only picks it; the usual button then shows, with the new words. None when nothing else is installed. `id`: the panel's; `project`: its.
  */
-export function insteadNodes(id: string): HTMLElement[] {
+export function insteadNodes(id: string, project: string): HTMLElement[] {
   const by = insteadOf(who);
   if (!by) return [];
-  const says = keyed(text("p", `${pickedLine(by)} Nothing is sent until you ask for one.`, "pr-quiet brief-writer-says"), `instead-says-${choiceId(by)}`);
+  const at = [id, project, choiceId(by)].join(" ");
+  const says = keyed(text("p", `${pickedLine(by)} This press sends nothing.`, "pr-quiet brief-writer-says"), `instead-says-${choiceId(by)}`);
   says.id = `${id}-instead-says`;
   const button = keyed(
     pressable(text("button", `Use ${by.name} instead`, "btn brief-writer-instead"), null, () => {
       if (isUnavailable(button)) return;
       availability(button, "", "Saving…");
       void save(by).then((error) => {
-        offerError = error;
+        offerError = error === null ? null : { at, said: error };
         if (error) for (const run of hear) run();
       });
     }),
@@ -76,7 +87,7 @@ export function insteadNodes(id: string): HTMLElement[] {
   );
   hint(button, `Write PR explanations and catch-ups with ${by.name}, ${by.model}`);
   button.setAttribute("aria-describedby", says.id);
-  return [button, says, ...(offerError ? [keyed(statusLine("error", offerError), "instead-error")] : [])];
+  return [button, says, ...(offerError?.at === at ? [keyed(statusLine("error", offerError.said), "instead-error")] : [])];
 }
 
 const pickOf = (writers: BriefWriters, value: string) => {
@@ -149,7 +160,7 @@ export function briefWriterSection(): HTMLElement {
   const draw = () => {
     const title = text("h3", "PR explanations and Catch up", "side-title");
     if (!who) return drawWithStatus(section, [title, unread ? statusLine("error", "Who writes them could not be read.", () => void refresh()) : statusLine("loading", "Reading who writes them…")], "");
-    const about = text("p", "Also a merged PR's story, a pre-flight and the sentence of Guard with a law.", "writer-hint");
+    const about = text("p", "Also a merged PR's story, a pre-flight (its issue or your words) and the sentence of Guard with a law.", "writer-hint");
     drawWithStatus(section, [title, about, ...rows(who), ...(said ? [text("p", said, `writer-outcome ${failed ? "failed" : "passed"}`)] : [])], said);
   };
   onBriefWriters(draw);

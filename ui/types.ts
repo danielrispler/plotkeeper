@@ -1202,6 +1202,8 @@ export type Wired = { wired: boolean; blocked: string | null; agents: ConnectedA
 // and `scripts/snap/base.ts` answers every command that is not `void`, so a fixture that lacks a command or a field fails `tsc` (#144).
 type None = Record<string, never>;
 type Project = { project: string };
+/** The writer the words of a press named (`namedWriter`): the server sends nothing when another one writes by then. */
+type NamedWriter = { writer?: BriefWriterRow["kind"] | null };
 type InPart = { project: string; part: string };
 type InPr = { project: string; number: number };
 type PrTarget = InPr & { landed?: string };
@@ -1399,20 +1401,20 @@ export interface Commands {
   map_update_undo: { args: InPart; reply: void };
   // `press`: the person pressed a button that says what is sent (#1486). Without it, and with `pr_consent` not "on", the reply is the
   // latest stored brief, stale or not, else null, and nothing is written.
-  pr_brief: { args: InPr & { full?: boolean | null; press?: boolean | null }; reply: BriefOpened | null };
+  pr_brief: { args: InPr & NamedWriter & { full?: boolean | null; press?: boolean | null }; reply: BriefOpened | null };
   // The latest stored brief as stored, stale or not, never a since story; it starts no write (spec #957).
   pr_brief_stored: { args: PrTarget; reply: BriefView | null };
   past_story_gh: { args: Project; reply: PastGh };
   // Picked from local Git, with no `gh` and no model call; null with nothing to offer.
   pr_to_try: { args: Project; reply: PrToTry | null };
-  write_past_story: { args: InPr & { landed: string }; reply: PastStart };
+  write_past_story: { args: InPr & NamedWriter & { landed: string }; reply: PastStart };
   pr_panel: { args: PrTarget; reply: PrPanel };
   // `older` (#638): "Read the one you have", the stored catch-up of an earlier fog list while it still holds.
-  part_catch_up: { args: InPart & { older?: boolean | null }; reply: CatchUpOpened | null };
+  part_catch_up: { args: InPart & NamedWriter & { older?: boolean | null }; reply: CatchUpOpened | null };
   part_catch_up_done: { args: InPart & { fog: string[] }; reply: void };
   pr_diff: { args: PrDiffArgs; reply: CommitFiles };
   pre_flight_issues: { args: Project; reply: OpenIssue[] };
-  pre_flight_predict: { args: Project & { issue?: number | null; text?: string | null }; reply: PreFlight };
+  pre_flight_predict: { args: Project & NamedWriter & { issue?: number | null; text?: string | null }; reply: PreFlight };
   pre_flight_pick: { args: Project & { parts: string[] }; reply: PreFlight };
   pre_flight_clear: { args: Project; reply: null };
   micro_world_explore: { args: Project & { subject: { kind: "flow"; id: string } | { kind: "figure"; pr: number; chapter: number; step: number } }; reply: Explored };
@@ -1465,7 +1467,7 @@ export interface Commands {
   law_patch_discard: { args: Project & { id: string }; reply: void };
   law_patch_open: { args: Project & { id: string }; reply: LawPatchOpened };
   new_law: { args: Project & { law: NewLaw; guards?: number | null }; reply: BackLawStarted };
-  guard_draft: { args: PrTarget; reply: NewLaw };
+  guard_draft: { args: PrTarget & NamedWriter; reply: NewLaw };
   runs_resume: { args: None; reply: void };
   select: { args: { id: string | null }; reply: Selection | null };
   selected: { args: None; reply: Selection | null };

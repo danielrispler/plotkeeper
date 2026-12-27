@@ -1,7 +1,7 @@
 //! The commands and lookups the server answers about briefs, by project.
 
 use super::{
-    BriefView, BusyGuard, ChangedFile, Did, ExplainUsage, GitReading, Opened, PastOffer,
+    BriefView, BusyGuard, ChangedFile, Chosen, Did, ExplainUsage, GitReading, Opened, PastOffer,
     PastReason, PastState, PrPanel, Reading, Writing, chapter_titles, chapters_read, end_lookup,
     is_story, lit_parts, on_lookup, on_open, on_open_since, since_read, since_view, view_of,
 };
@@ -11,7 +11,7 @@ use crate::settings::{PrConsent, pr_consent};
 use serde::Serialize;
 use std::{path::Path, sync::Arc};
 use studio_understanding::{
-    CallError,
+    CallError, WriterKind,
     pr_brief::{
         BriefStore, BriefWriter, CommitOnly, PrMeta, PrSource, StoredBrief, fetch_meta, gather,
     },
@@ -270,7 +270,7 @@ pub fn pr_brief(
     project: String,
     number: u64,
     full: bool,
-    press: bool,
+    press: Option<WriterKind>,
 ) -> Result<Option<Opened>, String> {
     let briefs = &app.briefs;
     let store = store_of(&project).ok_or("no data folder")?;
@@ -297,11 +297,16 @@ pub fn pr_brief(
             &project, &store, stored, true,
         )))));
     }
-    let asked = press || pr_consent(&project) == PrConsent::On;
+    let asked = press.is_some() || pr_consent(&project) == PrConsent::On;
     if !asked {
         return Ok(store
             .latest(number)
             .map(|latest| Opened::Brief(Box::new(view_of(&project, &store, latest, true)))));
+    }
+    if let (Some(_), Some(named)) = (&chosen, press) {
+        briefs
+            .chosen_as(named)
+            .map_err(|needs| format!("Explaining a PR needs {needs}"))?;
     }
     // Without its writer a full brief cannot be rewritten, so the latest one opens; a short brief, made by code, is written as ever.
     if chosen.is_none()
@@ -343,7 +348,7 @@ pub fn pr_brief(
                             app.events
                                 .emit("map-landed", serde_json::json!(project.clone()));
                             // The full brief is a start of its own, so the answer is read again.
-                            if press || pr_consent(&project) == PrConsent::On {
+                            if press.is_some() || pr_consent(&project) == PrConsent::On {
                                 claim = briefs.claim_asked(&project, number, press);
                             }
                             claim.is_some()
@@ -462,6 +467,7 @@ pub fn write_past_story(
     project: String,
     number: u64,
     landed: String,
+    named: WriterKind,
 ) -> Result<PastStart, String> {
     let landed = landed.to_ascii_lowercase();
     let repo = Path::new(&project);
@@ -471,6 +477,8 @@ pub fn write_past_story(
     if let Some(reason) = landed_reason(&app.briefs, &project, &landed)? {
         return Ok(PastStart::Refused { reason });
     }
+    // Before `gh` is asked for the PR's text, which takes seconds in which the choice can change.
+    let chosen = (app.briefs.chosen_as(named)).map_err(|needs| format!("Stories need {needs}"))?;
     let Some(claim) = app.briefs.claim_past(&project, &landed) else {
         return Ok(PastStart::Writing);
     };
@@ -486,7 +494,8 @@ pub fn write_past_story(
     std::thread::spawn(move || {
         let changed = || app.events.emit("map-landed", serde_json::json!(project));
         changed();
-        let result = app.briefs.write_claimed(
+        let result = write_claimed(
+            &chosen,
             &project,
             &landed,
             Some(app.briefs.gh_path()),
@@ -719,8 +728,10 @@ pub fn guard_draft(
     project: String,
     number: u64,
     landed: Option<String>,
+    named: WriterKind,
 ) -> Result<crate::back_a_law::NewLaw, String> {
-    let chosen = (app.briefs.chosen()).map_err(|needs| format!("Drafting a law needs {needs}"))?;
+    let chosen =
+        (app.briefs.chosen_as(named)).map_err(|needs| format!("Drafting a law needs {needs}"))?;
     let open = app.prs.ready(&project).iter().any(|r| r.number == number);
     let repo = Path::new(&project);
     if let Some(commit) = &landed {
@@ -847,69 +858,68 @@ impl super::PrBriefs {
         let _claim = self
             .claim_past(project, commit)
             .ok_or("this story is already being written")?;
-        self.write_claimed(project, commit, gh, store, state, PastWrite::Trial)
+        let chosen = (self.chosen()).map_err(|needs| format!("Stories need {needs}"))?;
+        write_claimed(&chosen, project, commit, gh, store, state, PastWrite::Trial)
     }
+}
 
-    fn write_claimed(
-        &self,
-        project: &str,
-        commit: &str,
-        gh: Option<&str>,
-        store: &BriefStore,
-        state: Option<&Path>,
-        request: PastWrite<'_>,
-    ) -> Result<StoredBrief, CallError> {
-        use studio_understanding::pr_brief::{gather_past, past_meta, write_pr_brief_staged};
-        let repo = Path::new(project);
-        let landing = crate::history::landing(repo, commit)?;
-        let base = crate::history::parent_of(repo, commit);
-        let today = crate::map::read_map(repo)
-            .source
-            .ok_or("this project has no map")?;
-        let meta = PrMeta {
-            number: landing.number,
-            head: commit.into(),
-            merged_at: landing.date,
-            title: landing.subject,
-            body: landing.body,
-            ..Default::default()
-        };
-        let (meta, reason) = past_meta(repo, gh, meta)?;
-        // Never spend another write on the same commit-only facts.
-        if matches!(request, PastWrite::Panel { rewrite: true, .. }) && reason.is_some() {
-            return Err("the PR description is still unavailable".into());
-        }
-        let mut source = gather_past(repo, &base, meta, today, reason)?;
-        // The landing may predate the current repository or have no verified author.
-        check_source(repo, &base, &mut source, false);
-        source.tier_overrides = match state {
-            Some(file) => crate::map::read_user(file, project),
-            None => user_of(project).unwrap_or_default(),
-        }
-        .tiers;
-        if let Some(old) = store.past(landing.number, commit) {
-            source.earlier_decisions = old.brief.decisions;
-        }
-        let chosen = self
-            .chosen()
-            .map_err(|needs| format!("Stories need {needs}"))?;
-        let story = write_pr_brief_staged(
-            chosen.writer.as_ref(),
-            &chosen.model,
-            &source,
-            store,
-            |line| log::warn!("past PR at {commit}: {line}"),
-            |stage| {
-                if let PastWrite::Panel { report, .. } = request {
-                    report(stage);
-                }
-            },
-        )?;
-        if let Some(file) = state {
-            crate::map::update_user(file, project, |u| {
-                u.fog.past_reads.remove(commit);
-            })?;
-        }
-        Ok(story)
+/// The story of landed `commit` written by `chosen`, under a claim the caller holds.
+fn write_claimed(
+    chosen: &Chosen,
+    project: &str,
+    commit: &str,
+    gh: Option<&str>,
+    store: &BriefStore,
+    state: Option<&Path>,
+    request: PastWrite<'_>,
+) -> Result<StoredBrief, CallError> {
+    use studio_understanding::pr_brief::{gather_past, past_meta, write_pr_brief_staged};
+    let repo = Path::new(project);
+    let landing = crate::history::landing(repo, commit)?;
+    let base = crate::history::parent_of(repo, commit);
+    let today = crate::map::read_map(repo)
+        .source
+        .ok_or("this project has no map")?;
+    let meta = PrMeta {
+        number: landing.number,
+        head: commit.into(),
+        merged_at: landing.date,
+        title: landing.subject,
+        body: landing.body,
+        ..Default::default()
+    };
+    let (meta, reason) = past_meta(repo, gh, meta)?;
+    // Never spend another write on the same commit-only facts.
+    if matches!(request, PastWrite::Panel { rewrite: true, .. }) && reason.is_some() {
+        return Err("the PR description is still unavailable".into());
     }
+    let mut source = gather_past(repo, &base, meta, today, reason)?;
+    // The landing may predate the current repository or have no verified author.
+    check_source(repo, &base, &mut source, false);
+    source.tier_overrides = match state {
+        Some(file) => crate::map::read_user(file, project),
+        None => user_of(project).unwrap_or_default(),
+    }
+    .tiers;
+    if let Some(old) = store.past(landing.number, commit) {
+        source.earlier_decisions = old.brief.decisions;
+    }
+    let story = write_pr_brief_staged(
+        chosen.writer.as_ref(),
+        &chosen.model,
+        &source,
+        store,
+        |line| log::warn!("past PR at {commit}: {line}"),
+        |stage| {
+            if let PastWrite::Panel { report, .. } = request {
+                report(stage);
+            }
+        },
+    )?;
+    if let Some(file) = state {
+        crate::map::update_user(file, project, |u| {
+            u.fog.past_reads.remove(commit);
+        })?;
+    }
+    Ok(story)
 }

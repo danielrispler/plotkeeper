@@ -12,6 +12,8 @@
 // one patch, proven and reviewed like back a law.
 
 import { confirmed, failure, hint, invoke, messageOf, pressable, promptBox, scrollingPre, text, type Confirm } from "./dom.js";
+import { briefWriters, namedWriter } from "./brief-writer.js";
+import { sentLine } from "./brief-writer-model.js";
 import { diffLines } from "./diff.js";
 import { currentMap, onDraw, registerLayer, reloadMap, shownProject } from "./map.js";
 import { prTarget } from "./map-brief-model.js";
@@ -286,7 +288,7 @@ export function guardNodes(offer: GuardOffer, patches: LawPatch[] | null | undef
   }
   if (list.children.length) row.append(list);
   if (adding) row.append(...adding);
-  else row.append(button("Add a new law", "The writer drafts a law from this PR's facts; you confirm or edit it before a run adds it with its test", act.add));
+  else row.append(button("Add a new law", `${briefWriters()?.by?.name ?? "The writer"} drafts a law from this PR's brief; you confirm or edit it before a run adds it with its test. ${sentLine(briefWriters(), "the brief and your map")}`, act.add));
   return row;
 }
 
@@ -355,7 +357,8 @@ export function guardRow(view: MapView, pr: number, guard: Guard, redraw: () => 
       const asked: NonNullable<typeof confirming> = { project, pr, landed, draft: null, line: null };
       confirming = asked;
       redraw();
-      invoke("guard_draft", prTarget(project, pr, landed))
+      const drafted = async () => invoke("guard_draft", { ...prTarget(project, pr, landed), writer: namedWriter() });
+      drafted()
         .then((draft) => (asked.draft = draft))
         .catch((e) => Object.assign(asked, { draft: { id: "", on: guard.parts[0] ?? "", text: "" }, line: messageOf(e) }))
         .finally(() => confirming === asked && redraw());

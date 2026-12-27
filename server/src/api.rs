@@ -7,7 +7,7 @@ use crate::{App, answer as server_answer, stop_rules};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use std::sync::Arc;
-use studio_understanding::FormAnswers;
+use studio_understanding::{FormAnswers, WriterKind};
 
 /// Why a command did not answer.
 #[derive(Debug)]
@@ -45,6 +45,11 @@ fn snake(key: &str) -> String {
 fn arg<T: DeserializeOwned>(args: &Args, key: &str) -> Result<T, Failure> {
     let value = args.get(key).cloned().unwrap_or(Value::Null);
     serde_json::from_value(value).map_err(|e| Failure::Bad(format!("{key}: {e}")))
+}
+
+/// The writer a press named when it said who gets the text. A page from before there was a choice always meant Claude Code.
+fn named_writer(args: &Args) -> Result<WriterKind, Failure> {
+    Ok(arg::<Option<WriterKind>>(args, "writer")?.unwrap_or_default())
 }
 
 /// All of a command's arguments as one value, for a command whose arguments are a wire type.
@@ -357,7 +362,10 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "number")?,
             arg::<Option<bool>>(a, "full")?.unwrap_or(false),
-            arg::<Option<bool>>(a, "press")?.unwrap_or(false),
+            arg::<Option<bool>>(a, "press")?
+                .unwrap_or(false)
+                .then(|| named_writer(a))
+                .transpose()?,
         )),
         "pr_brief_stored" => res(crate::pr_briefs::pr_brief_stored(
             app,
@@ -370,6 +378,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "number")?,
             arg(a, "landed")?,
+            named_writer(a)?,
         )),
         "past_story_gh" => res(app.briefs.past_story_gh(arg(a, "project")?)),
         "pr_panel" => res(crate::pr_briefs::pr_panel(
@@ -399,6 +408,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "part")?,
             arg::<Option<bool>>(a, "older")?.unwrap_or(false),
+            named_writer(a)?,
         )),
         "part_catch_up_done" => res(crate::part_catch_ups::part_catch_up_done(
             app,
@@ -412,6 +422,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "issue")?,
             arg(a, "text")?,
+            named_writer(a)?,
         )),
         "pre_flight_pick" => res(crate::pre_flight::pre_flight_pick(
             app,
@@ -527,6 +538,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             arg(a, "project")?,
             arg(a, "number")?,
             arg(a, "landed")?,
+            named_writer(a)?,
         )),
         "law_patch_open" => res(app
             .laws

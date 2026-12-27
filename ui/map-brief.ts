@@ -16,6 +16,7 @@
 // reader (`catch-up-draft`) that never moves on by itself, each with a mark of where its check stands, and `Stream` holds what he has read.
 
 import { failure, hint, invoke, keyed, listen, messageOf, pressable, sayAction, svg, text, watchConnection } from "./dom.js";
+import { briefWriters } from "./brief-writer.js";
 import { currentMap, nameIn, onDraw, registerLayer, setBrief, type MapView } from "./map.js";
 import { saysWriting } from "./pr-panel-model.js";
 import { closeDrawer, openDrawer } from "./map-drawer.js";
@@ -282,7 +283,7 @@ export async function openCatchUpOf(project: string, part: string, older = false
   const writing = () => stageOf(own(currentMap()?.state.catch_ups, part));
   hearDrafts();
   const asked = await ask(
-    () => invoke("part_catch_up", older ? { project, part, older } : { project, part }),
+    () => invoke("part_catch_up", { project, part, ...(older && { older }), writer: briefWriters()?.by?.kind ?? null }),
     // A catch-up has no tray row for the wait to mark.
     () => showWriting(null, writing(), CATCH_UP_WAIT),
     (e) => unsaved("part_catch_up", `Catch up did not open: ${messageOf(e)}`)(e),
