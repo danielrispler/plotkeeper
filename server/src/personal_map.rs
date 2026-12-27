@@ -29,6 +29,8 @@ pub(crate) fn team_file(root: &Path) -> PathBuf {
 /// The place of the Personal map of the repository that holds `folder`, whichever of its worktrees that is.
 pub(crate) fn place(folder: &Path) -> Result<PathBuf, String> {
     let shared = studio_workbench::common_dir(folder)?;
+    // The page and agents are told this path, and Git names its folder with `/` on Windows too.
+    let shared: PathBuf = shared.components().collect();
     Ok(shared.join("plotkeeper").join(system_map::MAP_FILE))
 }
 

@@ -489,8 +489,11 @@ fn a_map_changed_after_its_copy_was_made_is_not_replaced_until_the_agent_brings_
                     let problems = import["problems"].as_array().unwrap();
                     let said = problems[0].as_str().unwrap();
                     assert_eq!(problems.len(), 1, "{changed}: {said}");
-                    let place = b.place().display().to_string();
-                    assert!(said.contains(&place), "{changed}: {said}");
+                    let place: PathBuf = b.place().components().collect();
+                    let place = place.display().to_string();
+                    // What `canonicalize` puts before a Windows path.
+                    let place = place.strip_prefix(r"\\?\").unwrap_or(&place);
+                    assert!(said.contains(place), "{changed}: {said}");
                     assert!(said.contains("changed in plotkeeper"), "{changed}: {said}");
                 } else {
                     let before = b.told();
