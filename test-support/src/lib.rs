@@ -5,7 +5,10 @@
 
 pub mod fake;
 pub mod mock_api;
-pub use fake::{Behaviour, Call, Helper, calls, fake, helper_pid, running};
+pub use fake::{
+    Behaviour, Call, Helper, calls, codex_answers, codex_calls, fake, fake_codex, helper_pid,
+    running,
+};
 
 #[cfg(unix)]
 use std::time::{Duration, Instant};

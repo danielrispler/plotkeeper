@@ -755,11 +755,11 @@ export type BackLawStarted = { kind: "run"; id: string } | { kind: "refused"; li
  * when the last write for it failed; or the chapter of the one PR's brief that lights the part. `outline`, with `ready`: what the sheet's
  * catch-up card shows of the stored one (#636), never its gist. `older`, while none is stored for the current list: the stored one written
  * for an earlier list whose every entry is still fogged (#638), its outline and the fog entries it covers (`fog`, their commits). `muted`:
- * why a press cannot write one (no `claude`), while none is stored for the current list (#1671). `not_sent`, with `failed`: nothing was
- * sent, as the secret check failed.
+ * why a press cannot write one (no `claude`), while none is stored for the current list (#1671). `refused`, with `failed`:
+ * why plotkeeper stopped it, in the words to show.
  */
 export type CatchUpOffer =
-  | { kind: "catch-up"; ready: boolean; writing: boolean; failed: boolean; not_sent?: boolean; stage?: CatchUpStage; outline?: CatchUpOutline; older?: { outline: CatchUpOutline; fog: string[] }; muted?: string }
+  | { kind: "catch-up"; ready: boolean; writing: boolean; failed: boolean; refused?: string; stage?: CatchUpStage; outline?: CatchUpOutline; older?: { outline: CatchUpOutline; fog: string[] }; muted?: string }
   | { kind: "chapter"; pr: number; chapter: number };
 /**
  * A stored part catch-up's title and, per step of its one chapter, the step's kind (`k`), headline (`h`) and, on a Must stay true
@@ -857,10 +857,11 @@ export type MapReview = { head: string; state: "idle" | "reviewing" | "done" | "
 // `read` and `chapters_read` (spec #957) count at the stored brief's head, the brief Daniel can see: `chapters_read` holds the indices of its chapters
 // read to their end, absent when none; a read at an older head does not count, one at the stored head does while the PR's head moved on (stale).
 // `asked`: the write running now (`writing`) was asked for by a press, or by an open in a project that is "on" (`pr_brief`), not written ahead; absent otherwise.
-// `not_sent`, with `failed`: nothing was sent, as the secret check failed. Without `failed`: only the "Since you read" story was stopped that way.
+// `refused`: why plotkeeper stopped the write, in the words to show (the secret check, or a writer whose tools are not surely off). Without
+// `failed`: only the "Since you read" story was stopped.
 // `quiet`: nothing tracked changed at this head, so there is nothing to explain; with `chapters`, those are of an older push's brief.
 export type BriefInfo = {
-  stale: boolean; writing: boolean; chapters: string[]; quiet: boolean; read?: boolean; chapters_read?: number[]; asked?: boolean; failed?: boolean; not_sent?: boolean; note?: string;
+  stale: boolean; writing: boolean; chapters: string[]; quiet: boolean; read?: boolean; chapters_read?: number[]; asked?: boolean; failed?: boolean; refused?: string; note?: string;
   since?: string; since_chapters?: string[]; short?: boolean;
 };
 export type ReadyPr = { number: number; title: string; head: string; branch?: string; brief: BriefInfo | null };
@@ -939,7 +940,7 @@ export type PastOffer = {
   // Null for a writer that tells no cost.
   estimate: Figure | null;
   median_ms: number | null;
-} & ({ state: "ready" | "stored" } | { state: "failed"; /** The secret check failed, so nothing was sent. */ not_sent?: boolean } | { state: "writing"; stage: CatchUpStage });
+} & ({ state: "ready" | "stored" } | { state: "failed"; /** Why plotkeeper stopped the write, in the words to show. */ refused?: string } | { state: "writing"; stage: CatchUpStage });
 /**
  * What `pr_panel` answers (`PrPanel` in `server/src/pr_briefs/view.rs`, spec #957): what the PR panel shows beyond the stored brief, for an open or a
  * merged PR. `branch`: null once merged. `head`: the PR's head while open, its landed commit once merged. `brief_head`: the

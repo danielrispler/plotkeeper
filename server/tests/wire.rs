@@ -67,7 +67,7 @@ fn catch_ups() -> BTreeMap<String, studio_server::part_catch_ups::Offer> {
                 ready: true,
                 writing: false,
                 failed: false,
-                not_sent: false,
+                refused: None,
                 stage: None,
                 outline: Some(outline()),
                 older: None,
@@ -80,7 +80,7 @@ fn catch_ups() -> BTreeMap<String, studio_server::part_catch_ups::Offer> {
                 ready: false,
                 writing: true,
                 failed: false,
-                not_sent: true,
+                refused: Some("Not sent: the secret check failed.".into()),
                 stage: Some(studio_understanding::pr_brief_check::Stage::Fixing { claims: 2 }),
                 outline: None,
                 older: Some(studio_server::part_catch_ups::Older {
@@ -228,7 +228,7 @@ fn ready() -> Vec<Ready> {
         asked: true,
         quiet: false,
         failed: true,
-        not_sent: true,
+        refused: Some("Not sent: the secret check failed.".into()),
         note: Some("Rebased onto main, nothing new in the PR".into()),
         since: Some("What changed since you read".into()),
         since_chapters: vec!["The read".into(), "The fog".into()],
@@ -1416,10 +1416,10 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             }),
         ),
         (
-            // A merged PR's story that the secret check stopped.
+            // A merged PR's story that plotkeeper stopped.
             "PastOffer",
             json(PastOffer {
-                state: PastState::Failed { not_sent: true },
+                state: PastState::Failed { refused: Some("Codex 0.180.0 can't confirm that its tools are off, so nothing was sent. Update Codex, or pick another program.".into()) },
                 reason: None,
                 rewrite_with_gh: false,
                 estimate: Some(figure("$0.19–$0.34", false)),
@@ -1429,7 +1429,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         (
             "PastOffer",
             json(PastOffer {
-                state: PastState::Failed { not_sent: false },
+                state: PastState::Failed { refused: None },
                 reason: Some(PastReason::NoPart),
                 rewrite_with_gh: false,
                 estimate: Some(figure("$0.19–$0.34", false)),

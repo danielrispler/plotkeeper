@@ -3,7 +3,7 @@
 use crate::{part_catch_up, pr_brief, writer::prints};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
-use studio_test_support::{Behaviour, Call, calls, fake};
+use studio_test_support::{Behaviour, Call, calls, codex_calls, fake, fake_codex};
 use studio_understanding::{
     CallError, ClaudeWriter, WriterKind,
     part_catch_up::{CatchUpStore, build_catch_up_facts, write_part_catch_up},
@@ -34,7 +34,7 @@ fn rig(behaviour: Behaviour) -> Rig {
             "claude",
             &record(prints(r#"{"result":"claude's"}"#)),
         ),
-        codex: fake(dir.path(), "codex", &record(behaviour)),
+        codex: fake_codex(dir.path(), "codex", &record(behaviour)),
         dir,
     }
 }
@@ -81,9 +81,9 @@ fn assert_runs_at_sol_medium_without_tools(call: &Call) {
         "--ephemeral",
         "--ignore-user-config",
         &format!("--model {SOL}"),
-        r#"model_reasoning_effort="medium""#,
-        "features.shell_tool=false",
-        r#"web_search="disabled""#,
+        "--effort medium",
+        "--disable shell_tool",
+        "--web-search disabled",
     ] {
         assert!(args.contains(wanted), "no {wanted}: {args}");
     }
@@ -126,7 +126,7 @@ fn codex_writes_checks_and_retries_an_explanation_and_a_catch_up_at_one_model_an
         (&part, &catch_ups.records()[0], "You write a part catch-up"),
     ] {
         assert!(calls(&rig.claude).is_empty(), "{starts}");
-        let asked = calls(&rig.codex);
+        let asked = codex_calls(&rig.codex);
         assert_eq!(asked.len(), 3, "{starts}");
         asked
             .iter()
@@ -229,7 +229,7 @@ fn a_secret_in_the_facts_or_the_prompt_never_reaches_codex_and_is_reported() {
         assert_eq!(reply.unwrap().removed.len(), 1);
     }
     assert_eq!(heard, ["{}"], "its reply comes whole");
-    let asked = calls(&rig.codex);
+    let asked = codex_calls(&rig.codex);
     assert_eq!(asked.len(), 3);
     for call in asked {
         assert!(!call.stdin.contains(&secret) && !call.args.join(" ").contains(&secret));

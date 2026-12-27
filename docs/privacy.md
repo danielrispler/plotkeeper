@@ -34,7 +34,7 @@ From version 0.13.0, plotkeeper keeps and sends less. Secret-named files are tol
 
 ## What is sent to an AI provider
 
-For all of these but an API key, plotkeeper runs the provider's own command on your computer (`claude`, `codex` and so on), with your own login. The text goes wherever that command is set up to send it, except that plotkeeper ignores your Codex config file and uses only your Codex login.
+For all of these but an API key, plotkeeper runs the provider's own command on your computer (`claude`, `codex` and so on), with your own login. The text goes wherever that command is set up to send it, except that plotkeeper ignores your Codex config file and uses only your Codex login. Before it sends Codex anything, it asks the installed Codex to confirm that its tools are off, and sends nothing if it can't.
 
 ### Off until you turn it on
 

@@ -2,7 +2,6 @@
 
 import { sentLine } from "./brief-writer-model.js";
 import { counted, own } from "./map-model.js";
-import { NOT_SENT } from "./words.js";
 import type { BriefStep, BriefWriters, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, UnreadCommit, FogListEntry, MapState, StoredCatchUp } from "./types.js";
 
 // ---- The part catch-up (spec #378, ticket #391): what a fogged part's sheet offers, from the server's `catch_ups`.
@@ -24,7 +23,7 @@ export function fogActions(fog: Fog | undefined, offer: CatchUpOffer | undefined
           label: offer.outline ? `Catch up · ${counted(offer.outline.steps.length, "step", "steps")}` : "Catch up",
           title: `One story of what changed here since you caught up. Reading it to the end takes the mist off.${who && !offer.ready && !offer.writing && !offer.muted ? ` ${sentLine(who, "these commits' text, up to 64 KB of their diff, and your map")}` : ""}`,
           note: offer.muted ?? (offer.writing ? stageLabel(offer.stage)
-            : offer.failed ? (offer.not_sent ? `${NOT_SENT} Press to try again` : "The last write failed; press to try again")
+            : offer.failed ? (offer.refused ? `${offer.refused} Press to try again` : "The last write failed; press to try again")
             : !offer.ready && !offer.older ? "the story starts in a few seconds" : null),
           why: offer.muted ?? null,
           open: { kind: "catch-up" },

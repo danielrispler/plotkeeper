@@ -1,16 +1,19 @@
 //! The one card writer contract (#327, spec #319, "The writer"). A call takes a system prompt, a user prompt, an
 //! optional JSON schema, a model, an effort and a timeout, and gives text, parsed JSON and usage, or a typed failure.
-//! Per writer only four things differ, all here: a command template (`build_command`), an output extractor and a
-//! failure classifier (`read_reply`) and a model list (`WriterKind::models`). The process handling is shared, in
+//! Per writer only four things differ, all here: a command template (`build_command`; Codex's own, `codex_command`, takes the locks
+//! it confirmed, `codex_locks`), an output extractor and a failure classifier (`read_reply`) and a model list (`WriterKind::models`). The process handling is shared, in
 //! `ClaudeWriter`. An API-key writer takes the contract's HTTP path instead (`http_writer`, spec #320, "The contract gains
 //! an HTTP path"); both paths end in `finish`, so a caller cannot tell which one wrote.
-use crate::outgoing::{CheckFailed, Cleared, Removed, add_up};
+use crate::{
+    codex_locks::{self, Confirmed},
+    outgoing::{CheckFailed, Cleared, Removed, add_up},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fmt,
     path::Path,
-    process::{Command, ExitStatus, Output},
+    process::{Command, ExitStatus},
     time::Duration,
 };
 
@@ -437,6 +440,8 @@ pub enum FailureKind {
     Empty,
     /// The secret check failed, so nothing was sent.
     NotSent,
+    /// The program did not confirm that its tools are off, or a reply showed one used (`codex_locks`). The detail is the whole line.
+    Locks,
     Other,
 }
 
@@ -459,6 +464,14 @@ impl WriterError {
 
     pub(crate) fn not_sent(program: WriterKind, failed: CheckFailed) -> Self {
         Self::new(FailureKind::NotSent, program, failed.to_string())
+    }
+
+    pub(crate) fn not_started(program: WriterKind, error: &std::io::Error) -> Self {
+        let kind = match error.kind() {
+            std::io::ErrorKind::NotFound => FailureKind::NotInstalled,
+            _ => FailureKind::Other,
+        };
+        Self::new(kind, program, format!("({error})"))
     }
 }
 
@@ -485,16 +498,23 @@ impl From<&str> for Written {
     }
 }
 
-/// Why a writer's call gave nothing: the secret check failed, so nothing was sent, or one line for the log.
+/// Why a writer's call gave nothing: the secret check failed, so nothing was sent, the program's tools are not surely off, in the
+/// words the page shows, or one line for the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallError {
     NotSent(CheckFailed),
+    Locks(String),
     Failed(String),
 }
 
 impl CallError {
-    pub fn not_sent(&self) -> bool {
-        matches!(self, Self::NotSent(_))
+    /// Why plotkeeper itself stopped the call, as the page says it; none when the writer failed. Asking again changes nothing.
+    pub fn refused(&self) -> Option<String> {
+        match self {
+            Self::NotSent(failed) => Some(format!("{failed}.")),
+            Self::Locks(words) => Some(words.clone()),
+            Self::Failed(_) => None,
+        }
     }
 }
 
@@ -502,7 +522,7 @@ impl fmt::Display for CallError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::NotSent(failed) => failed.fmt(f),
-            Self::Failed(line) => f.write_str(line),
+            Self::Locks(line) | Self::Failed(line) => f.write_str(line),
         }
     }
 }
@@ -529,6 +549,7 @@ impl From<WriterError> for CallError {
     fn from(error: WriterError) -> Self {
         match error.kind {
             FailureKind::NotSent => Self::NotSent(CheckFailed),
+            FailureKind::Locks => Self::Locks(error.detail),
             _ => Self::Failed(error.to_string()),
         }
     }
@@ -554,7 +575,7 @@ impl WriterError {
     /// Why the call failed and what to do about it, each writer with its own fix: what a Test shows, and the notice's
     /// words after its opening.
     pub fn reason(&self) -> String {
-        if self.kind == FailureKind::NotSent
+        if matches!(self.kind, FailureKind::NotSent | FailureKind::Locks)
             || self.kind == FailureKind::NotInstalled
                 && matches!(
                     self.detail.as_str(),
@@ -604,7 +625,7 @@ impl WriterError {
             }
             (FailureKind::NotInstalled, "agent") => "Install the Cursor CLI, or fix its path.",
             (FailureKind::NotInstalled, _) => "Install Claude Code, or fix its path.",
-            (FailureKind::Empty | FailureKind::NotSent, _) => {
+            (FailureKind::Empty | FailureKind::NotSent | FailureKind::Locks, _) => {
                 "Run it by hand to see why; it tries again at the next turn."
             }
             (FailureKind::Other, _) => {
@@ -626,7 +647,7 @@ impl WriterError {
 impl fmt::Display for WriterError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let program = self.program;
-        if self.kind == FailureKind::NotSent {
+        if matches!(self.kind, FailureKind::NotSent | FailureKind::Locks) {
             return f.write_str(&self.detail);
         }
         let what = match self.kind {
@@ -638,7 +659,7 @@ impl fmt::Display for WriterError {
             FailureKind::Timeout => "ran past its timeout and was stopped",
             FailureKind::NotInstalled => "did not start",
             FailureKind::Empty => "printed nothing",
-            FailureKind::NotSent | FailureKind::Other => "failed",
+            FailureKind::NotSent | FailureKind::Locks | FailureKind::Other => "failed",
         };
         match self.detail.as_str() {
             "" => write!(f, "`{program}` {what}"),
@@ -648,24 +669,9 @@ impl fmt::Display for WriterError {
     }
 }
 
-/// What turns Codex's tools off, one switch each, as it has none for all: its shell, web search, hooks, reading an image
-/// from anywhere on the disk, the apps of the user's ChatGPT account (GitHub, Gmail), image generation and subagents
-/// (#1674). Given as `-c` keys, not as flags: a Codex too old for a key ignores it, and fails on a flag it does not know.
-const CODEX_TOOLS_OFF: [&str; 7] = [
-    "features.shell_tool=false",
-    "web_search=\"disabled\"",
-    "features.hooks=false",
-    "features.view_image=false",
-    "features.apps=false",
-    "features.image_generation=false",
-    CODEX_SUBAGENTS_OFF,
-];
-
-/// Turns Codex's subagents off. A Codex before 0.145.0 does not start with it (`without_refused_switch`).
-const CODEX_SUBAGENTS_OFF: &str = "agents.enabled=false";
-
 /// The command that makes `request`, and what goes on its standard input: the program's own template. Both run in
-/// `folder`, a neutral empty one, and with `PLOTKEEPER_INTERNAL=1`, so the hook never records the run (#323).
+/// `folder`, a neutral empty one, and with `PLOTKEEPER_INTERNAL=1`, so the hook never records the run (#323). Codex's is
+/// [`codex_command`].
 pub fn build_command(
     kind: WriterKind,
     program: &Path,
@@ -727,30 +733,7 @@ pub fn build_command(
             // limit: a turn's text can pass what Windows takes as a command line and Linux as one argument.
             lead(request)
         }
-        WriterKind::Codex => {
-            // `CODEX_TOOLS_OFF` takes most of Codex's tools away. What is left runs in the read-only sandbox, without the
-            // user's config (and so without their MCP servers) or their rules, as a command they allow runs outside the
-            // sandbox, in the empty folder. `--json` prints events, which hold the reply and usage.
-            command
-                .args(["exec", "--skip-git-repo-check", "-s", "read-only"])
-                .args(["--ephemeral", "--ignore-user-config", "--ignore-rules"])
-                .arg("--json");
-            if let Some(model) = request.model() {
-                command.args(["--model", kind.model(model)]);
-            }
-            if let Some(effort) = effort {
-                command.args(["-c", &format!("model_reasoning_effort=\"{effort}\"")]);
-            }
-            if let Some(schema) = &schema {
-                command
-                    .arg("--output-schema")
-                    .arg(schema_file(folder, schema));
-            }
-            command.args(CODEX_TOOLS_OFF.iter().flat_map(|switch| ["-c", switch]));
-            // `-`: the prompt on standard input. Codex has no system prompt flag, so the system prompt leads it.
-            command.arg("-");
-            lead(request)
-        }
+        WriterKind::Codex => unreachable!("`codex_command` takes the locks Codex confirmed"),
         WriterKind::Copilot => {
             // An allow-list naming no tool turns Copilot's tools off, and its built-in MCP servers go too: an empty one
             // left every tool on in wave 1's trial (#369), bash and edits only refused for want of an answer. It never
@@ -785,38 +768,46 @@ pub fn build_command(
             unreachable!("an HTTP writer runs no program")
         }
     };
-    command.env("PLOTKEEPER_INTERNAL", "1").current_dir(folder);
+    neutral(&mut command, folder);
     (command, stdin.replace('\0', ""))
 }
 
-/// `command` without `CODEX_SUBAGENTS_OFF`, when `output` says that this Codex is too old for it: it then reads the key as a
-/// role called `enabled` and stops before it starts a thread, so nothing was asked of a model yet.
-pub(crate) fn without_refused_switch(
-    kind: WriterKind,
-    command: &Command,
-    output: &Output,
-) -> Option<Command> {
-    let refused = kind == WriterKind::Codex
-        && output.stdout.is_empty()
-        && String::from_utf8_lossy(&output.stderr).contains("expected struct AgentRoleToml");
-    if !refused {
-        return None;
+/// `command` as every run of a writer's program is: in `folder`, and marked so the hook never records it.
+pub(crate) fn neutral<'a>(command: &'a mut Command, folder: &Path) -> &'a mut Command {
+    command.env("PLOTKEEPER_INTERNAL", "1").current_dir(folder)
+}
+
+/// [`build_command`] for Codex, with the switches it confirmed. They take its tools away; what is left runs in the read-only
+/// sandbox, without the user's config (and so without their MCP servers) or their rules, as a command they allow runs outside the
+/// sandbox, in the empty folder. `--json` prints events, which hold the reply, its usage and any tool used all the same.
+pub fn codex_command(
+    program: &Path,
+    folder: &Path,
+    request: &ClearedRequest,
+    locks: &Confirmed,
+) -> (Command, String) {
+    let mut command = Command::new(program);
+    command
+        .args(["exec", "--skip-git-repo-check", "-s", "read-only"])
+        .args(["--ephemeral", "--ignore-user-config", "--ignore-rules"])
+        .arg("--json");
+    if let Some(model) = request.model() {
+        command.args(["--model", WriterKind::Codex.model(model)]);
     }
-    let mut args: Vec<_> = command.get_args().collect();
-    let at = args.iter().position(|arg| *arg == CODEX_SUBAGENTS_OFF)?;
-    args.drain(at - 1..=at);
-    let mut again = Command::new(command.get_program());
-    again.args(args);
-    for (name, value) in command.get_envs() {
-        match value {
-            Some(value) => again.env(name, value),
-            None => again.env_remove(name),
-        };
+    match request.effort() {
+        Some(effort) if locks.effort_flag => command.args(["--effort", effort]),
+        Some(effort) => command.args(["-c", &format!("model_reasoning_effort=\"{effort}\"")]),
+        None => &mut command,
+    };
+    if let Some(schema) = request.schema() {
+        command
+            .arg("--output-schema")
+            .arg(schema_file(folder, &schema.to_string()));
     }
-    if let Some(folder) = command.get_current_dir() {
-        again.current_dir(folder);
-    }
-    Some(again)
+    // `-`: the prompt on standard input. Codex has no system prompt flag, so the system prompt leads it.
+    command.args(&locks.args).arg("-");
+    neutral(&mut command, folder);
+    (command, lead(request))
 }
 
 /// `prompt` as `command`'s last argument, or on Windows the standard input it gives back, which a writer reads when no
@@ -966,15 +957,87 @@ pub(crate) fn read_reply_and_stderr(
     }
 }
 
+/// Whether an event of `codex exec --json` shows a tool. Any item that is no message, thought or warning is one, a kind plotkeeper
+/// does not know included. Let pass, each by its exact name: the two calls that list Codex's own resources, and `exec`, whose script
+/// does not run with `code_mode_host` off, while a tool it could reach has an item of its own.
+fn shows_a_tool(event: &Value) -> bool {
+    let item = &event["item"];
+    if item.is_null() {
+        return false;
+    }
+    let named = |field: &str| item[field].as_str().unwrap_or_default();
+    match named("type") {
+        "agent_message" | "reasoning" | "error" => false,
+        "tool_call" => named("tool") != "exec",
+        "mcp_tool_call" => {
+            named("server") != "codex"
+                || !["list_mcp_resources", "list_mcp_resource_templates"].contains(&named("tool"))
+        }
+        _ => true,
+    }
+}
+
+/// The events in what `codex exec --json` printed, one a line.
+fn codex_events(stdout: &str) -> impl Iterator<Item = Value> {
+    (stdout.lines()).filter_map(|line| serde_json::from_str(line).ok())
+}
+
+/// Whether what Codex printed, a run that was stopped included, shows a tool.
+pub(crate) fn codex_used_a_tool(stdout: &[u8]) -> bool {
+    codex_events(&String::from_utf8_lossy(stdout)).any(|event| shows_a_tool(&event))
+}
+
+/// What of a program's standard error reaches plotkeeper's own. Codex's warnings on plotkeeper's switches are not the user's to act
+/// on, and its lines on a tool call it refused quote the model, over several lines; all else is as it was.
+pub(crate) fn told_on_stderr(kind: WriterKind, stderr: &[u8]) -> Vec<u8> {
+    if kind != WriterKind::Codex {
+        return stderr.to_vec();
+    }
+    enum Dropping {
+        Nothing,
+        /// The warning's own list of ways out.
+        Bullets,
+        /// All that follows, up to the next line of Codex's log.
+        Quote,
+    }
+    let logged = |line: &str| {
+        line.get(..11).is_some_and(|date| {
+            date.ends_with('T') && date[..10].chars().all(|c| c.is_ascii_digit() || c == '-')
+        })
+    };
+    let mut dropping = Dropping::Nothing;
+    let mut told = String::new();
+    for line in String::from_utf8_lossy(stderr).split_inclusive('\n') {
+        let goes_on = match dropping {
+            Dropping::Nothing => false,
+            Dropping::Bullets => line.starts_with("- "),
+            Dropping::Quote => !logged(line),
+        };
+        if goes_on {
+            continue;
+        }
+        dropping = Dropping::Nothing;
+        if line.starts_with("WARNING: This thread is configured to ask a human for approval") {
+            dropping = Dropping::Bullets;
+        } else if logged(line) && line.contains(" codex_core::tools::router: ") {
+            dropping = Dropping::Quote;
+        } else if !line.starts_with("Warning: -c/--config for ") {
+            told.push_str(line);
+        }
+    }
+    told.into_bytes()
+}
+
 /// `read_reply` for `codex exec --json`: one JSON event a line. The reply is the last `agent_message` item, the usage the
-/// `turn.completed`'s; a `turn.failed`, or the last `error` event of a run that exited with an error, says why it failed.
+/// `turn.completed`'s; a `turn.failed`, or the last `error` event of a run that exited with an error, says why it failed. A tool used
+/// comes before all of them.
 fn read_codex(schema: bool, status: ExitStatus, stdout: &str) -> Result<WriterReply, WriterError> {
     let kind = WriterKind::Codex;
     let (mut text, mut usage, mut failed, mut error) = (None, None, None, None);
-    for event in stdout
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-    {
+    for event in codex_events(stdout) {
+        if shows_a_tool(&event) {
+            return Err(codex_locks::used_a_tool());
+        }
         match event["type"].as_str() {
             Some("item.completed") if event["item"]["type"] == "agent_message" => {
                 text = event["item"]["text"].as_str().map(String::from);
@@ -1111,5 +1174,34 @@ pub fn login_or_quota(said: &str) -> Option<FailureKind> {
         Some(FailureKind::Quota)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod stderr_tests {
+    use super::{WriterKind, told_on_stderr};
+
+    /// Codex's warnings on plotkeeper's own switches and its lines that quote the model stay off the terminal; its errors do not.
+    #[test]
+    fn of_codexs_standard_error_only_its_real_errors_are_told() {
+        let deprecated =
+            "Warning: -c/--config for web_search is deprecated. Use --web-search <MODE>.\n";
+        let approval = "WARNING: This thread is configured to ask a human for approval. `codex exec` runs non-interactively and immediately rejects approval requests it receives.\n- To review requests yourself, run this turn from the TUI.\n- To disable approval prompts for this and future turns, pass `--config 'approval_policy=\"never\"'` to `codex exec resume`.\n";
+        let patch = "2026-12-27T14:49:19.761158Z ERROR codex_core::tools::router: error=apply_patch verification failed: Failed to find expected lines in /work/a.txt:\nWRONG LINE\nError: of the file\n";
+        let socket = "2026-12-27T14:50:25.820775Z ERROR codex_api::endpoint::responses_websocket: failed to connect\n";
+        let error = "Error: failed to load bootstrap configuration\n- a list of its own\n";
+        for (said, told) in [
+            (deprecated.to_string(), String::new()),
+            (approval.to_string(), String::new()),
+            (format!("{deprecated}{approval}{error}"), error.into()),
+            (format!("{patch}{socket}"), socket.into()),
+            (format!("{patch}{patch}"), String::new()),
+            (error.to_string(), error.into()),
+        ] {
+            let got = told_on_stderr(WriterKind::Codex, said.as_bytes());
+            assert_eq!(String::from_utf8(got).unwrap(), told, "{said}");
+            let others = told_on_stderr(WriterKind::Claude, said.as_bytes());
+            assert_eq!(others, said.as_bytes(), "another writer's is as it was");
+        }
     }
 }

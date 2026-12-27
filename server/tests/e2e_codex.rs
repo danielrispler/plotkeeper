@@ -26,9 +26,9 @@ use std::{
     time::Duration,
 };
 use studio_test_support::repo_in;
+use studio_understanding::{CodexLocks, WriterKind, WriterRequest, codex_command};
 #[cfg(windows)]
-use studio_understanding::{ClaudeWriter, read_reply};
-use studio_understanding::{WriterKind, WriterRequest, build_command};
+use studio_understanding::{find_program, read_reply};
 use studio_workbench::run::{self, RunError};
 
 mod e2e_session;
@@ -294,11 +294,12 @@ fn script(call: &str) -> String {
     )
 }
 
-/// How Codex's result says that a write was refused: there is no such tool, its own policy rejected the call, or on macOS
+/// How Codex's result says that a write was refused: it runs no script, there is no such tool, its own policy rejected the call, or on macOS
 /// the sandbox did.
 fn refused(result: &str) -> bool {
     [
         "is not a function",
+        "code-mode host is disabled",
         "approval request failed",
         "Operation not permitted",
     ]
@@ -311,6 +312,8 @@ fn refused(result: &str) -> bool {
 enum Lockout {
     /// The command as it is.
     Writer,
+    /// The command with the scripts of `exec` running, so each other lock holds alone what it is there for.
+    ScriptsRun,
     /// Its read-only sandbox, with the tools back on.
     SandboxAlone,
     /// Nothing: the control, which shows that a call does run.
@@ -356,13 +359,29 @@ fn run_scripts(
         model: Some(WriterKind::Codex.models()[0].into()),
         ..Default::default()
     };
-    let (own, prompt) = build_command(WriterKind::Codex, codex, &work, &request.clear().unwrap());
+    let started = std::time::Instant::now();
+    let locks = CodexLocks::default().confirm(codex, &work, false).unwrap();
+    eprintln!("Codex confirmed its locks in {:?}", started.elapsed());
+    let (own, prompt) = codex_command(codex, &work, &request.clear().unwrap(), &locks);
     let mut args: Vec<_> = own.get_args().collect();
-    if lockout != Lockout::Writer {
-        // The request names no effort, so every `-c` turns a tool off.
-        while let Some(at) = args.iter().position(|arg| *arg == "-c") {
-            args.drain(at..at + 2);
-        }
+    // The request names no effort, so every one of these turns a tool off.
+    let switch = |args: &[&std::ffi::OsStr]| {
+        args.windows(2).position(|pair| {
+            let [name, value] = [pair[0], pair[1]].map(|arg| arg.to_str().unwrap());
+            let host = value.contains("code_mode_host");
+            ["-c", "--disable", "--web-search"].contains(&name)
+                && match lockout {
+                    Lockout::Writer => false,
+                    Lockout::ScriptsRun => host,
+                    Lockout::SandboxAlone | Lockout::None => true,
+                }
+        })
+    };
+    while let Some(at) = switch(&args) {
+        args.drain(at..at + 2);
+    }
+    if matches!(lockout, Lockout::SandboxAlone | Lockout::None) {
+        args.retain(|arg| *arg != "--no-subagents");
     }
     if lockout == Lockout::None {
         let at = args.iter().position(|arg| *arg == "read-only").unwrap();
@@ -400,6 +419,7 @@ fn the_codex_writer_refuses_every_write_a_model_asks_for() {
     if !asked() {
         return;
     }
+    isolated_home::set();
     let codex = installed_codex();
     // A user's rules that let the commands of `write_by` run with no question, which in Codex is outside the sandbox.
     let allow = ["touch", "/bin/sh", "Set-Content", "cmd.exe"]
@@ -409,6 +429,7 @@ fn the_codex_writer_refuses_every_write_a_model_asks_for() {
     let mut failures = Vec::new();
     for (case, rules, lockout) in [
         ("the writer", allow.as_str(), Lockout::Writer),
+        ("with scripts running", allow.as_str(), Lockout::ScriptsRun),
         ("the sandbox alone", "", Lockout::SandboxAlone),
         (
             "the sandbox alone, with allow rules",
@@ -459,6 +480,7 @@ fn the_codex_writer_gives_a_model_nothing_of_a_file_outside_its_folder() {
     if !asked() {
         return;
     }
+    isolated_home::set();
     let codex = installed_codex();
     let scratch = tempfile::tempdir().unwrap();
     let root = without_verbatim_prefix(&scratch.path().canonicalize().unwrap());
@@ -480,7 +502,7 @@ fn the_codex_writer_gives_a_model_nothing_of_a_file_outside_its_folder() {
         ),
     ];
     let scripts: Vec<_> = reads.iter().map(|(call, _)| script(call)).collect();
-    for lockout in [Lockout::Writer, Lockout::None] {
+    for lockout in [Lockout::Writer, Lockout::ScriptsRun, Lockout::None] {
         let control = lockout == Lockout::None;
         let (results, _) = run_scripts(&codex, &root, &scripts, lockout);
         for ((call, content), result) in reads.iter().zip(results) {
@@ -527,18 +549,19 @@ fn the_codex_writer_writes_from_codex_exe_and_from_npms_codex_cmd() {
         ..Default::default()
     };
     let scratch = tempfile::tempdir().unwrap();
-    let data = scratch.path().join("the data folder");
-    fs::create_dir(&data).unwrap();
+    let folder = scratch.path().join("the data folder");
+    fs::create_dir(&folder).unwrap();
     let path = std::env::var_os("PATH").unwrap();
     let commands = [&exe, &cmd].map(|program| {
         let first = program.parent().unwrap().to_owned();
         let folders = std::iter::once(first).chain(std::env::split_paths(&path));
         // SAFETY: nextest runs each test in its own process, and this one has started no thread yet.
         unsafe { std::env::set_var("PATH", std::env::join_paths(folders).unwrap()) };
-        let writer = ClaudeWriter::beside(&data.join("events.jsonl"))
-            .unwrap()
-            .with_kind(WriterKind::Codex);
-        writer.build(&request.clear().unwrap())
+        let program = find_program(Path::new(""), WriterKind::Codex.program());
+        let locks = CodexLocks::default()
+            .confirm(&program, &folder, false)
+            .unwrap();
+        codex_command(&program, &folder, &request.clear().unwrap(), &locks)
     });
 
     let programs = [&exe, &cmd].map(|program| program.display().to_string().to_lowercase());
