@@ -81,7 +81,7 @@ export function drawKeep(box: HTMLElement, button: HTMLElement, project: string 
       save.disabled = true;
       status.textContent = "Saving…";
       try {
-        show(await invoke("map_setup_agents", { project }));
+        show(await invoke("map_setup_agents", { project, agent: true, ci: ci !== null }));
         if (box.firstElementChild === head) close.focus();
       } catch (why) {
         failure("map_setup_agents")(why);

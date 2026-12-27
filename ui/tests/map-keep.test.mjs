@@ -7,9 +7,12 @@ import { El, fakeDocument, tauri } from "./dom.mjs";
 const file = (name, preview) => ({ file: name, exists: false, present: false, preview });
 const line = "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n";
 const workflow = "name: Map check\non: [pull_request]\njobs:\n  map:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 22\n      - run: npx -y plotkeeper map check\n";
-tauri([], (command, args) =>
-  command === "map_setup" ? { tracked: true, agent: file("CLAUDE.md", line), ci: args.project === "/w/gitlab" ? null : file(".github/workflows/map-check.yml", workflow), github: args.project !== "/w/gitlab" } : null,
-);
+/** @type {unknown[]} */
+const sent = [];
+tauri([], (command, args) => {
+  if (command === "map_setup_agents") sent.push(args);
+  return command.startsWith("map_setup") ? { map: { file: "system-map.json", exists: true }, pr_muted: null, tracked: true, agent: file("CLAUDE.md", line), ci: args.project === "/w/gitlab" ? null : file(".github/workflows/map-check.yml", workflow), github: args.project !== "/w/gitlab" } : null;
+});
 globalThis.document = fakeDocument({ body: new El("body") });
 const { askKeep, drawKeep, startKeep } = await import("../../dist/map-keep.js");
 
@@ -74,5 +77,18 @@ test("the card holds the server's agent line and, with a GitHub origin, its Acti
     assert.doesNotMatch(box.text, /\.git\/info\/exclude/, asked);
     const muted = nodes.find((node) => node.tag === "section" && node.text.startsWith("For CI") && !all(node).some((each) => each.tag === "pre"));
     assert.equal(muted?.text.slice("For CI".length) ?? null, ci, `${asked}, Personal ${personal}`);
+  }
+});
+
+test("the card's one button sends both ticks, and no workflow where the card shows none", async () => {
+  for (const [asked, ci] of /** @type {[string, boolean][]} */ ([["/w/github", true], ["/w/gitlab", false]])) {
+    const { box, button } = page();
+    askKeep(asked);
+    drawKeep(box, button, asked, true);
+    await new Promise((done) => setTimeout(done, 0));
+    sent.length = 0;
+    all(box).find((node) => node.tag === "button" && node.text.startsWith("Add agent line")).listeners.click();
+    await new Promise((done) => setTimeout(done, 0));
+    assert.deepEqual(sent, [{ project: asked, agent: true, ci }]);
   }
 });

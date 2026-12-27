@@ -115,6 +115,37 @@ struct Draft {
     unmarked: Which,
 }
 
+/// A project's laws, which nothing else changes meanwhile ([`LawDrafts::hold`]).
+pub(crate) struct HeldLaws<'a> {
+    drafts: &'a LawDrafts,
+    main: String,
+    _guard: MutexGuard<'a, ()>,
+}
+
+impl HeldLaws<'_> {
+    /// Each fill and law marked with the map `from` is marked with `to` from now on. None is the map there is: see [`StoredFill`].
+    pub(crate) fn remark(&self, from: Option<Which>, to: Option<Which>) -> Result<(), String> {
+        let mut draft = self.drafts.read(&self.main)?;
+        let kept = draft.laws.iter_mut();
+        let laws = kept.chain(draft.fills.iter_mut().flat_map(|fill| &mut fill.proposals));
+        let mut changed = false;
+        for mark in laws.filter_map(|law| law.drafted.as_mut().map(|drafted| &mut drafted.map)) {
+            if *mark == from {
+                (*mark, changed) = (to, true);
+            }
+        }
+        for fill in &mut draft.fills {
+            if fill.map == from {
+                (fill.map, changed) = (to, true);
+            }
+        }
+        if changed {
+            self.drafts.save(&draft)?;
+        }
+        Ok(())
+    }
+}
+
 impl Draft {
     fn on(&self, marked: Option<Which>) -> Which {
         marked.unwrap_or(self.unmarked)
@@ -257,6 +288,15 @@ impl LawDrafts {
         self.writing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Holds `main`'s laws while its map changes places. Take it before the checkout's lock, as a Keep does.
+    pub(crate) fn hold(&self, main: &str) -> HeldLaws<'_> {
+        HeldLaws {
+            drafts: self,
+            main: main.into(),
+            _guard: self.lock(),
+        }
+    }
+
     fn file(&self, main: &str) -> PathBuf {
         project_folder(&self.store, main).with_extension("json")
     }
@@ -270,10 +310,7 @@ impl LawDrafts {
             },
             Err(e) => return Err(e.to_string()),
         };
-        draft.unmarked = match personal_map::held(Path::new(main)) {
-            Some(_) => Which::Mine,
-            None => Which::Team,
-        };
+        draft.unmarked = personal_map::marked(Path::new(main), None);
         Ok(draft)
     }
     fn save(&self, draft: &Draft) -> Result<(), DraftError> {
@@ -363,7 +400,7 @@ impl LawDrafts {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let read = map::read_map(Path::new(&main));
         let on = which(&read);
-        let mark = mark(Path::new(&main), &read);
+        let mark = personal_map::mark(Path::new(&main), &read);
         let Source {
             text: source,
             commit,
@@ -1322,6 +1359,7 @@ fn keep_checkout(draft: &mut Draft, on: Which, id: Option<&str>) -> Result<(), S
         if crate::map_edits::checkout_text(&path)? != before {
             return Err("The checkout map changed: keep again".into());
         }
+        personal_map::follow_answer(root, &path, &text);
         temp.persist(path).map_err(|e| e.to_string())?;
     }
     drop(guard);
@@ -1485,15 +1523,6 @@ fn which(read: &map::MapState) -> Which {
     } else {
         Which::Team
     }
-}
-
-/// What a fill of the map `read` stores as its map ([`StoredFill`]).
-fn mark(root: &Path, read: &map::MapState) -> Option<Which> {
-    let settled = read.personal
-        || read.other_map.is_some()
-        || read.from != Some(ReadFrom::Checkout)
-        || personal_map::tracked(root);
-    settled.then(|| which(read))
 }
 
 /// The map `on` of `main`, on screen or not, and never the other one in its place.

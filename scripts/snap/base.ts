@@ -131,6 +131,8 @@ const scanFile = JSON.stringify({
 });
 
 const setup = {
+  map: { file: "system-map.json", exists: true },
+  pr_muted: null,
   tracked: true,
   agent: { file: "CLAUDE.md", exists: true, present: false, preview: "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n" },
   ci: {
@@ -200,6 +202,7 @@ export const base = {
   map_draft_retry_save: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json" },
   map_setup: setup,
   map_setup_agents: setup,
+  map_share_pr: { number: 9, url: "https://github.com/someone/plotkeeper/pull/9" },
   map_git: { in_head: false, changed: true, branch: "main", pushed: false, left_out: [] },
   map_git_commit: { in_head: true, changed: false, branch: "main", pushed: false, left_out: [] },
   map_pending_write: { kind: "written", path: "/w/plotkeeper/system-map.json" },

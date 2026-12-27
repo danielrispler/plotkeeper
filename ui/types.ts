@@ -1149,10 +1149,13 @@ export type MapEdited = { map: string; from: "checkout" | "default-branch"; crea
  */
 export type MapSetupFile = { file: string; exists: boolean; present: boolean; preview: string };
 /**
- * The agent setup card (`Setup` in `server/src/map_setup.rs`, #1098): the agent file, CLAUDE.md when Claude Code is wired (by plotkeeper install's
+ * What sharing the map and setting up its agents would write (`Setup` in `server/src/map_setup.rs`, #1098, #1749): the map's own file, and
+ * whether one is there; why a map not shared yet cannot go by a draft PR, null when it can or when it is shared; the agent file, CLAUDE.md when Claude Code is wired (by plotkeeper install's
  * record) or CLAUDE.md exists, else AGENTS.md, to be made when it is not there; the CI workflow, null when `origin` is not on GitHub.
  */
-export type MapSetup = { agent: MapSetupFile; ci: MapSetupFile | null; github: boolean; tracked: boolean };
+export type MapSetup = { map: { file: string; exists: boolean }; pr_muted: string | null; agent: MapSetupFile; ci: MapSetupFile | null; github: boolean; tracked: boolean };
+/** The setup files ticked (`Ticked` in `server/src/map_setup.rs`). */
+export type MapTicked = { agent: boolean; ci: boolean };
 /**
  * The checkout map's git state (`MapGit` in `server/src/map_setup.rs`, #1098): whether `HEAD` holds a map, whether the working tree's differs
  * from it, and the branch (null on a detached HEAD). Commit map (`map_git_commit`) answers it as it is after the commit.
@@ -1380,10 +1383,17 @@ export interface Commands {
   map_show: { args: Project & { which: "mine" | "team" }; reply: void };
   // The page said that the Personal map moved (`MapState.moved`).
   map_moved_seen: { args: Project; reply: void };
+  // Share with the team, by the checkout or by a draft PR, with the setup files ticked; Make it Personal again; and what the user says of a
+  // map found at the root (`MapState.root_map`).
+  map_share: { args: Project & MapTicked; reply: void };
+  map_share_pr: { args: Project & MapTicked; reply: MapPrOpened };
+  map_unshare: { args: Project; reply: void };
+  map_root_answer: { args: Project & { answer: "take" | "leave" }; reply: void };
   map_track: { args: Project; reply: void };
   map_start_over: { args: Project & { source: string }; reply: void };
   map_restore: { args: Project; reply: { state: "saved"; exclude_failed: boolean } };
-  map_setup_agents: { args: Project; reply: MapSetup };
+  // Refused on a Personal map, which changes no file of the project.
+  map_setup_agents: { args: Project & MapTicked; reply: MapSetup };
   map_setup: { args: Project; reply: MapSetup };
   map_git: { args: Project; reply: MapGit };
   // Commit map (#1098): a local commit of the map and the setup files that changed, never pushed.

@@ -237,7 +237,7 @@ fn paths_by_part(map: &Value) -> Vec<(String, Value)> {
 /// edge the code shows that no import link runs along gets one, with no reason, as Accept writes them. The other links stay, in
 /// their order, so an edit that moves no file changes no link. A map the check does not read, such as a newer plotkeeper's
 /// (#1520), loses only the links whose end is gone.
-fn relink(root: &Path, map: &mut Value, files: Vec<String>, touched: &BTreeSet<&str>) {
+pub(crate) fn relink(root: &Path, map: &mut Value, files: Vec<String>, touched: &BTreeSet<&str>) {
     let ends: HashSet<String> = ["parts", "actors", "zones"]
         .iter()
         .flat_map(|kind| map[kind].as_array().into_iter().flatten())
@@ -351,6 +351,7 @@ fn put_back(main: &str, passed: &[Passed]) {
 
 // Keep Undo and Update map's Keep on the same checkout write path as a light edit.
 fn write_edit(root: &Path, path: &Path, edits: &Path, map: &str) -> Result<(), String> {
+    crate::personal_map::follow_answer(root, path, map);
     studio_workbench::write_atomic(path, map.as_bytes())
         .map_err(|e| crate::map_draft::write_failed(path, e))?;
     let backup = crate::personal_map::backup_file(&edits.with_extension(""));
@@ -497,7 +498,7 @@ pub(crate) fn checkout_text(path: &Path) -> Result<String, String> {
 }
 
 /// Adds the setup `files` that Commit map's commit will hold to `ignored` in the checkout map of the project whose main checkout is `main`,
-/// each by its own path and only when nothing in the map places it, as a draft PR does (`map_draft::accepted_map`). Not when setup writes
+/// each by its own path and only when nothing in the map places it, as a draft PR does (`map_draft::shared_map`). Not when setup writes
 /// them: the check refuses an ignored pattern that matches no tracked file. A map that does not read is left as it is.
 pub(crate) fn leave_off(main: &str, files: &[String]) -> Result<(), String> {
     let path = crate::personal_map::team_file(Path::new(main));
@@ -729,6 +730,8 @@ pub fn map_edits_write(project: String) -> Result<crate::map_draft::Accepted, St
     if fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_symlink()) {
         return Err("system-map.json in the checkout is a symbolic link: plotkeeper writes only a plain file there, so remove the link first".into());
     }
+    // plotkeeper wrote it, so it is no map to ask about.
+    crate::personal_map::answer(&main, pending.map.as_bytes())?;
     studio_workbench::write_atomic(&path, pending.map.as_bytes())
         .map_err(|e| format!("system-map.json could not be written: {e}"))?;
     pending.written = Some(pending.map.clone());

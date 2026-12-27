@@ -122,7 +122,7 @@ pub(crate) struct Marks {
 static WRITING: Mutex<()> = Mutex::new(());
 
 /// Which map the project that holds `folder` shows, so whose marks are meant.
-fn whose(folder: &str) -> Which {
+pub(crate) fn whose(folder: &str) -> Which {
     let folder = Path::new(folder);
     // The team's may be chosen with no team's map there: then the Personal map shows.
     let mine = crate::personal_map::on_screen(folder)
@@ -334,14 +334,15 @@ pub fn support_text(project: &str, item: &str, hash: &str, at: u64) -> Result<()
     })
 }
 
-/// Records the still-true check's verdicts on the text it checked, of the map `checked`.
+/// Records the still-true check's verdicts on the text it checked, of `project`'s map `which`, whose text was `checked`.
 pub(crate) fn record_verdicts(
     project: &str,
+    which: Which,
     checked: &str,
     verdicts: &[crate::map_review::Verdict],
 ) -> Result<(), String> {
     let at = crate::ratify::now();
-    update(project, |stored| {
+    update_of(project, which, |stored| {
         stored.place_held(Some(checked));
         for verdict in verdicts {
             stored.apply_verdict(verdict, CheckTime::local(at));
@@ -518,11 +519,22 @@ pub fn record_passes(
     checked: &str,
     parts: &[String],
 ) -> Result<(), String> {
+    record_passes_of(project, whose(project), commit, checked, parts)
+}
+
+/// [`record_passes`] on the project's map `which`.
+pub(crate) fn record_passes_of(
+    project: &str,
+    which: Which,
+    commit: &str,
+    checked: &str,
+    parts: &[String],
+) -> Result<(), String> {
     if parts.is_empty() {
         return Ok(());
     }
     let map = system_map::parse_lenient(checked)?;
-    update(project, |stored| {
+    update_of(project, which, |stored| {
         for part in parts {
             let marks = stored.parts.entry(part.clone()).or_default();
             marks.passed = Some(commit.to_string());
@@ -539,6 +551,59 @@ pub(crate) fn record_new_map(project: &str, map: &str) -> Result<(), String> {
         return Ok(());
     };
     record_passes(project, &tip, map, &part_ids(map)?)
+}
+
+/// `map`, which no one has worked with yet, takes the place of `project`'s Personal map: its marks start anew, as [`record_new_map`]'s.
+pub(crate) fn start_new(project: &str, map: &str) -> Result<(), String> {
+    update_of(project, Which::Mine, |stored| *stored = Stored::default())?;
+    pass_undated(project, map)
+}
+
+/// Each part of `map`, `project`'s Personal map, that has no pass gets one at the default branch's tip.
+pub(crate) fn pass_undated(project: &str, map: &str) -> Result<(), String> {
+    let (Some(tip), Some(file)) = (
+        crate::map::default_commit(Path::new(project)),
+        file_of(project, Which::Mine),
+    ) else {
+        return Ok(());
+    };
+    let kept = read(&file);
+    let mut parts = part_ids(map)?;
+    parts.retain(|id| {
+        kept.parts
+            .get(id)
+            .is_none_or(|marks| marks.passed.is_none())
+    });
+    record_passes_of(project, Which::Mine, &tip, map, &parts)
+}
+
+/// `project`'s map `from` is about to become its map `to`: its passes, marks and flags go with it. The merged PRs whose review was
+/// applied stay the team's.
+pub(crate) fn carry(project: &str, from: Which, to: Which) -> Result<(), String> {
+    let Some(file) = file_of(project, from) else {
+        return Ok(());
+    };
+    let marks = read(&file);
+    update_of(project, to, |stored| {
+        let merged_reviews = std::mem::take(&mut stored.merged_reviews);
+        *stored = Stored {
+            merged_reviews,
+            ..marks
+        };
+    })
+}
+
+/// `project` has no map `which` any more: its marks go, but not the merged PRs whose review was applied.
+pub(crate) fn forget(project: &str, which: Which) -> Result<(), String> {
+    if file_of(project, which).is_none_or(|file| !file.exists()) {
+        return Ok(());
+    }
+    update_of(project, which, |stored| {
+        *stored = Stored {
+            merged_reviews: std::mem::take(&mut stored.merged_reviews),
+            ..Stored::default()
+        };
+    })
 }
 
 /// Reading `state`, the map its project shows: each part of a Personal map in the Git folder with no pass gets one, at the last commit of

@@ -3087,6 +3087,9 @@ fn from_a_closed_pr_write_open_a_draft_pr_and_discard_each_work() {
         git(Path::new(&bench.main()), &["status", "--porcelain"]),
         "?? system-map.json"
     );
+    // plotkeeper wrote it, so it is no map found there to ask about.
+    let shown = studio_server::map::read_shown(Path::new(&bench.main()));
+    assert_eq!(shown.root_map, None);
 
     // Open a draft PR opens a new one on a new branch, and the map waits on it; the checkout stays as it was.
     let (bench, origin) = closed_bench();
@@ -4153,6 +4156,118 @@ fn a_part_of_a_first_map_drifts_once_its_file_changes_and_update_maps_keep_clear
     bench.drafts.update_keep(&bench.project(), "b").unwrap();
     assert_eq!(drifted_now(&bench), Vec::<String>::new());
     assert!(!bench.root_map().exists());
+}
+
+/// A project can show its team's map while Update map's run on the Personal one goes on: what the run finds stays with its own map.
+#[test]
+fn an_update_map_run_writes_only_to_the_map_it_began_on() {
+    use studio_server::personal_map::{Which, map_show};
+    for on in [Which::Mine, Which::Team] {
+        let other = if on == Which::Mine {
+            Which::Team
+        } else {
+            Which::Mine
+        };
+        let bench = bench();
+        bench.ready();
+        // The team's map has the same parts.
+        fs::copy(bench.map_file(), bench.root_map()).unwrap();
+        write(&bench.work, "b/y.ts", "export const x = 2;\n");
+        write(&bench.work, "c/z.ts", "export const x = 2;\n");
+        git(&bench.work, &["add", "system-map.json"]);
+        git(&bench.work, &["commit", "-qm", "map"]);
+        git(&bench.work, &["commit", "-qam", "code"]);
+        let show = |which| map_show(&bench.project(), which).unwrap();
+        let drifted = |which| {
+            show(which);
+            drifted_now(&bench)
+        };
+        assert_eq!(drifted(other), ["b", "c"], "{on:?}");
+        assert_eq!(drifted(on), ["b", "c"], "{on:?}");
+        bench.answer(
+            "check-b",
+            &still_true(&[
+                ("part:b/purpose", "contradicted"),
+                ("part:b/caption", "supported"),
+                ("part:c/purpose", "supported"),
+                ("part:c/caption", "supported"),
+            ]),
+        );
+        let mut rewritten = wrote(&["b"]);
+        rewritten["parts"]["b"]["purpose"] = "b does its job, again.".into();
+        bench.answer("redraft-b", &rewritten);
+        bench.answer("reviewer-b", &judged(&[("b", "supported")]));
+        bench.hold("check-b");
+        bench.drafts.update_start(&bench.project()).unwrap();
+        show(other);
+        bench.release("check-b");
+        bench.until(|view| view.ready && view.proposals.len() == 1);
+
+        assert_eq!(drifted_now(&bench), ["b", "c"], "{on:?}: the other map");
+        let refused = bench.drafts.update_keep(&bench.project(), "b");
+        let refused = refused.unwrap_err();
+        assert!(refused.contains("for the other map"), "{on:?}: {refused}");
+        assert_eq!(drifted(on), ["b"], "{on:?}");
+        let edited = bench.drafts.update_keep(&bench.project(), "b").unwrap();
+        assert!(edited.map.contains("b does its job, again."), "{on:?}");
+        assert_eq!(drifted_now(&bench), Vec::<String>::new(), "{on:?}");
+        assert_eq!(drifted(other), ["b", "c"], "{on:?}");
+        let text = studio_server::map::read_shown(&bench.work).source.unwrap();
+        assert!(!text.contains("again."), "{on:?}: the other map's text");
+    }
+}
+
+#[test]
+fn a_map_changes_no_place_while_a_first_map_or_an_update_map_is_not_finished() {
+    use studio_server::{map_setup::Ticked, map_share::RootAnswer};
+    let bench = bench();
+    let project = bench.project();
+    let refused = |moved: Result<(), String>| {
+        let why = moved.unwrap_err();
+        assert!(why.contains("is not finished here"), "{why}");
+    };
+    // A First map is being written, and an agent wrote a map at the root.
+    bench.hold("writer-a");
+    bench.begin_build();
+    fs::write(bench.root_map(), MAPPED).unwrap();
+    refused(bench.drafts.root_answer(&project, RootAnswer::Take));
+    refused(bench.drafts.share(&project, Ticked::default()));
+    assert_eq!(fs::read_to_string(bench.root_map()).unwrap(), MAPPED);
+    fs::remove_file(bench.root_map()).unwrap();
+    bench.release("writer-a");
+    bench.until(|view| view.ready);
+
+    // An Update map run is on the Personal map, then its text waits to be kept.
+    write(&bench.work, "d/new.ts", "export const value = 1;");
+    studio_server::map_edits::map_edit(
+        project.clone(),
+        studio_server::map_scan::Edit::Home {
+            files: vec!["d/new.ts".into()],
+            part: None,
+        },
+    )
+    .unwrap();
+    bench.answer("writer-d", &wrote(&["d"]));
+    bench.answer("reviewer-d", &judged(&[("d", "supported")]));
+    bench.hold("writer-d");
+    bench.drafts.update_start(&project).unwrap();
+    let map = fs::read_to_string(bench.map_file()).unwrap();
+    for ended in [false, true] {
+        if ended {
+            bench.release("writer-d");
+            bench.until(|view| view.ready);
+        }
+        refused(bench.drafts.share(&project, Ticked::default()));
+        let by_pr = bench.drafts.share_pr(&project, Ticked::default());
+        refused(by_pr.map(drop));
+        refused(bench.drafts.unshare(&project));
+        assert_eq!(fs::read_to_string(bench.map_file()).unwrap(), map);
+        assert!(!bench.root_map().exists());
+    }
+    bench.drafts.update_keep(&project, "d").unwrap();
+    bench.drafts.share(&project, Ticked::default()).unwrap();
+    let shared = fs::read_to_string(bench.root_map()).unwrap();
+    assert!(shared.contains("d does its job."));
 }
 
 #[test]
