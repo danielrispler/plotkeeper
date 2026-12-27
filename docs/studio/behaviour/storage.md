@@ -120,9 +120,11 @@ A file that can't be read, or that a newer plotkeeper wrote, is said in the Stud
 |---|---|---|---|
 | First start, which moves the old sessions: peak, settled | under 400 MB, under 250 MB | 781 MB, 405 MB (354 to 529) | missed |
 | Every later start: peak, settled | under 400 MB, under 250 MB | 347 MB, 167 MB | met |
-| After a day's updates fed in 10 minutes (not 24 hours of running): peak, settled | under 400 MB, under 250 MB | 464 MB, 379 MB (239 to 447) | missed |
+| After a day's updates fed in 10 minutes (not 24 hours of running): peak, settled | under 400 MB, under 250 MB | 464 MB, 379 MB (239 to 447); since #1718, 203 MB, 203 MB (200 to 206) | met since #1718 |
 | Largest stored session (185 turns) opens, its file out of the disk cache | under 50 ms | 18.6 ms (18 to 31, 15 opens), without drawing the page | met |
 | A generated year: settled at day 365 against day 30 | within 10% | 132 MB (105 to 132) against 106 MB, 24% more | missed |
+
+The fed day was measured again for #1718, on 27 December 2026: the same 16,807 lines on a new copy of the folder, median of 3. The build before it, on that copy, peaked at 451 to 474 MB and settled at 190 to 398 MB (3 runs). What held the memory was freed blocks over 32 KB, which macOS keeps for the process: 146 to 203 MB of them in the samples through the feed and after it, while the live data grew by about 25 MB. Two texts made most of them, each built whole in a buffer that doubled: the session list, on every change to it, and `summaries.json`, on every summary. So neither is built whole now. The event stream sends the list in its rows' texts, and a row that did not change is the same memory as in the list before. The card store's files are written as they are serialized (`write_json` in the `workbench` crate). What still grows through a day is the day's own sessions.
 
 Of the copy's sessions, 1,122 moved to files (41 MB; the state went from 270 MB to 79 MB) and 208 stayed: 203 with an event in the last 7 days, 3 not ended or hidden, 2 with a summary job or an open round. All 1,122 files equal what a start that could move none held, and all 1,122 opened. A page of History took about 1 ms with 1,325 rows.
 

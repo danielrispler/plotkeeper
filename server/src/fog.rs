@@ -8,9 +8,10 @@
 //! files it owns changed or only its `name`, `caption`, `purpose`, `holds` or `zone` did (a version 1 map's `description` read as
 //! its `purpose`); nothing for `ignored` or `tier`.
 //!
-//! A commit whose map or parent's map is missing or does not read (a Personal map's, or a tracked map's from before it was committed)
-//! is filed by its paths instead, a file entry (#1372): always thin, and placed on parts by the map on screen each time fog is read,
-//! so a renamed, split, merged or rebuilt map, or a folder placed later, keeps every unread change on the part that owns it now.
+//! A commit whose map or parent's map is missing or does not read (a Personal map's, or a tracked map's from before it was committed),
+//! and every commit while the project has a Personal map beside a team's (spec #1713), is filed by its paths instead, a file entry
+//! (#1372): always thin, and placed on parts by the map on screen each time fog is read, so a renamed, split, merged or rebuilt map, or
+//! a folder placed later, keeps every unread change on the part that owns it now.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,7 +25,7 @@ use studio_workbench::run::{self, RunError, run_until_with_input};
 
 use crate::map::{
     CheckFailed, Refs, Status, UserState, asked_git, checked_git, compared_with, git, is_shallow,
-    read_map, read_map_at, read_user, readable, update_user,
+    read_map, read_team_at, read_user, readable, update_user,
 };
 use crate::ratify::checked_map_at;
 
@@ -50,8 +51,9 @@ pub struct Entry {
     pub lines: u64,
 }
 
-/// A commit that holds no readable map, or whose parent holds none, and that Daniel has not caught up on (#1372): the PR its subject
-/// names and each of its changed paths with its changed lines. A path leaves when a part that owns it is caught up on.
+/// A commit that holds no readable map, or whose parent holds none, or that was walked while the project had a Personal map, and that
+/// Daniel has not caught up on (#1372): the PR its subject names and each of its changed paths with its changed lines. A path leaves when
+/// a part that owns it is caught up on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileEntry {
     #[serde(default)]
@@ -522,7 +524,7 @@ fn measured_map(project: &str) -> Option<system_map::Map> {
     system_map::parse_lenient(&source).ok()
 }
 
-/// What a walked commit files: per-part entries, or its paths when it or its parent holds no readable map.
+/// What a walked commit files: per-part entries, or its paths when it or its parent holds no readable map or there is a Personal map.
 enum Filed {
     Parts(BTreeMap<String, Change>),
     Files(BTreeMap<String, u64>),
@@ -577,11 +579,11 @@ fn merge_base(repo: &Path, done: &str, head: &str) -> Result<Option<String>, Che
     }
 }
 
-/// The map `project` shows, for the walk; none when it has none that reads. [`read_map`] takes a git that failed for no map, so "none"
-/// is asked again.
+/// The team's map of `project` ([`read_team_at`]), whose parts the briefs light, for the walk; none when it has none that reads. That
+/// read takes a git that failed for no map on the default branch, so "none" there is asked again.
 fn walked_map(repo: &Path, refs: &Refs, project: &str) -> Result<Option<String>, CheckFailed> {
-    let read = read_map_at(Path::new(project), refs);
-    if read.source.is_some() || read.status == Status::Unreadable {
+    let read = read_team_at(Path::new(project), refs);
+    if !read.personal && (read.source.is_some() || read.status == Status::Unreadable) {
         return Ok(read.source);
     }
     let committed = match refs.commit() {
@@ -590,10 +592,19 @@ fn walked_map(repo: &Path, refs: &Refs, project: &str) -> Result<Option<String>,
     };
     match committed {
         Some(text) => Ok(readable(&text).ok()),
-        None if read.status == Status::None => Ok(None),
+        None if read.status != Status::NotGit => Ok(read.source),
         // Git found no repository, then answered.
-        None => Ok(read_map_at(Path::new(project), refs).source),
+        None => Ok(read_team_at(Path::new(project), refs).source),
     }
+}
+
+/// Whether the repository has a Personal map, shown or not; a git that does not say where its folder is fails the walk.
+fn has_personal(repo: &Path) -> Result<bool, CheckFailed> {
+    if crate::personal_map::place(repo).is_err() {
+        let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        checked_git(repo, "the Git folder", &args)?;
+    }
+    Ok(crate::personal_map::held(repo).is_some())
 }
 
 /// What a walk read: what each commit files, and the PRs that merged, each with the map it left.
@@ -603,13 +614,14 @@ struct Walked {
     merged: Vec<(u64, Option<Rc<str>>)>,
 }
 
-/// Reads the commits `base..head`; `source` is the map on screen.
+/// Reads the commits `base..head`; `source` is the team's map ([`walked_map`]). With a Personal map (`mine`) each commit files its
+/// paths, whatever map it holds: that one is the team's, whose part ids are not the Personal map's.
 fn walk(
     repo: &Path,
     fog: &FogState,
-    base: &str,
-    head: &str,
+    (base, head): (&str, &str),
     source: &str,
+    mine: bool,
 ) -> Result<Walked, CheckFailed> {
     let mut walked = Walked::default();
     let mut measured = None;
@@ -641,7 +653,9 @@ fn walk(
         } else {
             landed
         };
-        let explained = explain(parent_text.as_deref(), landed.as_deref(), &changed, &lines);
+        let explained = (!mine)
+            .then(|| explain(parent_text.as_deref(), landed.as_deref(), &changed, &lines))
+            .flatten();
         before = Some((commit.to_string(), landed.clone()));
         let pr = crate::stop_rules::merge_number(subject);
         if fog.reviews_started
@@ -666,11 +680,18 @@ fn walk(
                     .filter(|path| *path != system_map::MAP_FILE)
                     .map(|path| (path.clone(), lines.get(path).copied().unwrap_or(0)))
                     .collect();
-                if let Some(read) = read
-                    && let Some(map) =
-                        measured.get_or_insert_with(|| system_map::parse_lenient(source).ok())
-                {
-                    files_after_reading(repo, commit, read, map, &mut paths);
+                if let Some(read) = read {
+                    // The brief lights the parts of the map its PR landed with, or today's when it has none.
+                    let own = landed
+                        .as_deref()
+                        .and_then(|text| system_map::parse_lenient(text).ok());
+                    let map = own.as_ref().or_else(|| {
+                        (measured.get_or_insert_with(|| system_map::parse_lenient(source).ok()))
+                            .as_ref()
+                    });
+                    if let Some(map) = map {
+                        files_after_reading(repo, commit, read, map, &mut paths);
+                    }
                 }
                 Filed::Files(paths)
             }
@@ -745,16 +766,19 @@ fn walk_to_tip(
     // base; what was filed before stays, and `apply` files each commit once. One with no commit in common walks nothing.
     //
     // A project with no map yet files nothing, so a map made later starts clear instead of misting every commit since the first open.
+    let mine = has_personal(repo)?;
     let source = walked_map(repo, refs, project)?;
-    let Walked { found, merged } = match &source {
-        Some(source) => match merge_base(repo, &done, &head)? {
-            Some(base) => walk(repo, &fog, &base, &head, source)?,
-            None => Walked::default(),
-        },
+    let base = if mine || source.is_some() {
+        merge_base(repo, &done, &head)?
+    } else {
+        None
+    };
+    let source = source.as_deref().unwrap_or_default();
+    let Walked { found, merged } = match base {
+        Some(base) => walk(repo, &fog, (&base, &head), source, mine)?,
         None => Walked::default(),
     };
     let vanished = vanished(repo, refs, &fog);
-    let source = source.as_deref().unwrap_or_default();
     // Every commit was read. A merge recorded by a walk whose mist is then not saved is recorded again, which changes nothing.
     let data = file.parent().unwrap_or(Path::new(""));
     for (pr, landed) in merged {
@@ -877,8 +901,8 @@ fn after_reading(
     }
 }
 
-/// Keeps, of a no-map squash commit's `paths`, each one a part whose brief chapters were all read owns (placed by `map`, the map on
-/// screen) only when it changed after that read, as `after_reading` does for parts. A head that cannot be diffed keeps them all.
+/// Keeps, of the `paths` a squash commit is filed by, each one a part whose brief chapters were all read owns (placed by `map`, the one
+/// the brief is of) only when it changed after that read, as `after_reading` does for parts. A head that cannot be diffed keeps them all.
 fn files_after_reading(
     repo: &Path,
     squash: &str,
@@ -916,7 +940,11 @@ fn apply(fog: &mut FogState, done: &str, head: String, found: Found, source: &st
         return false;
     }
     for (commit, pr, filed) in found {
+        // A commit read again, once a Personal map came or went, stays filed as it was.
+        let by_part = |e: &Entry| e.commit == commit;
         match filed {
+            Filed::Parts(_) if fog.files.contains_key(&commit) => {}
+            Filed::Files(_) if fog.parts.values().flatten().any(by_part) => {}
             Filed::Parts(changes) => {
                 for (part, change) in changes {
                     let entries = fog.parts.entry(part).or_default();
