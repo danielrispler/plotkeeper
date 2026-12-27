@@ -130,6 +130,17 @@ const scanFile = JSON.stringify({
   laws: [],
 });
 
+/** Who writes PR explanations and Catch up (#1774): Claude Code, with Codex beside it; `found` says which are installed. */
+export const briefWritersOf = ({ found = ["claude", "codex"] }: { found?: string[] } = {}): Reply<"brief_writers"> => {
+  const by = { kind: "claude" as const, name: "Claude Code", provider: "Anthropic", model: "opus", effort: "low", found: found.includes("claude") };
+  const choices = [
+    by,
+    { kind: "claude" as const, name: "Claude Code", provider: "Anthropic", model: "sonnet", effort: "medium", found: found.includes("claude") },
+    { kind: "codex" as const, name: "Codex", provider: "OpenAI", model: "gpt-6.2-sol", effort: "medium", found: found.includes("codex") },
+  ];
+  return { by, needs: by.found ? null : `${by.name}, which was not found. Install it, then restart plotkeeper.`, choices };
+};
+
 const setup = {
   map: "system-map.json",
   pr_muted: null,
@@ -276,6 +287,8 @@ export const base = {
   writer_notice: null,
   store_notice: null,
   map_restore: { state: "saved", exclude_failed: false },
-  writers: { writers: [{ kind: "claude", name: "Claude", found: true, models: ["haiku", "sonnet", "opus", "fable"], efforts: ["", "low", "medium", "high"] }, { kind: "agy", name: "Antigravity", found: true, models: ["gemini-4-neon-low"], efforts: [] }], summaries_on: true, briefs: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+  writers: { writers: [{ kind: "claude", name: "Claude", found: true, models: ["haiku", "sonnet", "opus", "fable"], efforts: ["", "low", "medium", "high"] }, { kind: "agy", name: "Antigravity", found: true, models: ["gemini-4-neon-low"], efforts: [] }], summaries_on: true, keys: [], base_url: null, key_store: "the macOS Keychain" },
+  brief_writers: briefWritersOf(),
+  set_brief_writer: "{}",
   test_writer: { outcome: "passed", line: "Passed: `claude` answered. Summaries are written with it.", settings: null },
 } satisfies { [C in ReadCommand]: Reply<C> | (C extends "history" ? Kept : never) };

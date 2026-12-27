@@ -91,6 +91,8 @@ fn write(repo: &Path, file: &str, text: &str) {
 struct Reviewer {
     log: PathBuf,
     script: String,
+    /// Its program is not installed while this file is there.
+    missing: PathBuf,
 }
 
 impl Harness for Reviewer {
@@ -109,6 +111,10 @@ impl Harness for Reviewer {
             args: vec!["-c".into(), self.script.clone()],
             ..HarnessCommand::default()
         })
+    }
+
+    fn found(&self) -> bool {
+        !self.missing.exists()
     }
 }
 
@@ -423,6 +429,7 @@ fn start(
         harness: Arc::new(Reviewer {
             log: root.join("commands.jsonl"),
             script,
+            missing: root.join("no-claude"),
         }),
     });
     let reviews = MapReviews::new(
@@ -973,6 +980,28 @@ fn a_queued_review_nobody_asked_for_is_dropped_at_its_turn_unless_the_project_is
             assert_eq!(bench.settled(&head).state, ReviewState::Done, "{case}");
         }
     }
+}
+
+/// Codex can write the brief on a computer with no `claude`, which alone reviews (#1774): nothing starts by itself, so no failed
+/// run stands on the PR, and the same head is reviewed once `claude` is there.
+#[test]
+fn a_brief_stored_without_claude_starts_no_review_and_keeps_no_failure() {
+    isolated_home::set();
+    let bench = bench();
+    bench.author("daniel");
+    bench.answer(&[("part:core/purpose", "supported", "It folds.")]);
+    let missing = bench.root().join("no-claude");
+    fs::write(&missing, "").unwrap();
+    let head = bench.first_head();
+    bench.reviews.brief_stored(&bench.project(), 7, &head);
+    assert!(bench.commands().is_empty());
+    assert!(bench.runner.runs(&bench.project()).runs.is_empty());
+    let idle = bench.reviews.view(&bench.project(), 7, &head).unwrap();
+    assert_eq!((idle.state, idle.line), (ReviewState::Idle, None));
+    fs::remove_file(missing).unwrap();
+    bench.reviews.brief_stored(&bench.project(), 7, &head);
+    bench.settled(&head);
+    assert_eq!(bench.commands().len(), 1);
 }
 
 #[test]

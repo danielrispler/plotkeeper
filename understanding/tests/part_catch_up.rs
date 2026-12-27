@@ -329,7 +329,7 @@ fn the_check_follows_the_brief_rule_a_changed_tagged_test_allows_a_pick_and_a_ch
 #[test]
 fn the_prompt_is_the_catch_ups_and_keeps_the_briefs_step_rules() {
     let facts = build_catch_up_facts(&source()).unwrap();
-    let p = studio_understanding::pr_brief::prompt(&facts);
+    let p = studio_understanding::pr_brief::prompt(&facts, false);
     assert!(p.starts_with("You write a part catch-up"), "{}", &p[..80]);
     assert!(p.contains("\"Must stay true\""), "the brief's step kinds");
     assert!(p.contains("\"kind\": \"pick\""), "the brief's checks");
@@ -366,7 +366,7 @@ fn the_prompt_is_the_catch_ups_and_keeps_the_briefs_step_rules() {
         let wanted = format!("\"caption\": \"{caption}\"");
         s.map_text = MAP.replacen("\"caption\": \"c\"", &wanted, 1);
         let facts = build_catch_up_facts(&s).unwrap();
-        let p = studio_understanding::pr_brief::prompt(&facts);
+        let p = studio_understanding::pr_brief::prompt(&facts, false);
         assert!(p.contains(&format!("\"h\":\"Alpha: {read}\"")), "{caption}");
     }
 }
@@ -374,7 +374,7 @@ fn the_prompt_is_the_catch_ups_and_keeps_the_briefs_step_rules() {
 #[test]
 fn the_catch_up_asks_for_a_gist_and_a_reply_without_one_is_flagged_on_it() {
     let facts = build_catch_up_facts(&source()).unwrap();
-    let p = studio_understanding::pr_brief::prompt(&facts);
+    let p = studio_understanding::pr_brief::prompt(&facts, false);
     let head = &p[..p.find("A step:").unwrap()];
     assert!(
         head.contains("\"gist\": "),

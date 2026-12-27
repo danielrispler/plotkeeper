@@ -89,7 +89,8 @@ pub enum PastGh {
 /// milliseconds, none with nothing recorded.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ExplainUsage {
-    pub estimate: crate::run_cost::Figure,
+    /// None for a writer that tells no cost.
+    pub estimate: Option<crate::run_cost::Figure>,
     pub median_ms: Option<u64>,
 }
 
@@ -99,14 +100,15 @@ pub struct PastOffer {
     #[serde(flatten)]
     pub state: PastState,
     pub rewrite_with_gh: bool,
-    pub estimate: crate::run_cost::Figure,
+    /// None for a writer that tells no cost.
+    pub estimate: Option<crate::run_cost::Figure>,
     pub median_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PastReason {
-    NoClaude,
+    NoWriter,
     MapOnly,
     NoPart,
     Moved,

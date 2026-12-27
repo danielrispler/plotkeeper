@@ -12,6 +12,8 @@
 // one patch, proven and reviewed like back a law.
 
 import { confirmed, failure, hint, invoke, messageOf, pressable, promptBox, scrollingPre, text, type Confirm } from "./dom.js";
+import { briefWriters, namedWriter } from "./brief-writer.js";
+import { sentLine } from "./brief-writer-model.js";
 import { diffLines } from "./diff.js";
 import { currentMap, onDraw, registerLayer, reloadMap, shownProject, shownWhich } from "./map.js";
 import { prTarget } from "./map-brief-model.js";
@@ -22,7 +24,7 @@ import { holdsFocus, overlayFocus } from "./overlay-focus.js";
 import type { MapView } from "./map.js";
 import type { Law } from "./map-model.js";
 import { estimateLine, spentLine } from "./run-cost.js";
-import type { BackLawStarted, Figure, Guard, LawPatch, LawPatchOpened, NewLaw } from "./types.js";
+import type { BackLawStarted, BriefWriters, Figure, Guard, LawPatch, LawPatchOpened, NewLaw } from "./types.js";
 
 /**
  * What a law's row offers: a new run, a patch being proven, a rejected one (its first line), a proven one to review, one whose draft PR
@@ -262,7 +264,7 @@ export function guardOffer(guard: Guard, pr: number, laws: Law[], patches: LawPa
 }
 
 /** What the guard's buttons do: back an on-trust law, start a new law's confirm step, and a patch's review and discard. */
-export type GuardActs = Pick<PatchActs, "review" | "discard" | "confirm"> & { back: (law: string) => void; add: () => void };
+export type GuardActs = Pick<PatchActs, "review" | "discard" | "confirm"> & { back: (law: string) => void; /** `who`: who writes, as the button said. */ add: (who: BriefWriters | null) => void };
 
 /**
  * The guard's row: each on-trust law with Back this law (or where its patch stands), each new law with where its patch stands, and Add a
@@ -286,7 +288,10 @@ export function guardNodes(offer: GuardOffer, patches: LawPatch[] | null | undef
   }
   if (list.children.length) row.append(list);
   if (adding) row.append(...adding);
-  else row.append(button("Add a new law", "The writer drafts a law from this PR's facts; you confirm or edit it before a run adds it with its test", act.add));
+  else {
+    const who = briefWriters();
+    row.append(button("Add a new law", `${who?.by?.name ?? "The writer"} drafts a law from this PR's brief; you confirm or edit it before a run adds it with its test. ${sentLine(who, "the brief and your map")}`, () => act.add(who)));
+  }
   return row;
 }
 
@@ -351,11 +356,12 @@ export function guardRow(view: MapView, pr: number, guard: Guard, redraw: () => 
     back: (law) => {
       invoke("back_a_law", { project, law, guards: pr }).then(started).catch(failure("back_a_law", "error"));
     },
-    add: () => {
+    add: (who) => {
       const asked: NonNullable<typeof confirming> = { project, pr, landed, draft: null, line: null };
       confirming = asked;
       redraw();
-      invoke("guard_draft", prTarget(project, pr, landed))
+      const drafted = async () => invoke("guard_draft", { ...prTarget(project, pr, landed), writer: namedWriter(who) });
+      drafted()
         .then((draft) => (asked.draft = draft))
         .catch((e) => Object.assign(asked, { draft: { id: "", on: guard.parts[0] ?? "", text: "" }, line: messageOf(e) }))
         .finally(() => confirming === asked && redraw());

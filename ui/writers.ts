@@ -2,14 +2,14 @@
 // shell's `command -v` found, a model and an effort for the one picked, and Test, one tiny call whose typed outcome shows here.
 // Nothing checks a login on its own. A pass saves the choice in `settings.json` and turns summaries on; until a writer
 // passes, a user who arrived with none configured gets no summaries (the Test gate), which the writer's notice line says.
-// PR briefs are written by `claude` whatever writer is picked, so without it the section, and the Map view's tray, say
-// "briefs need Claude". The plan row and the Switchboard's status line show only when `claude` was found (#1673).
+// Who writes PR explanations and Catch up is its own setting, drawn under this one (`brief-writer.ts`, #1774). The plan row and the Switchboard's status line show only when `claude` was found (#1673).
 // An Anthropic API key (ticket #366) is pasted here and kept in the OS's key store, which the server names (`key_store`: the
 // macOS Keychain, the Secret Service on Linux, #510, or the Windows Credential Manager, #1210); the server says only whether
 // one is set, and the API-key writer is listed, first, once it is. Below it, the OpenAI-compatible API (ticket #367): a base URL, kept in `settings.json` as
 // `summaries.base_url` (none: OpenAI's own), and an optional key, kept in the same store, as a local Ollama needs none.
 
 import { confirmed, drawWithStatus, failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
+import { briefWriters, briefWriterSection, onBriefWriters } from "./brief-writer.js";
 import { newTabLink, type SwitchboardHooks, switchboardSection } from "./switchboard.js";
 import type { Settings } from "./settings.js";
 import type { Plan, Writers, WriterKind, WriterTest } from "./types.js";
@@ -71,9 +71,6 @@ const planPicks: Plan["kind"][] = ["pro", "max", "ultra", "api", "unknown"];
 /** The plan row's line: the plan, and whether detection named it or Daniel confirmed it (spec #1056, "The plan"). */
 export const planLine = (plan: Plan): string => `Plan: ${planNames[plan.kind]}, ${plan.confirmed ? "confirmed" : `${plan.kind === "unknown" ? "" : "detected, "}not confirmed`}.`;
 
-export const briefsLine = (list: Writers): string | null =>
-  list.briefs ? null : `PR briefs need Claude: they are written by \`claude\`, which was not found, whatever writer is picked here. ${list.writers.find((w) => w.kind === "claude")?.reason ?? "Install Claude Code."} Restart plotkeeper.`;
-
 // The writers with no switch that stops them saving what they are sent (spec #1521); Claude and Codex run with theirs.
 const keepsCopies: WriterKind[] = ["agy", "copilot", "cursor"];
 
@@ -91,9 +88,6 @@ let planFailed = false;
 let planShown: Plan | null = null;
 // Each key row's last refusal, such as a pasted text that is no key.
 const keyErrors: Partial<Record<WriterKind, string>> = {};
-
-/** Whether PR briefs can be written: until the list is known, yes. */
-export const briefsWritten = () => list?.briefs ?? true;
 
 /** Whether Claude Code was found, which what is only about it follows (#1673): until the list is known, yes. */
 export const claudeFound = () => list?.writers.some((w) => w.kind === "claude" && w.found) ?? true;
@@ -176,12 +170,6 @@ function draw(panel: HTMLElement, hooks: Hooks) {
   }
   nodes.push(...keyRow(panel, hooks, known), ...openaiRow(panel, hooks, known), ...(claudeFound() ? planRow(panel, hooks) : []));
   followClaude();
-  const briefs = briefsLine(known);
-  if (briefs) {
-    const shown = text("p", briefs, "writer-briefs");
-    shown.id = "writer-briefs";
-    nodes.push(shown);
-  }
   // The Test's outcome and the keys' errors are said in the section's one status region (#456, #452's review).
   const said = [outcome ? testLine(outcome).text : "", keyErrors.anthropic ?? "", keyErrors.openai ?? "", planSaid].filter(Boolean).join(" ");
   drawWithStatus(panel, nodes, said);
@@ -514,13 +502,16 @@ export function writersIn(box: HTMLElement) {
     outcome = null;
     draw(panel, given);
   }
-  box.replaceChildren(panel, switchboard(given), ...(given.savedDiffs ? [given.savedDiffs()] : []));
+  box.replaceChildren(panel, briefWriterNode(), switchboard(given), ...(given.savedDiffs ? [given.savedDiffs()] : []));
 }
+
+let briefNode: HTMLElement | null = null;
+const briefWriterNode = () => (briefNode ??= briefWriterSection());
 
 // The Switchboard section, built once like the writer's, so its select keeps following the settings.
 let switchboardNode: HTMLElement | null = null;
 function switchboard(hooks: Hooks): HTMLElement {
-  switchboardNode ??= switchboardSection(hooks);
+  switchboardNode ??= switchboardSection({ ...hooks, who: briefWriters, onWho: onBriefWriters });
   followClaude();
   return switchboardNode;
 }

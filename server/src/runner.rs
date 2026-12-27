@@ -278,6 +278,11 @@ pub trait Harness: Send + Sync {
     /// The command for `plan`, or why there is none, such as a program that is not installed.
     fn command(&self, plan: &Plan) -> Result<HarnessCommand, String>;
 
+    /// Whether its program is installed, so what starts by itself starts nothing that must fail.
+    fn found(&self) -> bool {
+        true
+    }
+
     /// Whether a run of `kind` on `command` may start, and what it warns of while it runs anyway: refused on a version the
     /// sandbox gate failed, warned on one it has not passed on (`gate_versions.rs`).
     fn gate(&self, _kind: Kind, _command: &HarnessCommand) -> Result<Option<String>, String> {
@@ -294,6 +299,10 @@ impl Harness for Claude {
         let program = studio_understanding::find(shell.as_ref(), "claude")
             .ok_or("`claude` was not found, so the run cannot start")?;
         Ok(claude_command(&program, plan))
+    }
+
+    fn found(&self) -> bool {
+        crate::map_scan::claude_found()
     }
 
     fn gate(&self, kind: Kind, command: &HarnessCommand) -> Result<Option<String>, String> {
@@ -2075,6 +2084,11 @@ impl Runner {
             })
     }
 
+    /// Whether the program that runs them is installed (`Harness::found`).
+    pub(crate) fn harness_found(&self) -> bool {
+        self.config.harness.found()
+    }
+
     /// Sets what is told the project whose runs changed; the first call wins.
     pub fn on_change(&self, changed: impl Fn(&str) + Send + Sync + 'static) {
         self.changed.set(changed);
@@ -3134,14 +3148,20 @@ impl Runner {
     }
 
     /// Brief records live in each project's store, separate from background runs.
-    pub(crate) fn past_story_estimate(&self, model: &str) -> (Figure, Option<u64>) {
+    pub(crate) fn past_story_estimate(
+        &self,
+        choice: &crate::settings::BriefChoice,
+    ) -> (Option<Figure>, Option<u64>) {
         let text = fs::read_to_string(&self.config.settings).unwrap_or_default();
         let plan = crate::settings::plan_in(&text).kind;
         let records = studio_understanding::pr_brief::BriefStore::project_records(
             &self.config.data.join("pr-briefs-by-project"),
         );
-        let (estimate, ms) = run_cost::past_story(&records, plan, model);
-        (estimate.into(), ms)
+        if choice.writer != Some(studio_understanding::WriterKind::Claude) {
+            return (None, run_cost::past_story_ms(&records, &choice.model));
+        }
+        let (estimate, ms) = run_cost::past_story(&records, plan, &choice.model);
+        (Some(estimate.into()), ms)
     }
 
     /// The record of runs and the plan `settings.json` names, read now, for the views' cost figures.

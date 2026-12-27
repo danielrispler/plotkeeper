@@ -1,6 +1,6 @@
 // The map's left panel and a part's sheet beside it.
 
-import { type Fixture, foldHarness } from "./base.ts";
+import { briefWritersOf, type Fixture, foldHarness } from "./base.ts";
 import { briefOf, busyPlace, busySessions, mapFile, mapOpened, mapState, openBrief, pairFile, panelChecks, session, step, storySteps, subagent } from "./fixtures-shared.ts";
 import { savedCheckout, week, zonesFile } from "./fixtures-map.ts";
 import { planWaiting } from "./rail-fixtures.ts";
@@ -2134,6 +2134,41 @@ export const mapPrPanelAskOffNarrow = (): Fixture => mapPrPanelAskOf(false, `${t
       ring(press()[0], "Explain this PR");
       if (!block().textContent.includes("Sends Claude Code the PR's description")) log("snap:fail the off block does not say what is sent");
       fits();`);
+/** Claude Code writes and is not installed, Codex is (#1774): the panel names it, offers Codex and OpenAI, and a press picks it and sends nothing of the PR. */
+export const mapPrPanelInsteadNarrow = (): Fixture => ({
+  ...mapOpened(`
+      const sent = [];
+      const { core } = window.__TAURI__;
+      const invoke = core.invoke.bind(core);
+      core.invoke = (command, args) => {
+        if (["pr_brief", "set_brief_writer"].includes(command)) sent.push(command + " " + (args.writer ?? ""));
+        return invoke(command, args);
+      };
+      await (await import("./pr-panel.js")).openPrPanel("/w/plotkeeper", 955);
+      await wait(500);
+      const block = document.querySelector(".pr-chapters .pr-instead");
+      if (!block) return log("snap:fail the panel does not say what is missing");
+      if (!block.textContent.startsWith("PR explanations need Claude Code, which was not found.")) log("snap:fail it says " + block.textContent);
+      const use = block.querySelector("button");
+      if (use?.textContent !== "Use Codex instead") return log("snap:fail no offer of Codex: " + use?.textContent);
+      if (!document.getElementById(use.getAttribute("aria-describedby"))?.textContent.includes("they go to OpenAI.")) log("snap:fail the offer does not name OpenAI");
+      const body = document.getElementById("panel-body");
+      if (body.scrollWidth > body.clientWidth) log("snap:fail the offer is wider than the panel");
+      use.focus();
+      use.click();
+      await wait(300);
+      if (sent.join("/") !== "set_brief_writer codex") log("snap:fail the press sent " + sent.join("/"));
+      log("pr panel instead ok");`, {
+    map_state: { ...writingState(null), pr_consent: "ask" },
+    pr_panel: { ...prAnswer(), since_chapters: [], usage: { estimate: null, median_ms: null }, brief_head: null, chapters_read: [] },
+    pr_brief_stored: null,
+    pr_ratify: prRows(),
+    brief_writers: briefWritersOf({ found: ["codex"] }),
+    snapDone: "pr panel instead ok",
+    budget: 9000,
+  }),
+  contrast: true,
+});
 /** A brief of an older push: the question above its chapters, which stay readable. */
 export const mapPrPanelAskStaleNarrow = (): Fixture => mapPrPanelAskOf(true, `
       if (!block().textContent.startsWith("This brief is of an older push.")) log("snap:fail the stale brief is not marked");

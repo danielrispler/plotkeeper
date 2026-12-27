@@ -2,7 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import type { BriefChapter, BriefFigure, BriefStep, BriefView, CatchUpDraft, CatchUpOffer, CatchUpStage, MapDiff, PrBrief, RatifyRow, StoredCatchUp } from "../../ui/types.ts";
-import { type Fixture, foldHarness } from "./base.ts";
+import { briefWritersOf, type Fixture, foldHarness } from "./base.ts";
 import { railFixtures } from "./rail-fixtures.ts";
 import { brief, briefOf, figure, mapBrief, mapFile, mapOpened, mapState, openBrief, runAt, step, storySteps } from "./fixtures-shared.ts";
 
@@ -1034,6 +1034,7 @@ export const mapCatchUpUnwritten = (): Fixture => ({
 /** Catch up with no `claude` to write it (#1671): muted, with why under it, and a press asks for nothing. The older story and Mark as caught up stay. */
 export const mapCatchUpMuted = (): Fixture => {
   const muted = "Catch up needs Claude Code, which was not found. Install it, then restart plotkeeper.";
+  const offered = "Use Codex instead";
   const outline = { title: "Idle sessions", steps: [{ k: "Now", h: "Each line names its agent" }] };
   return {
     ...mapOpened(`
@@ -1043,12 +1044,23 @@ export const mapCatchUpMuted = (): Fixture => {
       if (!card) return log("snap:fail no catch-up card");
       const buttons = [...card.querySelectorAll("button")];
       const said = buttons.map((b) => b.textContent + (b.getAttribute("aria-disabled") === "true" ? " (muted)" : "")).join(" | ");
-      if (said !== "Catch up (muted) | Mark as caught up | Read the one you have") log("snap:fail the buttons: " + said);
+      if (said !== "Catch up (muted) | Mark as caught up | " + ${JSON.stringify(offered)} + " | Read the one you have") log("snap:fail the buttons: " + said);
       if (card.querySelector(".sheet-catch-up-note")?.textContent !== ${JSON.stringify(muted)}) log("snap:fail the card does not say why Catch up is off");
+      if (!card.querySelector(".brief-writer-says")?.textContent.includes("they go to OpenAI.")) log("snap:fail the offer does not name OpenAI");
       buttons[0].click();
       await wait(500);
       if (document.querySelector(".brief-writing") || !document.getElementById("error-toast").hidden) log("snap:fail the muted button did something");
+      // A save that is refused is said beside the button, which can be pressed again.
+      const { core } = window.__TAURI__;
+      const invoke = core.invoke.bind(core);
+      core.invoke = (command, args) => command === "set_brief_writer" ? Promise.reject(new Error("settings.json changed since")) : invoke(command, args);
+      const use = () => document.querySelector(".sheet .brief-writer-instead");
+      use().click();
+      await wait(300);
+      if (use().getAttribute("aria-disabled") === "true") log("snap:fail the refused press stays muted");
+      if (!document.querySelector(".sheet .catch-up-card").textContent.includes("Not saved: settings.json changed since")) log("snap:fail the refusal is not said");
       log("muted catch-up ok");`, {
+      brief_writers: briefWritersOf({ found: ["codex"] }),
       map_state: mapState({
         fog: { understanding: "thick" },
         unread: { understanding: { commits: ["c", "d"].map((c) => ({ commit: c.repeat(40), strength: "thick", pr: null, why: ["paths"], lines: 1 })), lines: 2 } },

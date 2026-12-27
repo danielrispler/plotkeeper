@@ -22,6 +22,7 @@ export const forFilms = ["part_catch_up", "catch-up-draft", "catch-up-ended"];
 // What the page gets for a command that isn't kept, where null would not do.
 const empty = {
   about: { version: "", start: 0 },
+  brief_writers: { by: null, needs: null, choices: [] },
   cards: { brief: null, goal: null, answers: [], open: [], design: [], decisions: [], risk_notes: [], decision_notes: [] },
   law_draft: { fills: [], laws: [], dropped: 0, gone: 0, all_failed: false, muted: null, muted_parts: {}, estimate: { text: "", measured: null } },
   map_git: { in_head: true, changed: false, branch: null, pushed: true, left_out: [] },
@@ -35,6 +36,7 @@ const empty = {
   settings_files: { settings: null, keymap: null },
   watch: [],
   wired: { wired: true, blocked: null, agents: [] },
+  // `briefs` is for the page in site/play/, which was built before `brief_writers`.
   writers: { writers: [], summaries_on: false, briefs: true, keys: [], base_url: null, key_store: "" },
 };
 

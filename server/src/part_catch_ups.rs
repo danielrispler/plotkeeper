@@ -4,6 +4,7 @@
 use crate::App;
 use crate::fog::{Unread, UnreadCommit};
 use crate::personal_map::Which;
+use crate::pr_briefs::{Chosen, SharedWriter};
 use serde::Serialize;
 use serde_json::json;
 use std::{
@@ -11,13 +12,12 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
-use studio_understanding::CallError;
 use studio_understanding::part_catch_up::{
     CatchUpSource, CatchUpStore, Draft, StoredCatchUp, gather_catch_up, gather_catch_up_on,
     write_part_catch_up,
 };
-use studio_understanding::pr_brief::BriefWriter;
 use studio_understanding::pr_brief_check::Stage;
+use studio_understanding::{CallError, WriterKind};
 
 /// What a fogged part's sheet offers.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -42,13 +42,14 @@ pub enum Offer {
         #[serde(skip_serializing_if = "Option::is_none")]
         older: Option<Older>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        muted: Option<&'static str>,
+        muted: Option<String>,
     },
 }
 
-/// Why no catch-up can be written without `claude`, which plotkeeper looks for once, at its start.
-const NO_CLAUDE: &str =
-    "Catch up needs Claude Code, which was not found. Install it, then restart plotkeeper.";
+/// Why no catch-up can be written: what the chosen writer `needs`.
+fn muted_by(needs: &str) -> String {
+    format!("Catch up needs {needs}")
+}
 
 /// A part's stored catch-up written for an earlier fog list whose every entry is still in the part's fog (spec #633, "Opening the
 /// older catch-up"): its outline and the fog entries it covers (`fog`, their commits), which reading it to the end clears.
@@ -435,11 +436,11 @@ fn lit_of(project: &str) -> impl Fn(u64) -> Option<Vec<Vec<String>>> {
     }
 }
 
-/// What each part the map shows misted offers on its sheet, over its unread commits (`unread`, the map state's). `writes`: there is
-/// a writer.
+/// What each part the map shows misted offers on its sheet, over its unread commits (`unread`, the map state's). `needs`: what
+/// the chosen writer needs to write one (`PrBriefs::chosen`).
 pub fn offers(
     catch_ups: &CatchUps,
-    writes: bool,
+    needs: Option<&str>,
     project: &str,
     unread: &BTreeMap<String, Unread>,
 ) -> BTreeMap<String, Offer> {
@@ -454,7 +455,7 @@ pub fn offers(
             let offered = match offer(repo, &fog, &part, &lit_of) {
                 Offer::CatchUp { .. } => {
                     let list = commits(&fog);
-                    catch_up_offer(store.as_ref(), catch_ups, writes, project, &part, &list)
+                    catch_up_offer(store.as_ref(), catch_ups, needs, project, &part, &list)
                 }
                 chapter => chapter,
             };
@@ -467,7 +468,7 @@ pub fn offers(
 fn catch_up_offer(
     store: Option<&CatchUpStore>,
     catch_ups: &CatchUps,
-    writes: bool,
+    needs: Option<&str>,
     project: &str,
     part: &str,
     list: &[String],
@@ -486,7 +487,7 @@ fn catch_up_offer(
             outline: outline(&o),
             fog: o.fog,
         }),
-        muted: (!writes && stored.is_none()).then_some(NO_CLAUDE),
+        muted: needs.filter(|_| stored.is_none()).map(muted_by),
     }
 }
 
@@ -504,8 +505,6 @@ pub enum Opened {
         draft: Option<Box<Draft>>,
     },
 }
-
-type SharedWriter = Arc<dyn BriefWriter + Send + Sync>;
 
 /// Adds to a gathered source what the project knows of its entries beyond git.
 type Know = Box<dyn Fn(&mut CatchUpSource) + Send>;
@@ -611,8 +610,7 @@ fn start(
 )]
 pub fn ask(
     catch_ups: &CatchUps,
-    writer: Option<SharedWriter>,
-    model: String,
+    chosen: Result<Chosen, String>,
     project: &str,
     part: &str,
     fog: Vec<String>,
@@ -626,7 +624,7 @@ pub fn ask(
     if let Some(stored) = stored {
         return Ok(Opened::CatchUp(Box::new(stored)));
     }
-    let writer = writer.ok_or(NO_CLAUDE)?;
+    let Chosen { writer, model, .. } = chosen.map_err(|needs| muted_by(&needs))?;
     // A click tries a failed write again.
     catch_ups
         .failed
@@ -719,6 +717,7 @@ pub fn part_catch_up(
     project: String,
     part: String,
     older: bool,
+    named: WriterKind,
 ) -> Result<Option<Opened>, String> {
     let file = crate::map::state_file()?;
     let personal = crate::personal_map::on_screen(Path::new(&project));
@@ -731,8 +730,7 @@ pub fn part_catch_up(
     let landed = project.clone();
     let opened = ask(
         app.catch_ups.of(personal),
-        app.briefs.writer(),
-        app.briefs.model(),
+        app.briefs.chosen_as(named),
         &project,
         &part,
         fog,

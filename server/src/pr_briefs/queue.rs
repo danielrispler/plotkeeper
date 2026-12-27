@@ -8,8 +8,11 @@ use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     sync::{Arc, Mutex},
 };
-use studio_understanding::pr_brief::{BriefStore, BriefWriter};
 use studio_understanding::pr_brief_check::Stage;
+use studio_understanding::{
+    ClaudeWriter, WriterKind,
+    pr_brief::{BriefStore, BriefWriter, BriefsBy},
+};
 
 /// What opening a brief answers: the brief, or that it is being written (it comes through `map-landed`).
 #[derive(Debug, Clone, Serialize)]
@@ -19,7 +22,59 @@ pub enum Opened {
     Writing { writing: bool },
 }
 
-type SharedWriter = Arc<dyn BriefWriter + Send + Sync>;
+pub type SharedWriter = Arc<dyn BriefWriter + Send + Sync>;
+
+/// Where the briefs' writer comes from.
+enum Writers {
+    /// The programs found at the start, of which `prBriefs.writer` names one.
+    Programs(Arc<ClaudeWriter>),
+    /// A test's, in Claude's place; none for the checks' fake, which writes no brief.
+    Given(Option<SharedWriter>),
+}
+
+/// The writer and the model of one whole write, taken together so a change of the setting never mixes two.
+#[derive(Clone)]
+pub struct Chosen {
+    pub kind: WriterKind,
+    pub writer: SharedWriter,
+    pub model: String,
+}
+
+impl Chosen {
+    /// Itself when a press named it, else what the press needs (`PrBriefs::chosen_as`).
+    pub(super) fn named(self, named: WriterKind) -> Result<Self, String> {
+        if self.kind == named {
+            return Ok(self);
+        }
+        let (now, was) = (self.kind.agent(), named.agent());
+        Err(format!(
+            "another press: {now} writes explanations now, not {was}."
+        ))
+    }
+}
+
+/// A program and model that can write explanations, as the page lists it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BriefWriterRow {
+    pub kind: WriterKind,
+    /// The program's name, such as "Claude Code".
+    pub name: &'static str,
+    /// The company that gets the text; for Claude Code normally so.
+    pub provider: &'static str,
+    pub model: String,
+    pub effort: String,
+    pub found: bool,
+}
+
+/// Who writes PR explanations and part catch-ups (#1774): the one chosen (`by`, none when the settings name none that can), what
+/// writing them needs when it is not there, and every choice.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BriefWriters {
+    pub by: Option<BriefWriterRow>,
+    /// Follows "need" or "needs" in a sentence; none when they can be written.
+    pub needs: Option<String>,
+    pub choices: Vec<BriefWriterRow>,
+}
 
 /// Who a write is for: written ahead by a lookup, or asked for by an open of Daniel's (spec #957), which the tray says.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,8 +84,8 @@ enum Claim {
     Ahead,
     /// Asked for by an open, which holds only while the project is "on".
     Asked,
-    /// Asked for by a press on a button that says what is sent, which holds whatever the project's answer.
-    Pressed,
+    /// Asked for by a press on a button that says what is sent and to this writer, which holds whatever the project's answer.
+    Pressed(WriterKind),
     Past(Stage),
     /// `not_sent`: the secret check stopped it.
     Failed {
@@ -54,8 +109,7 @@ type Busy = HashMap<(String, Target), Claim>;
 pub struct PrBriefs {
     accounts: Mutex<Option<AccountProbe>>,
     pub(super) gh: std::sync::OnceLock<String>,
-    /// `None` when the writer is the fake of the checks, which writes no brief.
-    pub(super) writer: Option<SharedWriter>,
+    writers: Writers,
     seen: Mutex<HashMap<String, Arc<Mutex<Seen>>>>,
     busy: Arc<Mutex<Busy>>,
     /// Which ready PRs the first lookup after start writes, and which wait to be opened.
@@ -154,8 +208,17 @@ impl Startup {
 
 impl PrBriefs {
     pub fn new(writer: Option<SharedWriter>) -> Self {
+        Self::with(Writers::Given(writer))
+    }
+
+    /// The briefs `programs` write, by the settings' choice.
+    pub fn of(programs: Arc<ClaudeWriter>) -> Self {
+        Self::with(Writers::Programs(programs))
+    }
+
+    fn with(writers: Writers) -> Self {
         Self {
-            writer,
+            writers,
             accounts: Default::default(),
             gh: Default::default(),
             seen: Mutex::default(),
@@ -189,19 +252,88 @@ impl PrBriefs {
         })
     }
 
-    /// Whether briefs are written: not without the `claude` program, or with the fake writer of the checks.
+    /// Whether briefs can be written now.
     pub fn writes(&self) -> bool {
-        self.writer.is_some()
+        self.chosen().is_ok()
     }
 
-    /// The writer, which has no tools; part catch-ups (#391) and pre-flight (`pre_flight.rs`) ask it too.
-    pub fn writer(&self) -> Option<SharedWriter> {
-        self.writer.clone()
+    /// The chosen writer, which has no tools, and its model, read from the settings now; part catch-ups (#391), pre-flight and
+    /// Guard's sentence ask it too. Else what they need, as `BriefWriters::needs` says it: no other writer takes its place.
+    pub fn chosen(&self) -> Result<Chosen, String> {
+        let choice = crate::settings::brief_choice();
+        if let Some(needs) = self.needs(&choice) {
+            return Err(needs);
+        }
+        let writer = match (&self.writers, choice.writer) {
+            (Writers::Given(Some(given)), _) => given.clone(),
+            (Writers::Programs(programs), Some(kind)) => Arc::new(BriefsBy {
+                writer: programs.clone(),
+                kind,
+                effort: choice.effort,
+            }),
+            _ => return Err("a writer".into()),
+        };
+        Ok(Chosen {
+            kind: choice.writer.unwrap_or_default(),
+            writer,
+            model: choice.model,
+        })
     }
 
-    /// The model of the `prBriefs.model` setting, read from the file now.
-    pub fn model(&self) -> String {
-        crate::settings::pr_briefs_model()
+    /// `chosen` for a press whose words named `named`: another one chosen since, by another tab or by hand, gets nothing until a press
+    /// names it.
+    pub fn chosen_as(&self, named: WriterKind) -> Result<Chosen, String> {
+        self.chosen()?.named(named)
+    }
+
+    fn found(&self, kind: WriterKind) -> bool {
+        match &self.writers {
+            Writers::Programs(programs) => programs.found(kind),
+            Writers::Given(given) => given.is_some() && kind == WriterKind::Claude,
+        }
+    }
+
+    fn needs(&self, choice: &crate::settings::BriefChoice) -> Option<String> {
+        let Some(kind) = choice.writer else {
+            return Some(
+                "another `prBriefs.writer` in settings.json, as this one does not write them."
+                    .into(),
+            );
+        };
+        let name = kind.agent();
+        if !kind.briefs_with(&choice.model) {
+            let model = &choice.model;
+            return Some(format!(
+                "another `prBriefs.model` in settings.json, as {name} does not write them with \"{model}\"."
+            ));
+        }
+        let install = kind
+            .install_words(cfg!(windows))
+            .unwrap_or("Install it, then restart plotkeeper.");
+        (!self.found(kind)).then(|| format!("{name}, which was not found. {install}"))
+    }
+
+    /// The chosen writer and every other the page offers.
+    pub fn writers(&self) -> BriefWriters {
+        let choice = crate::settings::brief_choice();
+        let row = |kind: WriterKind, model: &str, effort: &str| BriefWriterRow {
+            kind,
+            name: kind.agent(),
+            provider: kind.provider(),
+            model: model.into(),
+            effort: effort.into(),
+            found: self.found(kind),
+        };
+        BriefWriters {
+            by: choice
+                .writer
+                .map(|kind| row(kind, &choice.model, &choice.effort)),
+            needs: self.needs(&choice),
+            choices: (WriterKind::ALL.into_iter())
+                .flat_map(|kind| kind.brief_models().iter().map(move |m| (kind, m)))
+                .map(|(kind, m)| row(kind, m.model, m.effort))
+                .collect(),
+        }
     }
 
     /// Gives each ready PR its brief's state, for the tray.
@@ -243,7 +375,7 @@ impl PrBriefs {
             let latest = store.latest(pr.number);
             let claim = busy.get(&key(pr.number)).cloned();
             let writing = claim.as_ref().is_some_and(|c| *c != Claim::Looking);
-            let asked = matches!(claim, Some(Claim::Asked | Claim::Pressed));
+            let asked = matches!(claim, Some(Claim::Asked | Claim::Pressed(_)));
             let failed = !writing && failed.get(&pr.number).is_some_and(|f| f.head == pr.head);
             let quiet = !writing
                 && !failed
@@ -356,12 +488,17 @@ impl PrBriefs {
     /// Claims `pr` of `project` as being written because Daniel opened it, or pressed for it: as `claim`, and the tray says the write was
     /// asked for. When the PR is claimed already, that claim is marked asked, since Daniel has now asked for it, and the answer is
     /// `None`. A press is never forgotten for a later open.
-    pub(super) fn claim_asked(&self, project: &str, pr: u64, press: bool) -> Option<BusyGuard> {
+    pub(super) fn claim_asked(
+        &self,
+        project: &str,
+        pr: u64,
+        press: Option<WriterKind>,
+    ) -> Option<BusyGuard> {
         let key = (project.to_string(), Target::Open(pr));
-        let claim = if press { Claim::Pressed } else { Claim::Asked };
+        let claim = press.map_or(Claim::Asked, Claim::Pressed);
         match self.busy.lock().unwrap().entry(key.clone()) {
             Entry::Occupied(mut held) => {
-                if *held.get() != Claim::Pressed {
+                if press.is_some() || !matches!(held.get(), Claim::Pressed(_)) {
                     held.insert(claim);
                 }
                 return None;
@@ -386,7 +523,7 @@ impl PrBriefs {
         &self,
         project: &str,
         pr: u64,
-        press: bool,
+        press: Option<WriterKind>,
         write: impl FnOnce(BusyGuard) + Send + 'static,
     ) -> Opened {
         if let Some(claim) = self.claim_asked(project, pr, press) {
@@ -472,14 +609,17 @@ pub(super) fn chapters_read(
 pub(super) fn end_lookup(
     claim: BusyGuard,
     did: Did,
-    open: impl FnOnce(bool),
+    open: impl FnOnce(Option<WriterKind>),
     landed: impl FnOnce(),
 ) {
     let held = claim.release();
-    let press = held == Some(Claim::Pressed);
-    let asked = press || held == Some(Claim::Asked);
+    let press = match held {
+        Some(Claim::Pressed(named)) => Some(named),
+        _ => None,
+    };
+    let asked = press.is_some() || held == Some(Claim::Asked);
     if asked && matches!(did, Did::Kept | Did::Staled)
-        || press && matches!(did, Did::Wrote | Did::Failed)
+        || press.is_some() && matches!(did, Did::Wrote | Did::Failed)
     {
         open(press);
     }

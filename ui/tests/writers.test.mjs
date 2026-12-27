@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeDocument, Field, tauri } from "./dom.mjs";
-import { planLine, briefsLine, choiceOptions, keyLine, keySet, preset, testLine } from "../../dist/writers.js";
+import { planLine, choiceOptions, keyLine, keySet, preset, testLine } from "../../dist/writers.js";
 
 const claude = (found) => ({ kind: "claude", name: "Claude", found, models: ["haiku", "sonnet", "opus", "fable"], efforts: ["", "low", "medium", "high"] });
 const agy = (found) => ({ kind: "agy", name: "Antigravity", found, models: ["gemini-4-neon-low", "gemini-4-neon-high"], efforts: [] });
@@ -14,8 +14,8 @@ const anthropic = (found) => ({ kind: "anthropic", name: "Anthropic API key", fo
 const openai = (found) => ({ kind: "openai", name: "OpenAI-compatible API", found, models: ["gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-terra"], efforts: ["", "low", "medium", "high"] });
 // `keys`: the API-key writers whose key is set, by default the Anthropic one when it is found; `base_url`: the OpenAI-compatible
 // writer's, when one is set; `key_store`: where the server keeps the keys (#510).
-const list = (writers, summaries_on = false, briefs = true, keys = writers.filter((w) => w.kind === "anthropic" && w.found).map((w) => w.kind), base_url = null, key_store = "the macOS Keychain") =>
-  ({ writers, summaries_on, briefs, keys, base_url, key_store });
+const list = (writers, summaries_on = false, keys = writers.filter((w) => w.kind === "anthropic" && w.found).map((w) => w.kind), base_url = null, key_store = "the macOS Keychain") =>
+  ({ writers, summaries_on, keys, base_url, key_store });
 /** @param {import("../../dist/types.js").WriterKind} [writer] */
 const settings = (writer = "claude", model = "haiku", effort = "") => ({ model, effort, on_open: false, writer });
 
@@ -67,15 +67,6 @@ test("each Test outcome is its line, passed or failed", () => {
   }
 });
 
-test("without claude, briefs need Claude", () => {
-  assert.match(briefsLine(list([claude(false), agy(true)], true, false)), /briefs need Claude/);
-  assert.equal(briefsLine(list([claude(true)], true, true)), null);
-  const reason = "Install Claude Code's native build (claude.exe).";
-  const windows = briefsLine(list([{ ...claude(false), reason }], false, false));
-  assert.ok(windows?.includes(reason));
-  assert.match(windows ?? "", /restart plotkeeper/i);
-});
-
 test("the API key: not set, it is listed but cannot be picked, and the key row says so", () => {
   const unset = list([anthropic(false), claude(true), agy(true)]);
   assert.deepEqual(choiceOptions(unset)[0], { kind: "anthropic", label: "Anthropic API key (not set)", disabled: true });
@@ -89,7 +80,7 @@ test("the API key set comes first in the preset order, and the key row says it i
   assert.equal(keySet(set), true);
   assert.match(keyLine(set), /: set, kept in the macOS Keychain/);
   // On Linux, the row names the store the server keeps it in (#510).
-  const linux = list([anthropic(true), openai(true)], false, true, ["anthropic", "openai"], null, "the Secret Service");
+  const linux = list([anthropic(true), openai(true)], false, ["anthropic", "openai"], null, "the Secret Service");
   assert.equal(keyLine(linux), "Anthropic API key: set, kept in the Secret Service.");
   assert.match(keyLine(linux, "openai"), /key: set, kept in the Secret Service\.$/);
   assert.deepEqual(preset(set, settings()), { writer: "anthropic", model: "claude-haiku-5-5", effort: "" });
@@ -105,19 +96,19 @@ test("the OpenAI-compatible API: with no base URL and no key it is listed but ca
 });
 
 test("a local endpoint with no key is set by its base URL alone, comes before Claude in the preset, and the row names it", () => {
-  const ollama = list([anthropic(false), openai(true), claude(true)], false, true, [], "http://localhost:11434/v1");
+  const ollama = list([anthropic(false), openai(true), claude(true)], false, [], "http://localhost:11434/v1");
   assert.equal(keySet(ollama, "openai"), false);
   assert.match(keyLine(ollama, "openai"), /http:\/\/localhost:11434\/v1.*no key/);
   assert.deepEqual(preset(ollama, settings()), { writer: "openai", model: "gpt-6-luna", effort: "" });
   // With a key and no base URL, it is OpenAI's own.
-  const keyed = list([anthropic(false), openai(true), claude(true)], false, true, ["openai"]);
+  const keyed = list([anthropic(false), openai(true), claude(true)], false, ["openai"]);
   assert.match(keyLine(keyed, "openai"), /api\.openai\.com.*key: set, kept in the macOS Keychain/);
   // The Anthropic row reads only its own key.
   assert.equal(keySet(keyed, "anthropic"), false);
 });
 
 test("the OpenAI-compatible writer takes any model id the endpoint serves, but another writer's alias is its first", () => {
-  const on = list([openai(true), claude(true)], true, true, [], "http://localhost:11434/v1");
+  const on = list([openai(true), claude(true)], true, [], "http://localhost:11434/v1");
   assert.deepEqual(preset(on, settings("openai", "llama3.2", "")), { writer: "openai", model: "llama3.2", effort: "" });
   assert.deepEqual(preset(on, settings("openai", "openai/gpt-6-luna", "low")), { writer: "openai", model: "openai/gpt-6-luna", effort: "low" });
   assert.deepEqual(preset(on, settings("openai", "haiku", "")), { writer: "openai", model: "gpt-6-luna", effort: "" });
@@ -190,7 +181,7 @@ test("a writer list that could not be read says so with Try again, and Try again
 test("saving the OpenAI-compatible API picks it, and its saved base URL can be removed", async () => {
   const url = "http://localhost:11434/v1";
   const { box, calls, confirm } = await section((command) =>
-    command === "writers" ? list([claude(true), openai(true)], false, true, [], url) : "{}");
+    command === "writers" ? list([claude(true), openai(true)], false, [], url) : "{}");
   await later();
   under(box, "input", "writer-openai-key").value = "";
   under(box, "button", "writer-openai-save").listeners.click();
@@ -289,13 +280,13 @@ test("the plan row, the status line and the cost lines show only with Claude Cod
     ["Claude Code", [claude(true), codex(true), agy(true)], true, false],
   ];
   for (const [name, writers, about, google] of rows) {
-    const { box } = await section((command) => (command === "writers" ? list(writers, false, about) : "{}"));
+    const { box } = await section((command) => (command === "writers" ? list(writers) : "{}"));
     // The section keeps its list between openings, so its first draw here is the earlier row's until this one is read.
     await later();
     (await import("../../dist/writers.js")).writersIn(box);
     assert.equal(under(box, "p", "writer-plan-state") !== undefined, about, `${name}: the plan row`);
     const only = [...box.find("div"), ...box.find("span")].filter((one) => one.className.split(" ").includes("switchboard-claude-only"));
-    assert.deepEqual(only.map((one) => !one.hidden), [about, about], `${name}: the status line, and what automatic PR explanations cost`);
+    assert.deepEqual(only.map((one) => !one.hidden), [about, about], `${name}: the status line, and the map text review`);
     assert.equal(estimateLine(figure)?.textContent ?? null, about ? "Uses your Claude subscription" : null, `${name}: a run's cost`);
     const { words, hover, warning } = updateUsage({ estimate: null, plan: "max", parts: Array.from({ length: 16 }, () => ({ id: "a", new: false, files: 1 })) });
     assert.deepEqual([words !== "", hover !== null, warning !== null], [about, about, about], `${name}: Update map's cost`);

@@ -3,7 +3,7 @@
 //!   && cargo run -p studio-server --example past_story -- PROJECT LANDED_COMMIT OUTPUT [--no-gh]
 
 use std::{path::Path, sync::Arc};
-use studio_server::{pr_briefs::PrBriefs, settings};
+use studio_server::pr_briefs::PrBriefs;
 use studio_understanding::{ClaudeWriter, pr_brief::BriefStore};
 
 fn main() -> Result<(), String> {
@@ -20,13 +20,8 @@ fn main() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let output = Path::new(output);
     let store = BriefStore::open(output).map_err(|e| e.to_string())?;
-    let writer = ClaudeWriter::beside(&output.join("events"))
-        .map_err(|e| e.to_string())?
-        .with_brief_effort(settings::pr_briefs_effort);
-    if !writer.claude_found() {
-        return Err("stories need Claude Code".into());
-    }
-    let briefs = PrBriefs::new(Some(Arc::new(writer)));
+    let writer = ClaudeWriter::beside(&output.join("events")).map_err(|e| e.to_string())?;
+    let briefs = PrBriefs::of(Arc::new(writer));
     let story = briefs.write_past(&project.to_string_lossy(), commit, gh, &store, None)?;
     println!("#{} {} at {}", story.pr, story.brief.title, story.head);
     Ok(())
