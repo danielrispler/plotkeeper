@@ -1929,6 +1929,7 @@ fn law_draft() -> studio_server::law_draft::View {
             },
             flag: Some("overreach".into()),
             why: Some("It can retry.".into()),
+            drafted: None,
         }],
         fills: [
             State::Running,
@@ -1954,6 +1955,7 @@ fn law_draft() -> studio_server::law_draft::View {
         all_failed: false,
         muted: Some("Claude Code was not found.".into()),
         muted_parts: BTreeMap::from([("new".into(), "Open the pending edits’ PR first.".into())]),
+        opens_pr: true,
         estimate: figure("$0.25", false),
     }
 }

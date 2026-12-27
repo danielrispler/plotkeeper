@@ -675,6 +675,12 @@ pub(crate) fn read_team_at(repo: &Path, refs: &Refs) -> MapState {
     read_from(repo, || refs.default.clone(), pending_file, team)
 }
 
+/// The map `which` names of `repo`, whatever the user chose; the other one when it has none ([`MapState::personal`] says which it is).
+pub(crate) fn read_which(repo: &Path, which: crate::personal_map::Which) -> MapState {
+    let refs = Refs::read(repo);
+    read_from(repo, || refs.default.clone(), pending_file, |_| which)
+}
+
 /// The map of a repository that never committed one, for its PR briefs (#753, "PR briefs while the map is not committed"): the
 /// map [`read_team`] reads from the checkout or a pending PR; none when it reads the default branch's, or none.
 pub(crate) fn uncommitted_map(repo: &Path) -> Option<String> {
