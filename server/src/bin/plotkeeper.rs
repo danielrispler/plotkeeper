@@ -212,9 +212,6 @@ fn start(home: &std::path::Path, windows: bool) -> ExitCode {
     }
 }
 
-/// `plotkeeper ruled-out` (spec #1134, "The CLI"): asks the running plotkeeper for the plan of session `session`'s run, then the run,
-/// so the server stays the only writer of the store and the writer's queue; prints the calls, then the notes stored and their count.
-/// The API answers once per call, so the notes print when the run ends.
 /// `map check`'s arguments with the repository's Personal map as `--map` when there is one (#1744), so the check reads the map
 /// `personal_map::file` names from any worktree. `--commit`, `--base` and `--map` keep their own map: commits and a file given.
 fn checked_map(mut args: Vec<String>) -> Vec<String> {
@@ -243,6 +240,9 @@ fn personal_map_of(folder: &Path) -> Option<std::path::PathBuf> {
     (file != folder.join(system_map::MAP_FILE)).then_some(file)
 }
 
+/// `plotkeeper ruled-out` (spec #1134, "The CLI"): asks the running plotkeeper for the plan of session `session`'s run, then the run,
+/// so the server stays the only writer of the store and the writer's queue; prints the calls, then the notes stored and their count.
+/// The API answers once per call, so the notes print when the run ends.
 fn ruled_out(home: &std::path::Path, session: &str, redo: bool) -> ExitCode {
     let fail = |why: String| {
         eprintln!("plotkeeper ruled-out: {why}");
