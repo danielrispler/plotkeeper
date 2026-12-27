@@ -2595,7 +2595,7 @@ export const mapPersonal = (zoned = false): Fixture => {
     if (!hintText(details)?.includes("what changed")) return log("snap:fail the Personal Details hint");
     details.click();
     const catchUp = button(sheet, "Catch up");
-    if (hintText(catchUp) !== "One story of what changed here since you caught up. Reading it to the end takes the mist off.") return log("snap:fail the Personal Catch up hint");
+    if (hintText(catchUp) !== "One story of what changed here since you caught up. Reading it to the end takes the mist off. Sends Claude Code these commits' text, up to 64 KB of their diff, and your map. They go to the provider your Claude Code uses, normally Anthropic.") return log("snap:fail the Personal Catch up hint: " + hintText(catchUp));
     const rows = [...sheet.querySelectorAll(".catch-up-source")];
     if (rows.length !== 2 || !rows[0].textContent.includes("#42") || !rows[0].querySelector(".path-link")?.textContent.includes("src/app.ts") ||
         !rows[1].textContent.includes("9876543") || !rows[1].querySelector(".path-link")?.textContent.includes("src/entry.ts") ||
