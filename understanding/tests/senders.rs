@@ -19,7 +19,7 @@ use studio_core::{
 };
 use studio_test_support::{Behaviour, calls, fake, git};
 use studio_understanding::{
-    CallError, CardStore, CardWriter, CheckFailed, ClaudeWriter, Clearing, Fault, PartGroup,
+    CallError, CardStore, CardWriter, CheckFailed, ClaudeWriter, Clearing, Fault, Mark, PartGroup,
     PartLinesRequest, Removed, RuledOutRequest, SummarySetup, TurnHunk, TurnSummary, WriterKind,
     Written, ask_item, fail_check_on, hunk, part_catch_up as catch_up, pr_brief as brief,
     pr_brief_check, pre_flight, turn_facts, why_not, write_summary,
@@ -371,7 +371,14 @@ fn a_summary_the_check_stopped_is_not_asked_for_again() {
     let dir = tempfile::tempdir().unwrap();
     let store = Mutex::new(CardStore::open(dir.path().join("cards.json")).unwrap());
     let writer = Stopped(AtomicUsize::new(0));
-    write_summary(&store, &writer, &setup(), turn("+a".into()), |_| {});
+    write_summary(
+        &store,
+        &writer,
+        &setup(),
+        turn("+a".into()),
+        Mark::default(),
+        |_| {},
+    );
     assert_eq!(writer.0.into_inner(), 1);
 }
 
@@ -458,9 +465,16 @@ fn what_a_request_lost_is_stored_with_what_was_written_and_logged_without_the_va
     let writer = writer.on_availability(move |notice| sink.lock().unwrap().push(notice));
     let store = Mutex::new(CardStore::open(dir.path().join("cards.json")).unwrap());
     let summarize = |hunk: String, told: &mut Vec<String>| {
-        write_summary(&store, &writer, &setup(), turn(hunk), |line| {
-            told.push(line);
-        })
+        write_summary(
+            &store,
+            &writer,
+            &setup(),
+            turn(hunk),
+            Mark::default(),
+            |line| {
+                told.push(line);
+            },
+        )
     };
     assert_eq!(summarize(format!("+{key} {stopped}"), &mut told), None);
     assert_eq!(calls(&claude).len(), 0);

@@ -342,3 +342,86 @@ fn a_stale_end_adds_no_work_time_though_a_replay_never_ticked_the_session_idle()
         .agent_ms;
     assert_eq!(after, before);
 }
+
+/// A session's end as the agent named `agent` writes it, or, with `None`, as the server does.
+fn end_line(agent: Option<&str>, name: &str, reason: &str) -> String {
+    let mut line = json!({ "cwd": CWD, "studio_received_ms": START, "reason": reason });
+    match agent {
+        Some("cursor") => {
+            line["conversation_id"] = SESSION.into();
+            line["hook_event_name"] = name.into();
+            line["workspace_roots"] = json!([CWD]);
+        }
+        Some("copilot") => {
+            line["sessionId"] = SESSION.into();
+            line["studio_event"] = name.into();
+        }
+        _ => {
+            line["session_id"] = SESSION.into();
+            line["hook_event_name"] = name.into();
+        }
+    }
+    if let Some(agent) = agent {
+        line["studio_agent"] = agent.into();
+    }
+    line.to_string()
+}
+
+/// An end of a session plotkeeper does not have, such as one begun before it was installed or one deleted for good,
+/// makes no session, whoever wrote it (spec #1521, decision 9). agy, OpenCode and Cline report no end of their own: the
+/// server's stands for theirs.
+#[test]
+fn an_end_of_an_unknown_session_adds_none_live_or_replayed() {
+    let ends = [
+        (None, "SessionEnd", "other"),
+        (None, "SessionEnd", "clear"),
+        (None, "SessionEnd", "process_gone"),
+        (None, "SessionEnd", "stale"),
+        (Some("claude"), "SessionEnd", "other"),
+        (Some("codex"), "SessionEnd", "other"),
+        (Some("qwen"), "SessionEnd", "other"),
+        (Some("cursor"), "sessionEnd", "other"),
+        (Some("copilot"), "sessionEnd", "other"),
+        (Some("copilot"), "SessionEnd", "other"),
+    ];
+    for (agent, name, reason) in ends {
+        let line = end_line(agent, name, reason);
+        let mut live = Studio::default();
+        assert!(live.apply(&line).is_empty(), "{line}");
+        for studio in [&live, &Studio::replayed([&line])] {
+            assert!(studio.sessions().is_empty(), "{line}");
+            assert!(studio.agy_drift().is_empty(), "read, not drift: {line}");
+        }
+    }
+}
+
+/// Every other first event still makes its session, for every agent.
+#[test]
+fn any_other_first_event_adds_the_session() {
+    let firsts = [
+        (None, "SessionStart"),
+        (None, "UserPromptSubmit"),
+        (None, "PreToolUse"),
+        (None, "Stop"),
+        (None, "Notification"),
+        (Some("codex"), "UserPromptSubmit"),
+        (Some("qwen"), "Stop"),
+        (Some("cursor"), "beforeSubmitPrompt"),
+        (Some("copilot"), "userPromptSubmitted"),
+        (Some("opencode"), "session.prompt"),
+        (Some("cline"), "beforeRun"),
+    ];
+    for (agent, name) in firsts {
+        let line = end_line(agent, name, "");
+        let mut live = Studio::default();
+        live.apply(&line);
+        for studio in [&live, &Studio::replayed([&line])] {
+            assert_eq!(studio.sessions().len(), 1, "{line}");
+        }
+    }
+    // agy's lines name their conversation their own way.
+    let agy = json!({ "conversationId": SESSION, "hookEventName": "Stop", "cwd": CWD,
+        "studio_received_ms": START, "studio_agent": "agy" })
+    .to_string();
+    assert_eq!(Studio::replayed([agy]).sessions().len(), 1);
+}

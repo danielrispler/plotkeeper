@@ -478,7 +478,7 @@ fn another_command_answers_while_a_subagents_log_is_read() {
         let logs = dir.join(session).join("subagents");
         std::fs::create_dir_all(&logs).unwrap();
         let line = serde_json::json!({
-            "type": "user", "agentId": agent, "sessionId": session, "isSidechain": true,
+            "type": "user", "agentId": agent, "sessionId": session, "isSidechain": true, "timestamp": iso(0),
             "message": {"role": "user", "content": "Find the probe."},
         });
         std::fs::write(
@@ -1257,6 +1257,20 @@ fn recorded(
     events
 }
 
+/// Lands a reply from before plotkeeper knew the session (#1537) after the first prompt's line, so in that turn's cut.
+fn old_reply_in_the_first_turn(transcript: &std::path::Path) {
+    let (_, old) = said("assistant", "Ruled out long ago; shall I go on?", 0);
+    let old = old.replace(&iso(0), "2026-10-30T06:00:00.000Z");
+    let text = std::fs::read_to_string(transcript).unwrap();
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let prompt = lines
+        .iter()
+        .position(|l| l.contains("Plan the hook."))
+        .unwrap();
+    lines.insert(prompt + 1, &old);
+    std::fs::write(transcript, lines.concat()).unwrap();
+}
+
 /// A project with a map of one part, `alpha`, in a new folder `name` under `base`.
 fn mapped(base: &std::path::Path, name: &str) -> std::path::PathBuf {
     let repo = repo_in(base, name);
@@ -1340,7 +1354,9 @@ fn a_run_distils_a_sessions_ended_turns_once_each_paired_by_time() {
                 ("Now the page.", fifth, 42_900, 46_000),
             ];
             let transcript = dir.join(format!("{SESSION}.jsonl"));
-            recorded(SESSION, &repo, &transcript, &turns, orphan)
+            let events = recorded(SESSION, &repo, &transcript, &turns, orphan);
+            old_reply_in_the_first_turn(&transcript);
+            events
         },
         writer.clone(),
         Arc::new(MapEffects),

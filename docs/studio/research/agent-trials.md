@@ -146,6 +146,18 @@ An interactive Claude Code 2.1.358 in tmux, in a scratch `HOME`, against a Messa
 - The usage limit needs a subscription: `CLAUDE_CODE_OAUTH_TOKEN` with any text, and a `429` whose headers are `anthropic-ratelimit-unified-status: rejected`, `-reset` (Unix seconds), `-representative-claim: five_hour`, the `-5h-…` trio and `-overage-status: rejected`. The `StopFailure` is the same one, no `idle_prompt` follows, and Claude Code goes on alone about 90 s after the reset, with `quota_auto_resume_fired` and a prompt of its own.
 - Whether Claude Code waits is in no hook event: Esc on the wait sends none, nor does `autoContinueAtUsageLimit: false`, which shows a dialog in place of the wait. The transcript's `system` lines (`subtype: "informational"`) say it: "Usage limit reached · set to continue automatically at 12:17pm" ("· continuing automatically at …" in 2.1.326), "Automatic continue cancelled · …", "Usage limit reset · Continuing automatically". The first is written before the `StopFailure` hook's line.
 
+## The times a fork gives its copied lines (#1537)
+
+Claude Code 2.1.358 on macOS, 26 December 2026: `claude -p`, then `claude --resume <id> -p`, then `claude --resume <id> --fork-session -p`, 20 s apart, against a stand-in model in a scratch `HOME` under `env -i`. No login and no cost. The scripts and transcripts are in `local-evidence/2026-12-26-issue-1537-fork-times/`.
+
+- **A fork's copied lines keep their first `timestamp` and `uuid`**, under the new session id. That holds for `user`, `assistant`, `attachment` and `system` lines. No line says it was copied (no `forkedFrom`).
+- **The file is not in time order.** The new transcript opens with two `queue-operation` lines at the fork's time, then the copied lines, then the new prompt.
+- The queue, request and cost records (`queue-operation`, `api-request*`, `last-prompt`, `cost-state`) are not copied.
+- **A plain resume** appends to the same transcript and leaves the earlier lines as they were.
+- **The hook** sends `SessionStart` with `source` `startup`, `resume` and `fork`, and a fork's `transcript_path` is the new file.
+- Not tried: an interactive `/branch`, a fork of a session with a subagent or a compaction, and Codex's `/fork` (plotkeeper reads no Codex transcript).
+- The stand-in binds `127.0.0.1`, which the Bash sandbox refuses (`listen EPERM`): run the trial outside it.
+
 ## Codex in CI, with a stand-in model (#1153)
 
 `server/tests/e2e_codex.rs` runs a real `codex exec` (0.177.4, from npm) against a Responses API the test serves itself, on both Windows runners, with `PLOTKEEPER_E2E_CODEX=1`. It needs no login. It runs in CI only: it passes `--dangerously-bypass-hook-trust`, which auto mode blocks in a session.

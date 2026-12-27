@@ -3572,7 +3572,7 @@ fn uninstall_retries_failed_saved_diffs_and_skips_a_missing_folder() {
 // Unix only: /usr/bin/script supplies the terminal.
 #[cfg(unix)]
 #[test]
-fn uninstall_finds_saved_diffs_only_turns_named_in_state_a_session_file_and_the_log_tail() {
+fn uninstall_finds_saved_diffs_only_named_in_state_a_session_file_a_deletion_and_the_log_tail() {
     use studio_test_support::{git, repo_in};
 
     let machine = Machine::new(false, false);
@@ -3622,6 +3622,20 @@ fn uninstall_finds_saved_diffs_only_turns_named_in_state_a_session_file_and_the_
     fs::remove_file(earlier).unwrap();
     fs::remove_file(old).unwrap();
     fs::write(day(now), format!("{{}}\n{}\n", prompt("second", &tail))).unwrap();
+    // A deleted session whose refs are left, of a worktree that is gone.
+    let deleted = repo_in(&machine.home, "deleted");
+    git(&deleted, &["update-ref", SAVED_DIFF, "HEAD^{tree}"]);
+    let deleting = machine.data().join("deleting");
+    fs::create_dir(&deleting).unwrap();
+    let repo = format!("{}/.claude/worktrees/task", deleted.display());
+    let said = serde_json::json!({
+        "version": 1, "ids": ["gone"], "agents": [], "at": 5, "step": "data", "project": "",
+        "repos": [{ "repo": repo, "refs": { SAVED_DIFF: "0" } }]
+    });
+    let bytes = format!("{said}\n").into_bytes();
+    let mut gzip = flate2::write::GzEncoder::new(bytes, flate2::Compression::default());
+    std::io::Write::write_all(&mut gzip, b"[]").unwrap();
+    fs::write(deleting.join("gone.5"), gzip.finish().unwrap()).unwrap();
     let damaged = sessions.join("damaged.session");
     let unreadable = format!("could not read {}", damaged.display());
     // The stored session's repository is found with the index, without it and with a damaged one.
@@ -3633,7 +3647,7 @@ fn uninstall_finds_saved_diffs_only_turns_named_in_state_a_session_file_and_the_
         }
         let before = (files(&log), files(&sessions), fs::read(&state).unwrap());
         let (ok, text) = uninstall_answer(&machine, "n");
-        assert!(ok && text.contains("from 3 repositories?"), "{text}");
+        assert!(ok && text.contains("from 4 repositories?"), "{text}");
         assert!(!text.contains("could not read"), "{text}");
         assert_eq!(
             (files(&log), files(&sessions), fs::read(&state).unwrap()),
@@ -3642,13 +3656,19 @@ fn uninstall_finds_saved_diffs_only_turns_named_in_state_a_session_file_and_the_
     }
     // A file that can't be read may hide a repository, so it is named.
     fs::write(&damaged, "{torn").unwrap();
+    let torn = deleting.join("torn.6");
+    fs::write(&torn, "{torn").unwrap();
     let before = (files(&log), files(&sessions), fs::read(&state).unwrap());
     let (ok, text) = uninstall_answer(&machine, "y");
     assert!(
-        !ok && text.contains("from 3 repositories?") && text.contains(&unreadable),
+        !ok && text.contains("from 4 repositories?") && text.contains(&unreadable),
         "{text}"
     );
-    for repo in [&saved, &tail, &stored] {
+    assert!(
+        text.contains(&format!("could not read {}", torn.display())),
+        "{text}"
+    );
+    for repo in [&saved, &tail, &stored, &deleted] {
         assert!(
             git(repo, &["for-each-ref", SAVED_DIFF]).is_empty(),
             "{text}"

@@ -41,6 +41,16 @@ impl Watching {
         self.pass(data, now).unwrap_or_default()
     }
 
+    /// Stops watching the session when it is one of `ids`, deleted for good (#1540). Returns whether it was.
+    pub(crate) fn forget(&mut self, ids: &std::collections::BTreeSet<String>) -> bool {
+        let forgets = self.session.as_ref().is_some_and(|id| ids.contains(id));
+        if forgets {
+            self.session = None;
+            self.asks = Value::Null;
+        }
+        forgets
+    }
+
     /// The window showed life at `now`.
     pub fn alive(&mut self, now: u64) {
         self.alive_ms = now;

@@ -16,6 +16,7 @@
 
 use crate::event::{Capabilities, Event, Happened, Start, Tool, ToolKind, TranscriptFormat};
 use crate::ledger::Bytes;
+use crate::transcript::unix_ms;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -173,9 +174,7 @@ fn adapt(raw: Raw) -> Event {
             origin: None,
         }),
         "agentStop" | "Stop" => {
-            if let Some(reply) = final_response(&raw.transcript_path, &raw.timestamp) {
-                happened.push(Happened::Reply(reply));
-            }
+            happened.push(Happened::TranscriptReply(raw.timestamp.clone()));
             happened.push(Happened::TurnEnd);
         }
         "preToolUse" | "PreToolUse" => {
@@ -240,15 +239,31 @@ fn adapt(raw: Raw) -> Event {
     }
 }
 
+/// Reads the reply a `Happened::TranscriptReply` of `event` stands for, from the records from `since` on
+/// (`Session::reads_since`); empty when there is none, as before the session's first prompt.
+pub(crate) fn read_reply(event: &mut Event, since: Option<u64>) {
+    for happened in &mut event.happened {
+        if let Happened::TranscriptReply(stopped) = happened {
+            let found =
+                since.and_then(|since| final_response(&event.transcript_path, stopped, since));
+            *happened = Happened::Reply(found.unwrap_or_default());
+        }
+    }
+}
+
 /// The reply of the turn whose `agentStop` was sent at `timestamp`, from Copilot's transcript at
 /// `path`: the last `assistant.message` with text after the turn's `user.message` and before the
 /// stop. Copilot CLI's numeric `timestamp` finds the `hook.start` that logged that `agentStop`'s
 /// input; VS Code's ISO one is placed among the records by their own `timestamp`. A transcript read
-/// live may not yet hold the stop's record, so with none found it is the last such message. `None` when the turn has none or the
-/// transcript cannot be read.
-fn final_response(path: &str, timestamp: &Value) -> Option<String> {
+/// live may not yet hold the stop's record, so with none found it is the last such message. A record from before `since`, or
+/// with no time, is passed over (#1537). `None` when the turn has none or the transcript cannot be read.
+fn final_response(path: &str, timestamp: &Value, since: u64) -> Option<String> {
     let mut last = None;
     for record in crate::agy::records(path)? {
+        let written = record["timestamp"].as_str().and_then(unix_ms);
+        if written.is_none_or(|at| at < since) {
+            continue;
+        }
         // VS Code's agent logs no hook records, and its `timestamp` is ISO in the format of its
         // transcript's own (#423), so a later record is of a later turn.
         if let (Some(stop), Some(at)) = (timestamp.as_str(), record["timestamp"].as_str())

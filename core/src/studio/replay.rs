@@ -69,6 +69,11 @@ impl Studio {
         mut changes: BTreeMap<String, Change>,
         replay: bool,
     ) -> Vec<Output> {
+        // Before an adapter reads it, as agy's keeps state of its own.
+        if self.is_erased(line) || Erasure::of_line(line).is_some() {
+            self.pass_over(line);
+            return Vec::new();
+        }
         let events = self.events(line);
         // A line's newline is not part of it; one the caller left off is counted all the same.
         let len = line.strip_suffix('\n').unwrap_or(line).len() as u64;

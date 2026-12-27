@@ -32,7 +32,8 @@ fn a_session_is_named_as_the_page_names_it() {
 }
 
 /// A session's own file is what its id names, also when the file of the session it went on from has the id as an alias: that
-/// one was damaged when the next line came (`SessionFiles::takes`). The folder lists its files in any order.
+/// one was damaged when the next line came (`SessionFiles::takes`). The folder lists its files in any order. A session in memory
+/// alone goes before an alias too.
 #[test]
 fn an_id_names_its_own_file_before_one_that_has_it_as_an_alias() {
     let row = |ids: &[&str]| {
@@ -52,5 +53,22 @@ fn an_id_names_its_own_file_before_one_that_has_it_as_an_alias() {
         }
         let named = ["a", "b", "c"].map(|id| known.find(id).unwrap().id());
         assert_eq!(named, ["a", "b", "a"], "{order:?}");
+
+        // By the sessions in memory: which each id names, and the ids that are `a`'s alone, which are what it comes back with.
+        let start = |id: &str, source: &str| json!({ "session_id": id, "hook_event_name": "SessionStart", "cwd": "/w/app", "source": source });
+        let clear = json!({ "session_id": "a", "hook_event_name": "SessionEnd", "cwd": "/w/app", "reason": "clear" });
+        let went_on = vec![start("a", "startup"), clear, start("d", "clear")];
+        for (memory, named, alone) in [
+            (vec![], ["a", "b", "a"], &["a", "c"][..]),
+            (vec![start("c", "startup")], ["a", "b", "c"], &["a"]),
+            (went_on, ["a", "b", "a"], &["a", "d", "c"]),
+        ] {
+            let core = Studio::replayed(memory.iter().map(Value::to_string));
+            let names = ["a", "b", "c"].map(|id| known.named(&core, id).unwrap());
+            assert_eq!(names, named, "{memory:?}");
+            assert_eq!(known.ids_alone(&core, "a"), alone, "{memory:?}");
+            assert_eq!(known.ids_alone(&core, "b"), ["b"], "{memory:?}");
+        }
+        assert_eq!(known.named(&Studio::default(), "d"), None);
     }
 }

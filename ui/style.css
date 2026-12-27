@@ -203,9 +203,9 @@ h1 { margin: 0 0 var(--sp-4); }
 .item { position: relative; }
 .item > .row.session-row { padding-inline-start: calc(var(--sp-4) + var(--indent)); }
 .item > .row { padding-inline-end: calc(var(--sp-4) + var(--control)); }
-.item .fold, .item .hide, .item .brief-mark, .item .play { position: absolute; top: var(--sp-1); display: grid; place-items: center; width: var(--control); height: var(--control);
+.item .fold, .item .hide, .item .erase, .item .brief-mark, .item .play { position: absolute; top: var(--sp-1); display: grid; place-items: center; width: var(--control); height: var(--control);
                              padding: 0; border-radius: var(--radius-small); background: none; color: var(--muted); }
-.item .fold svg, .item .hide svg { width: var(--icon); height: var(--icon); }
+.item .fold svg, .item .hide svg, .erase svg { width: var(--icon); height: var(--icon); }
 .item .fold svg { transition: transform var(--motion); }
 .item .fold[aria-expanded="true"] svg { transform: rotate(90deg); }
 .item .fold:dir(rtl) svg { transform: scaleX(-1); }
@@ -216,7 +216,13 @@ h1 { margin: 0 0 var(--sp-4); }
 .item:has(> .brief-mark, > .play) > .row { padding-inline-end: calc(var(--sp-4) + var(--control) * 2); }
 .item .brief-mark { inset-inline-end: calc(var(--sp-2) + var(--control)); }
 .item .brief-mark .mist-swatch { margin: 0; background: var(--mist-thick); filter: blur(var(--sp-1)); }
-.item:hover .hide, .item:focus-within .hide, .item:has(> .row[aria-pressed="true"]) .hide { opacity: 1; }
+.item:hover :is(.hide, .erase), .item:focus-within :is(.hide, .erase), .item:has(> .row[aria-pressed="true"]) :is(.hide, .erase) { opacity: 1; }
+/* History's "Delete permanently" (#1542), left of ▶ where the row has one, else left of Hide: shown as Hide is. */
+.item .erase { inset-inline-end: calc(var(--sp-2) + var(--control)); opacity: 0; }
+.item:has(> .play) > .erase { inset-inline-end: calc(var(--sp-2) + var(--control) * 2); }
+.item:has(> .erase) > .row { padding-inline-end: calc(var(--sp-4) + var(--control) * 2); }
+.item:has(> .erase):has(> .play) > .row { padding-inline-end: calc(var(--sp-4) + var(--control) * 3); }
+.item .erase:is(:focus-visible, :hover) { color: var(--fg); background: var(--hover); }
 /* History's ▶ (#1089), where the brief mark sits: shown always, as the way into Timeline mode. */
 .item .play { inset-inline-end: calc(var(--sp-2) + var(--control)); font-size: var(--size-xs); }
 .list .item :is(.fold, .hide, .brief-mark, .play):is(:focus-visible, [aria-expanded="true"]),
@@ -307,6 +313,12 @@ h1 { margin: 0 0 var(--sp-4); }
 .message-body summary { cursor: pointer; }
 .message-body summary:focus-visible { outline-offset: calc(-1 * var(--mark)); }
 .message-body > button { justify-self: start; }
+/* The unfinished deletions (#1542): each with what is left and its own buttons. */
+.deletions { display: grid; gap: var(--sp-4); }
+.deletion { display: grid; gap: var(--sp-2); }
+.deletion ul { margin: 0; padding-inline-start: var(--sp-6); color: var(--muted); }
+.deletion-failed { color: var(--failed); }
+.deletion-buttons { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
 
 /* The rail: the session header, docked questions and the story or plan view. */
 .rail { display: grid; grid-template-rows: auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
@@ -648,7 +660,11 @@ h1 { margin: 0 0 var(--sp-4); }
 /* A long name (#1049): the dialog keeps its maximum height, its text scrolls inside it and its buttons stay in view under it. */
 .ask[open] { display: flex; flex-direction: column; }
 .ask > form { display: flex; flex-direction: column; min-height: 0; }
-.ask > form > p { min-height: 0; overflow: auto; }
+.ask > form > :is(p, .ask-body) { min-height: 0; overflow: auto; }
+.ask-body { overscroll-behavior: contain; }
+.ask-body ul { margin: 0; padding-inline-start: var(--sp-6); }
+.ask-body > ul:last-of-type { margin-block-end: var(--sp-3); }
+.ask-body .ask-stays { margin-bottom: var(--sp-2); }
 .ask > form > :is(.ask-buttons, .ask-title, label) { flex: none; }
 .ask .ask-note:empty { display: none; }
 .ask .ask-note { margin: var(--sp-3) 0 0; font-size: var(--size-small); color: var(--muted); }
@@ -1099,6 +1115,12 @@ body.resizing { -webkit-user-select: none; user-select: none; cursor: col-resize
 /* Among History's rows, which open: its name in their columns and at their strength. */
 .plain-item.item .row { padding-inline-start: calc(var(--sp-4) + var(--indent)); color: var(--muted); }
 .plain-item .unhide { flex: none; min-height: var(--control); }
+/* A hidden row's "Delete permanently" (#1542) stands after Unhide, always shown. */
+.plain-item > .erase { position: static; flex: none; display: grid; place-items: center; width: var(--control); height: var(--control); padding: 0; opacity: 1;
+                       border-radius: var(--radius-small); background: none; color: var(--muted); }
+.plain-item > .erase:is(:focus-visible, :hover) { color: var(--fg); background: var(--hover); }
+/* A History row among them keeps room for its own controls only. */
+.plain-item.item > .row { padding-inline-end: var(--sp-4); }
 .map-panel .pane.turn-diff { position: static; inset: auto; overflow: visible; }
 /* Its top padding puts the diff's title on the ×'s line (#571). */
 .map-panel .turn-diff header { background: transparent; border-bottom: 0; padding-top: var(--sp-2); padding-right: calc(var(--sp-7) * 2); }

@@ -2,6 +2,7 @@
 //! Daniel, extracted by the summaries writer, each quote checked against the reply by code, and kept in the store per
 //! session, with how each round was answered.
 
+use crate::Mark;
 use crate::grounding::{bare, quoted};
 use crate::outgoing::{Clearing, as_sent};
 use crate::{
@@ -603,6 +604,10 @@ fn label(label: &str) -> &str {
 /// writer is not called) or a failed writer, it holds that round's questions alone. `joining` is read again once the
 /// writer is done, so a Copy on it meanwhile goes with its questions, and a Send or prompt that answered it meanwhile
 /// leaves it as it is, unjoined.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each is a thing of its own, and `since` must reach the write under the store's lock"
+)]
 pub fn write_round(
     store: &Mutex<CardStore>,
     writer: &(impl CardWriter + ?Sized),
@@ -610,8 +615,9 @@ pub fn write_round(
     request: &RoundRequest,
     mut round: Round,
     joining: Option<&Round>,
+    since: Mark,
     mut log: impl FnMut(String),
-) -> Round {
+) -> Option<Round> {
     let read = if request.reply.is_empty() {
         Ok(Vec::new())
     } else {
@@ -619,6 +625,9 @@ pub fn write_round(
             .and_then(|reply| Ok(questions(&reply.text, &as_sent(&request.reply))?))
     };
     let mut store = store.lock().unwrap();
+    if store.forgot_since(&request.session_id, since) {
+        return None;
+    }
     let joining = joining.and_then(|older| {
         (store.rounds(&older.session_id).iter())
             .find(|r| r.turn == older.turn && r.status == RoundStatus::Open)
@@ -660,10 +669,11 @@ pub fn write_round(
         ..older
     });
     let kept = (older.into_iter().chain([round.clone()])).try_for_each(|r| store.put_round(r));
+    drop(store);
     if let Err(e) = kept {
         log(format!("save the round of {}: {e}", request.id));
     }
-    round
+    Some(round)
 }
 
 /// The questions in a writer's `reply`, which must hold one JSON object with a `questions` list, each quote checked

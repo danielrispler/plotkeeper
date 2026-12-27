@@ -121,7 +121,7 @@ export const stubSource = (fixture, { frames = false } = {}) => `(() => {
   const historyRows = () => [
     ...listed.filter((s) => s.state === "ended" || s.off_list).map((s) => ({
       id: s.id, name: s.name || s.prompt_name || s.identity.name || s.folder_name, project: s.project, folder: s.cwd, branch: s.transcript.branch ?? s.identity.branch ?? null,
-      agent: s.capabilities.agent, last_event_at: s.last_event_at, turns: s.turns.length, hidden: false, in_history: true, unreadable: false,
+      agent: s.capabilities.agent, last_event_at: s.last_event_at, turns: s.turns.length, hidden: false, in_history: true, ended: s.state === "ended", unreadable: false,
     })),
     ...fixture.history.__kept,
   ];

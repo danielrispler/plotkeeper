@@ -43,7 +43,7 @@ pub use ledger::{Bytes, Details, Ledger, Outcome, Position, Row};
 pub use notifications::{Due, Notification, Notifications, Sound};
 pub use opencode::CAPABILITIES as OPENCODE_CAPABILITIES;
 pub use output::{
-    Asker, Base, CLEAR, CardRequest, CatchUp, Change, DELETE, FactFile, Facts, Fingerprint,
+    Asker, Base, CLEAR, CardRequest, CatchUp, Change, DELETE, ERASE, FactFile, Facts, Fingerprint,
     INTERRUPTED, LiveFacts, NameRequest, Output, PROMPT_NAME, Purpose, RENAME, ROUND, RoundRequest,
     STUDIO_ANSWER, STUDIO_WAIT_ENDED, SeenTurns, SummaryRequest, UNHIDE, WaitingOn, wants_summary,
 };
@@ -56,10 +56,13 @@ pub use session::{
     prompt_text,
 };
 pub use studio::{
-    BranchQuery, Selection, StoredSession, StoredWork, Studio, TaskFacts, TaskQuery, line_session,
+    BranchQuery, Erasure, NotAState, Selection, StoredSession, StoredWork, Studio, TaskFacts,
+    TaskQuery, is_state_without, line_session, state_without,
 };
 pub use terminal::Terminal;
-pub use transcript::{Context, Cut, LogEntry, SubagentLog, SubagentLogFile, Transcript, cuts};
+pub use transcript::{
+    Context, Cut, LogEntry, SubagentLog, SubagentLogFile, Transcript, WRITTEN_BEFORE, cuts,
+};
 pub use turn_files::{
     KeptTurnFiles, Numstat, RootDiff, TurnDiff, TurnFile, TurnFiles, TurnFilesSnapshot, TurnTrees,
     compute_turn_files,

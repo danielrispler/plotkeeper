@@ -320,3 +320,130 @@ fn only_a_failed_save_is_lost_data() {
     assert!(lost_data("save the summaries of s1: disk full"));
     assert!(!lost_data("no summary on t1: the writer is away"));
 }
+
+/// The start's save, on a thread of its own, can write bytes that are from before a deletion for good (#1540): it cuts the session
+/// out of them first, and leaves the others as they are.
+#[test]
+fn a_state_made_before_a_deletion_is_saved_without_the_session() {
+    super::isolated_home::set();
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("events");
+    let (notices, _) = std::sync::mpsc::channel();
+    let app = super::App::open(
+        &log,
+        std::sync::Arc::new(super::ServerEffects::default()),
+        notices,
+    );
+    let app = app.unwrap();
+    for id in ["gone", "kept"] {
+        let line = serde_json::json!({ "session_id": id, "hook_event_name": "UserPromptSubmit", "cwd": "/repo",
+            "prompt": "Go.", "prompt_id": "p-1", "studio_received_ms": 1_000 });
+        app.core().replay(&line.to_string());
+    }
+    let before = app.core().erased().clone();
+    let state = app.core().save();
+    app.core().erase(&studio_core::Erasure {
+        ids: ["gone".to_owned()].into(),
+        at: 2_000,
+    });
+
+    let saved = super::erase::cut_since(&app, &before, state).unwrap();
+
+    assert_eq!(
+        String::from_utf8(saved),
+        String::from_utf8(app.core().save())
+    );
+}
+
+/// Cutting a saved state takes seconds, so neither the page nor the read loop waits for it, a change of day's try included. The
+/// deletion can't be forgotten until then.
+#[test]
+fn nothing_waits_while_a_deleted_session_is_cut_out_of_the_saved_states() {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        },
+        time::Duration,
+    };
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    const NOW: u64 = 4_102_444_800_000;
+    super::isolated_home::set();
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("events");
+    std::fs::create_dir(&log).unwrap();
+    let day = studio_workbench::clock::utc_date(NOW);
+    let line = |id: &str, name: &str, at: u64| {
+        serde_json::json!({ "session_id": id, "hook_event_name": name, "cwd": "/w/app", "prompt": "Go.", "prompt_id": id,
+            "reason": "other", "studio_received_ms": at })
+    };
+    let lines = ["gone", "kept"].map(|id| {
+        let (began, ended) = (
+            line(id, "UserPromptSubmit", NOW),
+            line(id, "SessionEnd", NOW + 1),
+        );
+        format!("{began}\n{ended}\n")
+    });
+    std::fs::write(log.join(format!("{day}.jsonl")), lines.concat()).unwrap();
+    let cards = studio_understanding::CardStore::open_beside(&log).unwrap();
+    let notes = studio_understanding::RiskNotes::open_beside(&log).unwrap();
+    let app = super::App::open_with(
+        &log,
+        Arc::new(cards.into()),
+        Arc::new(notes.into()),
+        Arc::new(studio_understanding::FakeWriter),
+        Arc::new(super::ServerEffects::default()),
+    );
+    let app = Arc::new(app.unwrap());
+    let clock = Arc::new(AtomicU64::new(NOW + 2));
+    let time = clock.clone();
+    let mut follower =
+        super::Follower::with_clock(&app, &log, Box::new(move || time.load(Ordering::Acquire)));
+    follower.pass();
+    let state = dir.path().join("studio-state.json");
+    let soon = |what: &str, done: &dyn Fn() -> bool| {
+        let began = std::time::Instant::now();
+        while !done() {
+            assert!(began.elapsed() < Duration::from_secs(10), "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    soon("the start's save", &|| state.exists());
+
+    let cutting = app.saved_state.lock().unwrap();
+    let erasing = app.clone();
+    let erased = std::thread::spawn(move || super::erase_session(&erasing, "gone"));
+    soon("the session leaves the core", &|| {
+        app.core().in_memory("gone").is_none()
+    });
+    let (send, said) = std::sync::mpsc::channel();
+    let page = app.clone();
+    std::thread::spawn(move || {
+        let listed = || serde_json::to_value(super::unfinished_deletions(&page)).unwrap();
+        let first = listed();
+        clock.store(NOW + DAY, Ordering::Release);
+        follower.pass();
+        send.send([first, listed()]).unwrap();
+    });
+    let lists = said.recv_timeout(Duration::from_secs(10));
+    let lists = lists.expect("the page and the read loop don't wait");
+    for list in lists {
+        assert_eq!(list[0]["id"], "gone");
+        assert_eq!(list[0]["can_forget"], false);
+        let left = serde_json::json!(["its data in plotkeeper's saved state"]);
+        assert_eq!(list[0]["left"], left);
+    }
+    // Time for a cut that would not wait for the start's save, which holds this too.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        std::fs::read_to_string(&state)
+            .unwrap()
+            .contains("\"gone\"")
+    );
+    drop(cutting);
+
+    erased.join().unwrap().unwrap();
+    assert!(super::unfinished_deletions(&app).is_empty());
+    let state = std::fs::read_to_string(&state).unwrap();
+    assert!(!state.contains("\"gone\"") && state.contains("\"kept\""));
+}

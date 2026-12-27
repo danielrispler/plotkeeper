@@ -186,6 +186,10 @@ pub struct Session {
     pub transcript: Transcript,
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) transcript_file: transcript::TranscriptFile,
+    /// Its first event started it as a resume or a fork, so its transcript is read from its first prompt on
+    /// (`Session::reads_since`, #1537). `false` in a state saved before the field, so `FORMAT` stays.
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) resumed: bool,
     /// What its agent's adapter reports, which decides what its view shows (decision 4).
     pub capabilities: Capabilities,
     /// The model it runs at, where its agent's hooks say (agy's `modelName`); Claude's is in
@@ -349,7 +353,7 @@ pub struct Turn {
     /// The tree the hook recorded of each worktree it touched, at its first touch and at its end,
     /// by root: the start, and the end once it came.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
-    pub(crate) trees: BTreeMap<String, (String, Option<String>)>,
+    pub trees: BTreeMap<String, (String, Option<String>)>,
     /// When the shell was last asked for its files, and whether that was its final ask.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) files_asked: Option<(u64, bool)>,
@@ -1043,6 +1047,21 @@ impl Session {
     /// Where its agent's transcript is, as its hooks last said; empty when none said.
     pub fn transcript_path(&self) -> &str {
         &self.transcript_file.path
+    }
+
+    /// The time from which its transcript lines are its own (spec #1521, "Resuming"): earlier ones are passed over, so a
+    /// session deleted for good that its agent resumes shows only what is new. It is `WRITTEN_BEFORE` before plotkeeper's
+    /// first event of it, or, when that is a resume or a fork, before its first prompt, as a fork copies lines; `None` until
+    /// that prompt comes.
+    pub fn reads_since(&self) -> Option<u64> {
+        let first = if self.resumed {
+            (self.prompts.iter().chain(&self.queued))
+                .map(|p| p.at)
+                .min()?
+        } else {
+            self.agent.started_at
+        };
+        Some(first.saturating_sub(transcript::WRITTEN_BEFORE))
     }
 
     /// What its turns after the last one Daniel saw before he selected it did.

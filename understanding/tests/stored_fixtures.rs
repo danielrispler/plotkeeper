@@ -1042,6 +1042,23 @@ fn the_saved_state_of_format_19_with_a_turn_that_ended_on_an_error_loads() {
 
 // @law: old-stored-files-load
 #[test]
+fn the_saved_state_of_format_19_with_a_resumed_session_loads() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stored/state-v19-4/studio-state.json");
+    let mut studio = Studio::default();
+
+    let at = studio.resume(&fs::read(sample).unwrap(), |file| {
+        (file == "2026-12-26.jsonl").then_some(u64::MAX)
+    });
+
+    assert!(at.is_some(), "the sample is taken");
+    let session = studio.session("sess-9").unwrap();
+    // Its transcript is read from its first prompt, a minute after the resume that was its first event.
+    assert_eq!(session.reads_since(), Some(1_798_279_370_000 - 2_000));
+}
+
+// @law: old-stored-files-load
+#[test]
 fn the_saved_state_of_format_19_with_a_file_whose_contents_are_not_kept_loads() {
     let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/stored/state-v19-5/studio-state.json");

@@ -202,8 +202,8 @@ fn a_planner_response_without_token_fields_gives_no_context_size_and_no_error() 
     std::fs::create_dir_all(&logs).unwrap();
     let file = logs.join("transcript_full.jsonl");
     let records = [
-        json!({ "step_index": 0, "type": "USER_INPUT", "content": "explain" }),
-        json!({ "step_index": 1, "type": "PLANNER_RESPONSE", "content": "Done." }),
+        json!({ "step_index": 0, "created_at": "2026-11-15T10:22:44Z", "type": "USER_INPUT", "content": "explain" }),
+        json!({ "step_index": 1, "created_at": "2026-11-15T10:22:44Z", "type": "PLANNER_RESPONSE", "content": "Done." }),
     ];
     let text: String = records.iter().map(|r| format!("{r}\n")).collect();
     std::fs::write(&file, text).unwrap();
@@ -528,8 +528,8 @@ fn turn_outputs(reply: &str) -> Vec<studio_core::Output> {
     std::fs::create_dir_all(&logs).unwrap();
     let file = logs.join("transcript_full.jsonl");
     let records = [
-        json!({ "step_index": 0, "type": "USER_INPUT", "content": "explain" }),
-        json!({ "step_index": 1, "type": "PLANNER_RESPONSE", "content": reply }),
+        json!({ "step_index": 0, "created_at": "2026-11-15T10:22:44Z", "type": "USER_INPUT", "content": "explain" }),
+        json!({ "step_index": 1, "created_at": "2026-11-15T10:22:44Z", "type": "PLANNER_RESPONSE", "content": reply }),
     ];
     let text: String = records.iter().map(|r| format!("{r}\n")).collect();
     std::fs::write(&file, text).unwrap();
@@ -642,10 +642,10 @@ fn at(file: &str, event: &str, t: u64, fields: Value) -> String {
 #[test]
 fn an_agy_turn_start_the_hook_took_late_opens_no_turn_and_leaves_the_running_turns_reply() {
     let records = [
-        json!({ "step_index": 0, "type": "USER_INPUT" }),
-        json!({ "step_index": 1, "type": "PLANNER_RESPONSE", "content": "first" }),
-        json!({ "step_index": 2, "type": "USER_INPUT" }),
-        json!({ "step_index": 3, "type": "PLANNER_RESPONSE", "content": "second" }),
+        json!({ "step_index": 0, "created_at": "2026-11-15T10:22:44Z", "type": "USER_INPUT" }),
+        json!({ "step_index": 1, "created_at": "2026-11-15T10:22:44Z", "type": "PLANNER_RESPONSE", "content": "first" }),
+        json!({ "step_index": 2, "created_at": "2026-11-15T10:22:44Z", "type": "USER_INPUT" }),
+        json!({ "step_index": 3, "created_at": "2026-11-15T10:22:44Z", "type": "PLANNER_RESPONSE", "content": "second" }),
     ];
     let (_dir, file) = transcript_of(&records);
     let start = |t: u64, steps: u64, late: bool| {
@@ -680,11 +680,11 @@ fn an_agy_turn_start_the_hook_took_late_opens_no_turn_and_leaves_the_running_tur
 #[test]
 fn a_replayed_turn_that_ends_on_a_tool_result_takes_no_later_reply() {
     let records = [
-        json!({ "step_index": 0, "type": "USER_INPUT" }),
-        json!({ "step_index": 1, "type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{}] }),
-        json!({ "step_index": 2, "type": "GENERIC" }),
-        json!({ "step_index": 3, "type": "USER_INPUT" }),
-        json!({ "step_index": 4, "type": "PLANNER_RESPONSE", "content": "second" }),
+        json!({ "step_index": 0, "created_at": "2026-11-15T10:22:44Z", "type": "USER_INPUT" }),
+        json!({ "step_index": 1, "created_at": "2026-11-15T10:22:44Z", "type": "PLANNER_RESPONSE", "content": "", "tool_calls": [{}] }),
+        json!({ "step_index": 2, "created_at": "2026-11-15T10:22:44Z", "type": "GENERIC" }),
+        json!({ "step_index": 3, "created_at": "2026-11-15T10:22:44Z", "type": "USER_INPUT" }),
+        json!({ "step_index": 4, "created_at": "2026-11-15T10:22:44Z", "type": "PLANNER_RESPONSE", "content": "second" }),
     ];
     assert_eq!(replayed_replies(&records, &[1, 4]), ["", "second"]);
 }
@@ -692,10 +692,10 @@ fn a_replayed_turn_that_ends_on_a_tool_result_takes_no_later_reply() {
 #[test]
 fn a_system_message_while_a_tool_runs_does_not_end_the_turn() {
     let records = [
-        json!({ "step_index": 0, "type": "USER_INPUT" }),
-        json!({ "step_index": 1, "type": "PLANNER_RESPONSE", "content": "Starting it now.", "tool_calls": [{}] }),
-        json!({ "step_index": 2, "type": "SYSTEM_MESSAGE" }),
-        json!({ "step_index": 3, "type": "PLANNER_RESPONSE", "content": "All done." }),
+        json!({ "step_index": 0, "created_at": "2026-11-15T10:22:44Z", "type": "USER_INPUT" }),
+        json!({ "step_index": 1, "created_at": "2026-11-15T10:22:44Z", "type": "PLANNER_RESPONSE", "content": "Starting it now.", "tool_calls": [{}] }),
+        json!({ "step_index": 2, "created_at": "2026-11-15T10:22:44Z", "type": "SYSTEM_MESSAGE" }),
+        json!({ "step_index": 3, "created_at": "2026-11-15T10:22:44Z", "type": "PLANNER_RESPONSE", "content": "All done." }),
     ];
     assert_eq!(replayed_replies(&records, &[1]), ["All done."]);
 }

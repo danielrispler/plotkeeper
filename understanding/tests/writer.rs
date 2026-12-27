@@ -12,8 +12,8 @@ use studio_test_support::{
 #[cfg(unix)]
 use studio_understanding::find_claude;
 use studio_understanding::{
-    CardStore, CardWriter, ClaudeWriter, RISK_TIMEOUT, Risk, RiskLevel, SummarySetup, TurnSummary,
-    WriterKind, pr_brief::CallKind, write_agent_summary, write_name, write_summary,
+    CardStore, CardWriter, ClaudeWriter, Mark, RISK_TIMEOUT, Risk, RiskLevel, SummarySetup,
+    TurnSummary, WriterKind, pr_brief::CallKind, write_agent_summary, write_name, write_summary,
 };
 
 const CLAUDE: &str = "/opt/homebrew/bin/claude";
@@ -486,7 +486,15 @@ fn the_summary_asks_for_no_quiz_and_keeps_none_from_a_reply_that_has_one() {
     let store = summaries(dir.path());
     let mut lines = Vec::new();
     let reply = recording(summary_reply("Rewrote the parser.", ["a", "bb", "cc"]));
-    let summary = write_summary(&store, &reply, &setup(), turn("s", 1), |l| lines.push(l)).unwrap();
+    let summary = write_summary(
+        &store,
+        &reply,
+        &setup(),
+        turn("s", 1),
+        Mark::default(),
+        |l| lines.push(l),
+    )
+    .unwrap();
     assert_eq!(summary.quiz, None);
     assert_eq!(summary.summary, "Rewrote the parser.");
     assert_eq!(lines, Vec::<String>::new());
@@ -529,14 +537,38 @@ fn the_summary_input_holds_the_sessions_last_3_summaries() {
             &format!("Summary {}.", NAMES[n as usize]),
             ["a", "b", "c"],
         ));
-        write_summary(&store, &writer, &setup(), turn("s", n), |_| {}).unwrap();
+        write_summary(
+            &store,
+            &writer,
+            &setup(),
+            turn("s", n),
+            Mark::default(),
+            |_| {},
+        )
+        .unwrap();
     }
     // Another session's summary is not this session's.
     let other = recording(summary_reply("Other session.", ["a", "b", "c"]));
-    write_summary(&store, &other, &setup(), turn("t", 5), |_| {}).unwrap();
+    write_summary(
+        &store,
+        &other,
+        &setup(),
+        turn("t", 5),
+        Mark::default(),
+        |_| {},
+    )
+    .unwrap();
 
     let writer = recording(summary_reply("Summary six.", ["a", "b", "c"]));
-    write_summary(&store, &writer, &setup(), turn("s", 6), |_| {}).unwrap();
+    write_summary(
+        &store,
+        &writer,
+        &setup(),
+        turn("s", 6),
+        Mark::default(),
+        |_| {},
+    )
+    .unwrap();
 
     let input = writer.inputs().pop().unwrap();
     assert!(!input.contains("Summary one."), "{input}");
@@ -581,7 +613,14 @@ fn a_malformed_summary_reply_gives_none_and_one_log_line() {
     let writer = recording("Shall I read the transcript?".into());
     let mut lines = Vec::new();
 
-    let summary = write_summary(&store, &writer, &setup(), turn("s", 1), |l| lines.push(l));
+    let summary = write_summary(
+        &store,
+        &writer,
+        &setup(),
+        turn("s", 1),
+        Mark::default(),
+        |l| lines.push(l),
+    );
 
     assert_eq!(summary, None);
     assert_eq!(writer.inputs().len(), 2, "asked once more");
@@ -676,7 +715,16 @@ fn opening_a_subagent_writes_its_summary_once_and_opening_it_again_makes_no_call
     let store = summaries(dir.path());
     let writer = recording(r#"{"summary": "Reviewed the parser change: the bounds hold."}"#.into());
 
-    let first = write_agent_summary(&store, &writer, &setup(), "c1", SPAWNED, LAST, |_| {});
+    let first = write_agent_summary(
+        &store,
+        &writer,
+        &setup(),
+        "c1",
+        SPAWNED,
+        LAST,
+        Mark::default(),
+        |_| {},
+    );
     let again = write_agent_summary(
         &summaries(dir.path()),
         &writer,
@@ -684,6 +732,7 @@ fn opening_a_subagent_writes_its_summary_once_and_opening_it_again_makes_no_call
         "c1",
         SPAWNED,
         LAST,
+        Mark::default(),
         |_| {},
     );
 
@@ -697,6 +746,40 @@ fn opening_a_subagent_writes_its_summary_once_and_opening_it_again_makes_no_call
     assert!(inputs[0].contains(SPAWNED) && inputs[0].contains(LAST));
 }
 
+/// Spec #1521, "Late results": a subagent forgotten for good while its summary is written gets none, and nothing is kept.
+#[test]
+fn a_subagent_forgotten_while_its_summary_is_written_keeps_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = std::sync::Arc::new(summaries(dir.path()));
+    let mut writer = Scripted::fake();
+    writer.summarize_agent = {
+        let store = store.clone();
+        Answer::run(move |_| {
+            let ids = std::collections::BTreeSet::from(["c1".to_string()]);
+            store
+                .lock()
+                .unwrap()
+                .forget(&ids, &Default::default())
+                .unwrap();
+            Some(Ok(r#"{"summary": "Reviewed it."}"#.into()))
+        })
+    };
+
+    let summary = write_agent_summary(
+        &store,
+        &writer,
+        &setup(),
+        "c1",
+        SPAWNED,
+        LAST,
+        Mark::default(),
+        |l| panic!("{l}"),
+    );
+
+    assert_eq!(summary, None);
+    assert_eq!(store.lock().unwrap().agent_summary("c1"), None);
+}
+
 #[test]
 fn a_failed_subagent_summary_keeps_nothing_and_logs_one_line() {
     let dir = tempfile::tempdir().unwrap();
@@ -704,9 +787,18 @@ fn a_failed_subagent_summary_keeps_nothing_and_logs_one_line() {
     let writer = recording("Shall I read the transcript?".into());
     let mut lines = Vec::new();
 
-    let summary = write_agent_summary(&store, &writer, &setup(), "c1", SPAWNED, LAST, |l| {
-        lines.push(l);
-    });
+    let summary = write_agent_summary(
+        &store,
+        &writer,
+        &setup(),
+        "c1",
+        SPAWNED,
+        LAST,
+        Mark::default(),
+        |l| {
+            lines.push(l);
+        },
+    );
 
     assert_eq!(summary, None);
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -720,6 +812,7 @@ fn a_failed_subagent_summary_keeps_nothing_and_logs_one_line() {
             "c1",
             SPAWNED,
             LAST,
+            Mark::default(),
             |_| {}
         ),
         None
@@ -861,7 +954,8 @@ fn written_by(request: SummaryRequest, replies: &[String]) -> (TurnSummary, Vec<
         summarize: Answer::replies(replies.iter().cloned()),
         ..Scripted::bare()
     };
-    let summary = write_summary(&store, &writer, &setup(), request, |_| {}).unwrap();
+    let summary =
+        write_summary(&store, &writer, &setup(), request, Mark::default(), |_| {}).unwrap();
     let inputs = writer.inputs();
     (summary, inputs)
 }
@@ -1163,7 +1257,9 @@ fn a_summary_reply_reads_into_its_headline_body_and_lists() {
             ..Scripted::bare()
         };
         let mut log = Vec::new();
-        let summary = write_summary(&store, &writer, &setup(), request, |l| log.push(l));
+        let summary = write_summary(&store, &writer, &setup(), request, Mark::default(), |l| {
+            log.push(l);
+        });
         let got = serde_json::to_value(summary.expect(name)).unwrap();
         for (field, want) in want.as_object().unwrap() {
             assert_eq!(&got[field], want, "{name}: {field}");

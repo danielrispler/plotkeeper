@@ -8,7 +8,7 @@ use crate::{Card, DesignLine, OpenItem, PartLine, Quiz, Removed, Round, RoundSta
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -312,6 +312,7 @@ pub use studio_workbench::clock::now_ms as millis;
 // shortcut: rewrites the whole file on each change, which suits a few cards a day; switch to
 // appended lines if it grows to thousands of cards.
 pub struct CardStore {
+    forgotten: Forgotten,
     path: PathBuf,
     cards: Vec<StoredCard>,
     briefs: BTreeMap<String, Brief>,
@@ -338,6 +339,50 @@ pub struct CardStore {
     moved: Vec<PathBuf>,
     /// Rises on every change, briefs included, so the shell sends the cards only when it moves.
     revision: u64,
+}
+
+/// The files that hold entries of a session: `CardStore::forget` empties each of them of it, and `RiskNotes::forget` the risk notes.
+pub const SESSION_STORES: [&str; 10] = [
+    "agent-summaries.json",
+    "briefs.json",
+    "decisions.json",
+    "live-facts.json",
+    "part-lines.json",
+    "retests.json",
+    "risk-notes.json",
+    "rounds.json",
+    "ruled-out.json",
+    "summaries.json",
+];
+
+/// A moment among the forgets of one store: whoever asks for a write takes one first, and what it asked for is dropped
+/// for an id forgotten since (spec #1521, "Late results"). A session that comes back under a forgotten id is written as
+/// any other. The default is from before every forget.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Mark(u64);
+
+/// The ids a store forgot in this run of the app, each with how many forgets came before its latest. In memory only:
+/// no job outlives the run.
+#[derive(Default)]
+pub(crate) struct Forgotten {
+    count: u64,
+    last: HashMap<String, u64>,
+}
+
+impl Forgotten {
+    pub(crate) fn mark(&self) -> Mark {
+        Mark(self.count)
+    }
+
+    pub(crate) fn add(&mut self, ids: &BTreeSet<String>) {
+        self.count += 1;
+        self.last
+            .extend(ids.iter().map(|id| (id.clone(), self.count)));
+    }
+
+    pub(crate) fn since(&self, id: &str, mark: Mark) -> bool {
+        self.last.get(id).is_some_and(|at| *at > mark.0)
+    }
 }
 
 /// The JSON file at `path`, or the default when it is missing (#908, "Corrupt store"). One whose parse fails on its syntax or
@@ -417,6 +462,7 @@ impl CardStore {
             .map(|path| move_aside(path))
             .collect::<io::Result<_>>()?;
         Ok(CardStore {
+            forgotten: Forgotten::default(),
             path,
             moved,
             retests,
@@ -455,6 +501,16 @@ impl CardStore {
     /// A number that every change to the cards or the briefs raises.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Now, among the store's forgets.
+    pub fn mark(&self) -> Mark {
+        self.forgotten.mark()
+    }
+
+    /// Whether `id` was forgotten after `mark` was taken: what was asked for then is not to be written.
+    pub fn forgot_since(&self, id: &str, mark: Mark) -> bool {
+        self.forgotten.since(id, mark)
     }
 
     /// A turn's summary now waits for Daniel to open it: the revision rises, so that a window that
@@ -721,6 +777,71 @@ impl CardStore {
         Ok(true)
     }
 
+    /// Removes what the store keeps under one of `ids`, a session's and its subagents', from every file but the retired cards
+    /// (spec #1521, decision 9), and writes the files that held any. The first write that fails ends it with its error: that
+    /// file and those after it still hold the ids, in memory too, so a later call goes on from there. From the call on,
+    /// what a job asked for before it writes nothing under the ids (`Mark`).
+    ///
+    /// Those of `ids` in `agent_elsewhere` are subagents of a session that stays, and keep the summary it shows of them.
+    pub fn forget(
+        &mut self,
+        ids: &BTreeSet<String>,
+        agent_elsewhere: &BTreeSet<String>,
+    ) -> io::Result<()> {
+        // Before the first write, so a failed one still drops the late results.
+        self.forgotten.add(ids);
+        let beside = |name| self.path.with_file_name(name);
+        let revision = &mut self.revision;
+        let mut count = |forgot: bool| *revision += u64::from(forgot);
+        count(forget_keys(
+            &beside("decisions.json"),
+            &mut self.decisions,
+            ids,
+        )?);
+        count(forget_items(
+            &beside("summaries.json"),
+            &mut self.summaries,
+            |kept| ids.contains(&kept.request.session_id),
+        )?);
+        count(forget_items(
+            &beside("retests.json"),
+            &mut self.retests,
+            |kept| ids.contains(&kept.session_id),
+        )?);
+        count(forget_keys(&beside("briefs.json"), &mut self.briefs, ids)?);
+        count(forget_keys(
+            &beside("agent-summaries.json"),
+            &mut self.agent_summaries,
+            &ids.difference(agent_elsewhere).cloned().collect(),
+        )?);
+        count(forget_keys(&beside("rounds.json"), &mut self.rounds, ids)?);
+        count(forget_keys(
+            &beside("ruled-out.json"),
+            &mut self.ruled_out,
+            ids,
+        )?);
+        count(forget_keys(
+            &beside("part-lines.json"),
+            &mut self.part_lines,
+            ids,
+        )?);
+        self.forget_facts(ids)
+    }
+
+    /// `forget` for the live facts.
+    fn forget_facts(&mut self, ids: &BTreeSet<String>) -> io::Result<()> {
+        let mut left = self.facts.clone();
+        left.promoted.retain(|id| !ids.contains(id));
+        left.opened.retain(|id| !ids.contains(id));
+        left.seen.retain(|id, _| !ids.contains(id));
+        left.seen_at.retain(|id, _| !ids.contains(id));
+        if left != self.facts {
+            write(&self.path.with_file_name("live-facts.json"), &left)?;
+            self.facts = left;
+        }
+        Ok(())
+    }
+
     /// The live-only facts kept so far.
     pub fn facts(&self) -> &LiveFacts {
         &self.facts
@@ -790,4 +911,35 @@ impl CardStore {
 /// file whole.
 fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
     studio_workbench::write_atomic(path, &serde_json::to_vec(value)?)
+}
+
+/// Removes the entries of `kept` under one of `ids`, and writes the rest as `path` when there were any; returns whether there were.
+/// `kept` changes only once the file has, so after a write that failed a later call finds the entries again.
+pub(crate) fn forget_keys<T: Serialize>(
+    path: &Path,
+    kept: &mut BTreeMap<String, T>,
+    ids: &BTreeSet<String>,
+) -> io::Result<bool> {
+    let left: BTreeMap<&String, &T> = kept.iter().filter(|(id, _)| !ids.contains(*id)).collect();
+    if left.len() == kept.len() {
+        return Ok(false);
+    }
+    write(path, &left)?;
+    kept.retain(|id, _| !ids.contains(id));
+    Ok(true)
+}
+
+/// `forget_keys` for a list, whose items `gone` tells.
+fn forget_items<T: Serialize>(
+    path: &Path,
+    kept: &mut Vec<T>,
+    gone: impl Fn(&T) -> bool,
+) -> io::Result<bool> {
+    let left: Vec<&T> = kept.iter().filter(|item| !gone(item)).collect();
+    if left.len() == kept.len() {
+        return Ok(false);
+    }
+    write(path, &left)?;
+    kept.retain(|item| !gone(item));
+    Ok(true)
 }

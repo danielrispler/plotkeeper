@@ -9,7 +9,7 @@
 //! The files are the truth. `sessions/index.jsonl` keeps their summaries, so a start reads only the files it has no fitting
 //! row of (#1530).
 
-use crate::{App, SAVE_TARGET, unsaved};
+use crate::{App, SAVE_TARGET, erase::Unfinished, unsaved};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,8 +22,8 @@ use std::{
     time::UNIX_EPOCH,
 };
 use studio_core::{
-    KeptTurnFiles, Position, Session, StoredSession, StoredWork, Studio, Work, empty_window,
-    whole_json,
+    Erasure, KeptTurnFiles, Position, Session, StoredSession, StoredWork, Studio, Work,
+    empty_window, whole_json,
 };
 use studio_understanding::RoundStatus;
 
@@ -219,19 +219,23 @@ fn read_index(dir: &Path) -> HashMap<String, Row> {
         .collect()
 }
 
-/// The name of the file of the session whose own id is `id`. An id is an agent's word, so what no file's name may hold is
-/// written as `%` and its bytes in hex.
+/// The name of the file of the session whose own id is `id`.
 fn file_name(id: &str) -> String {
+    written(id) + ".session"
+}
+
+/// `id` as a file's name has it. An id is an agent's word, so what no file's name may hold is written as `%` and its bytes in
+/// hex.
+pub(crate) fn written(id: &str) -> String {
     let written = id.bytes().map(|byte| match byte {
         b'-' | b'_' | b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' => char::from(byte).to_string(),
         _ => format!("%{byte:02x}"),
     });
-    let name: String = written.collect();
-    name + ".session"
+    written.collect()
 }
 
 /// The id that `file_name` wrote as `name`.
-fn id_of(name: &str) -> String {
+pub(crate) fn id_of(name: &str) -> String {
     let mut parts = name.trim_end_matches(".session").split('%');
     let mut id = parts.next().unwrap_or_default().as_bytes().to_vec();
     for part in parts {
@@ -272,6 +276,8 @@ pub struct SessionFiles {
     unchecked: Vec<String>,
     /// Whether the index on the disk differs from `entries`.
     changed: bool,
+    /// The deletions for good that are not finished (`erase.rs`), which this lock orders with the moves and the index.
+    pub(crate) deletions: Vec<Unfinished>,
 }
 
 impl SessionFiles {
@@ -285,6 +291,7 @@ impl SessionFiles {
             own: HashMap::new(),
             unchecked: Vec::new(),
             changed: false,
+            deletions: Vec::new(),
         };
         let entries = match fs::read_dir(&files.dir) {
             Err(e) if e.kind() == ErrorKind::NotFound => return files,
@@ -435,6 +442,32 @@ impl SessionFiles {
         })
     }
 
+    /// The own id of the session that `id` names, in `core`'s memory or in its file: the one that has it as its own, wherever that
+    /// is, else the one that has it as a `/clear` alias. Memory can answer first, as a session comes there with none of its aliases
+    /// that another has as its own (`with_ids_alone`), and `know` keeps the same rule among the files.
+    pub(crate) fn named(&self, core: &Studio, id: &str) -> Option<String> {
+        let here = core.in_memory(id).map(|s| &s.agent.id);
+        here.or_else(|| self.own.get(id)).cloned()
+    }
+
+    /// The ids that name session `own` and no other, `own` its own id: that one, then the aliases memory and its file have of it.
+    /// One that is another session's own is not among them, though the file of `own` may still list it.
+    pub(crate) fn ids_alone(&self, core: &Studio, own: &str) -> Vec<String> {
+        let mut ids = core.ids_in_memory(own);
+        if let Some(entry) = self.entries.get(own) {
+            ids.extend(entry.row.summary.ids.iter().cloned());
+        }
+        let mut seen = HashSet::new();
+        ids.retain(|id| seen.insert(id.clone()) && self.named(core, id).as_deref() == Some(own));
+        ids
+    }
+
+    /// `stored`, just read from its file, as memory and the viewing slot take it: with the ids that name it alone.
+    fn with_ids_alone(&self, core: &Studio, mut stored: StoredSession) -> StoredSession {
+        stored.keep_aliases(&self.ids_alone(core, &stored.session().agent.id));
+        stored
+    }
+
     /// The own id of the session that has id `id`, any of its ids, when it is in its file and not in memory.
     fn out_of_memory(&self, app: &App, id: &str) -> Option<String> {
         let own = self.own.get(id)?;
@@ -460,7 +493,10 @@ impl SessionFiles {
         if facts {
             unsaved(app.cards().restore_session(stored.session_mut()));
         }
-        app.core().come_back(stored);
+        let mut core = app.core();
+        let stored = self.with_ids_alone(&core, stored);
+        core.come_back(stored);
+        drop(core);
         Ok(())
     }
 
@@ -485,7 +521,7 @@ impl SessionFiles {
         };
         let mut stored = self.load_noting(&own)?;
         unsaved(app.cards().restore_session(stored.session_mut()));
-        Ok(Some(stored))
+        Ok(Some(self.with_ids_alone(&app.core(), stored)))
     }
 
     /// Refuses a line of the log about session `id` that nothing would apply: it is only in a file that can't be read.
@@ -498,10 +534,125 @@ impl SessionFiles {
         }
     }
 
+    /// The session in the file of the session whose own id is `own`, `None` when it has no file. The error is in the page's words.
+    pub(crate) fn copy(&mut self, own: &str) -> Option<Result<StoredSession, String>> {
+        (self.entries.contains_key(own)).then(|| self.load_noting(own))
+    }
+
+    /// The files of all sessions but `own`.
+    pub(crate) fn others(&self, own: &str) -> Vec<PathBuf> {
+        let others = self.entries.keys().filter(|id| *id != own);
+        others.map(|id| self.file(id)).collect()
+    }
+
+    /// Those of `agents`, subagents of the session `own`, that another stored session has too: a fork goes on with the subagents of the
+    /// session it copies. A file that is as it was for `read` is not read again. One that can't be read tells of none.
+    pub(crate) fn shared_agents(
+        &self,
+        own: &str,
+        agents: &BTreeSet<String>,
+        read: &OthersAgents,
+    ) -> BTreeSet<String> {
+        if agents.is_empty() {
+            return BTreeSet::new();
+        }
+        let read_before = |file: &PathBuf| {
+            let (stamp, theirs) = read.files.get(file).filter(|_| read.agents == *agents)?;
+            (Stamp::of(file)? == *stamp).then_some(theirs)
+        };
+        let shared = self.others(own).into_iter().flat_map(|file| {
+            read_before(&file)
+                .cloned()
+                .unwrap_or_else(|| agents_in(&file, agents))
+        });
+        shared.collect()
+    }
+
+    /// The files that can't be read and whose text names one of `ids`, each by its path, but for those of the sessions `but`.
+    pub(crate) fn unread_naming(
+        &self,
+        ids: &BTreeSet<String>,
+        but: &BTreeSet<String>,
+    ) -> Vec<PathBuf> {
+        let damaged = (self.entries.iter()).filter(|(_, e)| e.state == FileState::Damaged);
+        (damaged.filter(|(own, _)| !but.contains(*own)))
+            .map(|(own, _)| self.file(own))
+            // Nothing tells what one holds that can't be opened.
+            .filter(|file| fs::read(file).map_or(true, |text| crate::erase::names(&text, ids)))
+            .collect()
+    }
+
+    /// Drops the session of `erasure`, deleted for good, from what is known of the files, but not one that began after its deletion.
+    /// None of its ids then names another session whose file lists it as an alias: a line of a resume would bring that one back.
+    pub(crate) fn forget(&mut self, erasure: &Erasure) {
+        let Erasure { ids, at } = erasure;
+        for id in ids {
+            if !matches!(is_until(&self.file(id), *at), Ok(false)) {
+                self.changed |= self.entries.remove(id).is_some();
+            }
+        }
+        let entries = &self.entries;
+        (self.own).retain(|id, own| {
+            entries.contains_key(own) && (!ids.contains(id) || ids.contains(own))
+        });
+        self.unchecked.retain(|id| entries.contains_key(id));
+    }
+
+    /// Erases the session of `erasure`, which `forget` was told, from the folder: its own file, its row in the index, and its ids
+    /// where another session's file lists one as an alias. The caller syncs the folder. Returns what failed.
+    pub(crate) fn erase(&mut self, erasure: &Erasure) -> Vec<String> {
+        let Erasure { ids, at } = erasure;
+        if !self.listed {
+            return vec!["sessions: the folder can't be listed".into()];
+        }
+        let mut failed = Vec::new();
+        let mut fail = |name: &str, e: io::Error| failed.push(format!("sessions/{name}: {e}"));
+        for id in ids {
+            let file = self.file(id);
+            let erased = match is_until(&file, *at) {
+                Ok(true) => fs::remove_file(&file),
+                Ok(false) => Ok(()),
+                Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = erased {
+                fail(&file_name(id), e);
+            }
+        }
+        let lists = |entry: &&Entry| {
+            let named = &entry.row.summary.ids;
+            !ids.contains(&named[0]) && named.iter().any(|id| ids.contains(id))
+        };
+        let others: Vec<String> = (self.entries.values().filter(lists))
+            .map(|entry| entry.row.summary.id().to_owned())
+            .collect();
+        for other in others {
+            // One that can't be read stays as it is, and a line of its alias goes to a session of its own (`takes`).
+            if self.reads(&other)
+                && let Err(e) = without_aliases(&self.file(&other), ids)
+            {
+                // Its row keeps the alias, by which a later try finds it.
+                fail(&file_name(&other), e);
+                continue;
+            }
+            let stamp = Stamp::of(&self.file(&other));
+            if let Some(Entry { row, .. }) = self.entries.get_mut(&other) {
+                row.summary.ids.retain(|id| !ids.contains(id));
+                // With none, the next start reads the file again.
+                row.stamp = row.stamp.take().and(stamp);
+            }
+            self.changed = true;
+        }
+        if let Err(e) = self.write_index() {
+            fail(INDEX, e);
+        }
+        failed
+    }
+
     /// Writes the index when it differs from what is known, in place of the old one.
-    fn write_index(&mut self) {
+    fn write_index(&mut self) -> io::Result<()> {
         if !self.changed {
-            return;
+            return Ok(());
         }
         let mut rows: Vec<&Row> = self.entries.values().map(|entry| &entry.row).collect();
         rows.sort_by_key(|row| row.summary.id());
@@ -510,10 +661,9 @@ impl SessionFiles {
             text.extend(whole_json(row));
             text.push(b'\n');
         }
-        match studio_workbench::write_atomic(&self.dir.join(INDEX), &text) {
-            Ok(()) => self.changed = false,
-            Err(e) => log::warn!("write the index of the stored sessions: {e}"),
-        }
+        studio_workbench::write_atomic(&self.dir.join(INDEX), &text)?;
+        self.changed = false;
+        Ok(())
     }
 
     /// Whether the log line of session `id` that starts at `at` is to be applied: not when its file was read through it.
@@ -550,7 +700,10 @@ impl SessionFiles {
         let mut again: Option<Again> = None;
         let mut core = app.core();
         let stored: Vec<Summary> = self.summaries().cloned().collect();
-        for summary in stored {
+        for mut summary in stored {
+            // One that has a file of its own under an alias of this one is no copy of it.
+            let own = summary.id().to_owned();
+            summary.ids.retain(|id| self.own.get(id) == Some(&own));
             let copies: BTreeMap<String, u64> = (summary.ids.iter())
                 .filter_map(|id| core.in_memory(id))
                 .map(|s| (s.agent.id.clone(), s.agent.started_at))
@@ -589,6 +742,40 @@ impl SessionFiles {
     }
 }
 
+/// Which of the subagents `agents` each session file has, read with no lock held.
+#[derive(Default)]
+pub(crate) struct OthersAgents {
+    agents: BTreeSet<String>,
+    files: HashMap<PathBuf, (Stamp, BTreeSet<String>)>,
+}
+
+impl OthersAgents {
+    /// What `files` say of `agents`.
+    pub(crate) fn read(files: Vec<PathBuf>, agents: BTreeSet<String>) -> Self {
+        let files = files.into_iter().filter(|_| !agents.is_empty());
+        let read = |file: PathBuf| {
+            // Before the read, so a file that is replaced meanwhile is another one.
+            let stamp = Stamp::of(&file)?;
+            let theirs = agents_in(&file, &agents);
+            Some((file, (stamp, theirs)))
+        };
+        let files = files.filter_map(read).collect();
+        OthersAgents { agents, files }
+    }
+}
+
+/// Those of `agents` that are subagents of the session in `file`.
+fn agents_in(file: &Path, agents: &BTreeSet<String>) -> BTreeSet<String> {
+    // Most files are ruled out by their text, which is far quicker than reading the session.
+    let text = fs::read(file).and_then(|bytes| Ok(unzipped(&bytes)?.1));
+    let named = text.is_ok_and(|text| crate::erase::names(&text, agents));
+    let Some((_, stored)) = named.then(|| read(file).ok()).flatten() else {
+        return BTreeSet::new();
+    };
+    let theirs = stored.session().agents.iter().map(|a| &a.agent.id);
+    theirs.filter(|id| agents.contains(*id)).cloned().collect()
+}
+
 /// Gives the core the work of every ended session that has a file.
 pub(crate) fn hand_work(app: &App) {
     let files = app.session_files();
@@ -600,8 +787,9 @@ pub(crate) fn hand_work(app: &App) {
             work: summary.work.clone(),
         })
         .collect();
-    drop(files);
+    // While the files are held, so that no session deleted for good meanwhile is among them.
     app.core().keep_stored_work(work);
+    drop(files);
 }
 
 /// Brings the index up to the files on a thread of its own, when it differs: each file it had no fitting row of is read
@@ -620,7 +808,10 @@ pub(crate) fn tend(app: &Arc<App>) {
                 app.list_changed();
             }
         }
-        app.session_files().write_index();
+        let written = app.session_files().write_index();
+        if let Err(e) = written {
+            log::warn!("write the index of the stored sessions: {e}");
+        }
     });
 }
 
@@ -659,28 +850,60 @@ fn summary(line: &[u8]) -> io::Result<Summary> {
     Ok(summary)
 }
 
+/// Whether the session file `path` is of a session that began up to `at`: by when it was written, when it doesn't say.
+fn is_until(path: &Path, at: u64) -> io::Result<bool> {
+    let written = studio_hook::written_until(path, at)?;
+    Ok(match read_summary(path) {
+        Ok(summary) => summary.started_at <= at,
+        Err((_, Some(known))) => known.started_at <= at,
+        Err((_, None)) => written,
+    })
+}
+
+/// Writes the session file `path` again without the aliases `ids`, which takes the old one's place once it reads back as the
+/// same session.
+fn without_aliases(path: &Path, ids: &BTreeSet<String>) -> io::Result<()> {
+    let (mut summary, mut stored) = read(path)?;
+    summary.ids.retain(|id| !ids.contains(id));
+    stored.keep_aliases(&summary.ids);
+    let new = zipped(&summary, &stored)?;
+    studio_workbench::write_checked(path, &new, |new| {
+        parsed(new).is_ok_and(|read| read == (summary, stored))
+    })
+}
+
 /// Reads the session file `path` whole.
 fn read(path: &Path) -> io::Result<(Summary, StoredSession)> {
-    let bytes = fs::read(path)?;
+    parsed(&fs::read(path)?)
+}
+
+/// The session file whose bytes are `bytes`.
+fn parsed(bytes: &[u8]) -> io::Result<(Summary, StoredSession)> {
+    let (line, json) = unzipped(bytes)?;
+    Ok((summary(line)?, serde_json::from_slice(&json)?))
+}
+
+/// The first line of `bytes`, and the JSON that is gzipped after it.
+pub(crate) fn unzipped(bytes: &[u8]) -> io::Result<(&[u8], Vec<u8>)> {
     let end = bytes.iter().position(|b| *b == b'\n');
     let end = end.ok_or(ErrorKind::UnexpectedEof)?;
     let mut json = Vec::new();
     GzDecoder::new(&bytes[end + 1..]).read_to_end(&mut json)?;
-    Ok((summary(&bytes[..end])?, serde_json::from_slice(&json)?))
+    Ok((&bytes[..end], json))
 }
 
-/// The bytes of a session file.
-fn bytes(summary: &Summary, stored: &StoredSession) -> io::Result<Vec<u8>> {
-    let mut bytes = whole_json(summary);
+/// `line` as a line of JSON, then `rest` as gzipped JSON.
+pub(crate) fn zipped(line: &impl Serialize, rest: &impl Serialize) -> io::Result<Vec<u8>> {
+    let mut bytes = whole_json(line);
     bytes.push(b'\n');
     let mut gzip = GzEncoder::new(bytes, Compression::default());
-    gzip.write_all(&whole_json(stored))?;
+    gzip.write_all(&whole_json(rest))?;
     gzip.finish()
 }
 
 /// Makes what was renamed into the folder `dir` last through a power cut. Windows has no such call for a folder: NTFS keeps
 /// a rename in its journal.
-fn sync_folder(dir: &Path) -> io::Result<()> {
+pub(crate) fn sync_folder(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
     #[cfg(windows)]
@@ -830,7 +1053,7 @@ fn write(file: &Path, summary: &Summary, stored: &StoredSession) -> io::Result<(
             return Err(io::Error::other("its older file holds more than memory"));
         }
     }
-    studio_workbench::write_atomic(file, &bytes(summary, stored)?)
+    studio_workbench::write_atomic(file, &zipped(summary, stored)?)
 }
 
 /// Whether something still waits on `stored` or is being written of it: a job of the writer, a turn's summary, or a round of

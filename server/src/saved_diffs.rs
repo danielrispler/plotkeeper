@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use studio_core::TurnDiff;
+use studio_core::{Studio, TurnDiff};
 use studio_understanding::{SavedDiffs, anchor_turn, millis, shared_git_folder};
 use studio_workbench::run::RunError;
 
@@ -93,8 +93,9 @@ impl CleanUp {
     }
 
     /// Saves the diff of the ended turn `ask`, but in a repository whose saved diffs were deleted after the turn began, or in
-    /// the same millisecond. When the answers can't be read it saves nothing.
-    pub(crate) fn save(&self, ask: &TurnDiff) {
+    /// the same millisecond, nor of a turn whose session was deleted for good since (`state`). When the answers can't be read it
+    /// saves nothing.
+    pub(crate) fn save(&self, state: &Mutex<Studio>, ask: &TurnDiff) {
         if !ask.ended {
             return;
         }
@@ -107,7 +108,7 @@ impl CleanUp {
             }
         };
         let (began, _) = ask.window;
-        anchor_turn(ask, |root| {
+        anchor_turn(state, ask, |root| {
             kept.repositories.is_empty()
                 || shared_git_folder(root).is_some_and(|git| {
                     let answer = kept.repositories.get(&key(&git));

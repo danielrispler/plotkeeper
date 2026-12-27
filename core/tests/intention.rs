@@ -157,7 +157,7 @@ fn a_corrupted_line_falls_back_to_the_step_with_one_stderr_line() {
 
 #[test]
 fn a_missing_field_falls_back_to_the_step() {
-    let no_content = "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\"}}\n";
+    let no_content = "{\"type\":\"assistant\",\"timestamp\":\"2026-11-04T09:00:20.000Z\",\"message\":{\"role\":\"assistant\"}}\n";
     let file = common::temp_file(&(first(8) + no_content));
     let path = file.path();
     let mut studio = session_at(path);
@@ -181,15 +181,15 @@ fn a_missing_file_falls_back_to_the_step_with_one_stderr_line() {
 /// An assistant line of the main agent, at model `model` and effort `effort`.
 fn assistant_at(model: &str, effort: &str) -> String {
     format!(
-        r#"{{"isSidechain":false,"type":"assistant","effort":"{effort}","message":{{"model":"{model}","role":"assistant","content":[{{"type":"text","text":"(scrubbed)"}}]}}}}"#
+        r#"{{"isSidechain":false,"type":"assistant","timestamp":"2026-11-04T09:00:20.000Z","effort":"{effort}","message":{{"model":"{model}","role":"assistant","content":[{{"type":"text","text":"(scrubbed)"}}]}}}}"#
     ) + "\n"
 }
 
 #[test]
 fn the_session_runs_at_its_latest_model_and_effort_across_turns() {
     // A helper's line and an API error's synthetic line name no model the session runs at.
-    let helper = r#"{"isSidechain":true,"type":"assistant","effort":"low","message":{"model":"claude-haiku-5","role":"assistant","content":[{"type":"text","text":"(scrubbed)"}]}}"#;
-    let error = r#"{"isSidechain":false,"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"API Error"}]}}"#;
+    let helper = r#"{"isSidechain":true,"type":"assistant","timestamp":"2026-11-04T09:00:20.000Z","effort":"low","message":{"model":"claude-haiku-5","role":"assistant","content":[{"type":"text","text":"(scrubbed)"}]}}"#;
+    let error = r#"{"isSidechain":false,"type":"assistant","timestamp":"2026-11-04T09:00:20.000Z","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"API Error"}]}}"#;
     let prompt = CHAIN.lines().nth(13).unwrap();
     let lines = first(2)
         + &assistant_at("claude-sonnet-5", "high")
@@ -221,7 +221,7 @@ fn a_transcript_without_model_or_effort_has_neither() {
 fn assistant_text(text: &str) -> String {
     let text = serde_json::to_string(text).unwrap();
     format!(
-        r#"{{"isSidechain":false,"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":{text}}}]}}}}"#
+        r#"{{"isSidechain":false,"type":"assistant","timestamp":"2026-11-04T09:00:20.000Z","message":{{"role":"assistant","content":[{{"type":"text","text":{text}}}]}}}}"#
     ) + "\n"
 }
 
@@ -258,7 +258,7 @@ fn handback(report: &str) -> String {
     );
     let text = serde_json::to_string(&text).unwrap();
     format!(
-        r#"{{"isSidechain":false,"isMeta":true,"type":"user","message":{{"role":"user","content":{text}}}}}"#
+        r#"{{"isSidechain":false,"isMeta":true,"type":"user","timestamp":"2026-11-04T09:00:20.000Z","message":{{"role":"user","content":{text}}}}}"#
     ) + "\n"
 }
 

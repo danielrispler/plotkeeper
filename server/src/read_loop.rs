@@ -5,10 +5,8 @@
 //! session seen: the page does, on Daniel's act (`see_session`, #1019).
 
 use crate::{
-    App, CardsKey, HistoryCounts, PROCESS_CHECK, append_to, cards, current_cards_key, history_mark,
-    process_ends, refresh_landed, report, resume, save_roots, save_state,
-    saved_diffs::CleanUp,
-    selected,
+    App, CardsKey, HistoryCounts, PROCESS_CHECK, append_to, cards, current_cards_key, erase,
+    history_mark, process_ends, refresh_landed, report, resume, save_roots, save_state, selected,
     session_files::{self, Again, Moved, SessionFiles},
     sessions, set_state_aside, unsaved, warn_log,
 };
@@ -105,21 +103,20 @@ fn see_projects(app: &App) {
 /// diffs came after its start (`clean_up`). A final answer is also kept in `kept` (`turn-files.jsonl`, #1082), so a
 /// restart takes it instead of diffing the turn again. Returns whether any was asked, and what the stores asked for: a
 /// turn's round and summary, which its `Stop` held until its files were stored or given up on (spec #967).
-fn turn_files(
-    state: &Mutex<studio_core::Studio>,
-    clean_up: &CleanUp,
-    kept: &Path,
-) -> (bool, Vec<Output>) {
+fn turn_files(app: &App, kept: &Path) -> (bool, Vec<Output>) {
     /// At most this many turns a pass, so a launch over a long log does not hold the loop.
     const PER_PASS: usize = 8;
+    let state = &app.core;
     let (asks, mut outputs) = {
         let mut core = state.lock().unwrap();
         (core.turn_diffs(millis(), PER_PASS), core.released())
     };
     for ask in &asks {
-        clean_up.save(ask);
+        app.clean_up.save(state, ask);
         let diffs = diff_turn(state, ask, &mut warn_log);
         let found = found_files(state, ask, diffs, compute_turn_files);
+        // Held until the line is written, so a deletion for good (`erase.rs`) comes before both or after.
+        let files = app.session_files();
         let line = {
             let mut core = state.lock().unwrap();
             outputs.extend(core.store_turn_files(ask, found));
@@ -128,6 +125,7 @@ fn turn_files(
         if let Some(line) = line {
             keep_turn_files(kept, &line);
         }
+        drop(files);
     }
     (!asks.is_empty(), outputs)
 }
@@ -376,6 +374,8 @@ impl Follower {
 
     /// [`Follower::start`] with the clock of the prune and of a refused state's name given, for a test whose days pass while it runs.
     pub fn with_clock(app: &Arc<App>, log: &Path, clock: Box<dyn Fn() -> u64 + Send>) -> Self {
+        // Held until the deletions are done with, so none comes between the state, the files and the index.
+        let mut files = app.session_files();
         let mut read_to = resume(&app.core, log);
         let saves = read_to.is_some()
             || match set_state_aside(log, clock()) {
@@ -389,11 +389,14 @@ impl Follower {
                 }
             };
         let saved_to = Arc::new(Mutex::new(read_to.as_ref().map(|at| at.file.clone())));
-        let again = (read_to.as_ref()).and_then(|at| app.session_files().settle(app, log, at));
+        erase::leave(app, &files, log, read_to.as_ref());
+        let again = (read_to.as_ref()).and_then(|at| files.settle(app, log, at));
         if let Some(again) = &again {
             app.core().read_from(again.from.clone());
             read_to = Some(again.from.clone());
+            erase::leave(app, &files, log, read_to.as_ref());
         }
+        drop(files);
         session_files::hand_work(app);
         Follower {
             app: app.clone(),
@@ -422,13 +425,16 @@ impl Follower {
         let today = studio_workbench::clock::utc_date(now);
         // Not before the start's own read and save.
         if self.live && today != self.pruned {
+            erase::retry(app);
             self.store_old(now, &[]);
             let saved_to = self.saved_to.lock().unwrap().clone();
             if let Some(file) = saved_to {
                 prune(&self.log, now, &file);
             }
             // A stored session's lines stay until the next start: the state on disk may still have the session without them.
+            let files = app.session_files();
             tidy_kept(&kept_file(&self.log), |_| false);
+            drop(files);
             self.pruned = today;
         }
         let read = self.read_log();
@@ -445,7 +451,7 @@ impl Follower {
         // Reads the transcripts' lines and nothing else (`AGENTS.md`).
         let transcripts_changed = app.core().follow_transcripts(report);
         let list_changed = app.list_changed.swap(false, Ordering::AcqRel);
-        let (files_changed, held) = turn_files(&app.core, &app.clean_up, &kept_file(&self.log));
+        let (files_changed, held) = turn_files(app, &kept_file(&self.log));
         for output in held {
             self.act(output);
         }
@@ -461,6 +467,7 @@ impl Follower {
         self.sent.cards(app);
         self.sent.settings(app);
         self.live = true;
+        erase::rest_later(&shared);
         // Also when the log did not open, so its replay block never ran.
         app.events.replayed();
     }
@@ -557,7 +564,11 @@ impl Follower {
             let starts = at.clone();
             at.offset += line.len() as u64;
             let text = String::from_utf8_lossy(&line);
-            if !takes(app, self.again.as_ref(), &text, &starts, self.live) {
+            if !erase::accepts(app, &text) {
+                app.core().pass_over(&text);
+                // The next start reads it again.
+                self.saves = false;
+            } else if !takes(app, self.again.as_ref(), &text, &starts, self.live) {
                 app.core().pass_over(&text);
             } else if self.live {
                 // shortcut: fingerprints when the line is read, up to one poll after the prompt,
@@ -581,6 +592,8 @@ impl Follower {
         let shared = self.app.clone();
         let app: &App = &shared;
         self.again = None;
+        app.replayed.store(true, Ordering::Release);
+        app.refs.all_read.store(self.saves, Ordering::Release);
         // The final files a run before kept, so this pass diffs only the turns whose trees changed since (#1082).
         let kept = kept_file(&self.log);
         let lines = read_kept(&kept);
@@ -590,6 +603,7 @@ impl Follower {
         let (mut studio, mut store) = app.core_and_cards();
         // What the replay made, before the card store's facts change it.
         let replayed = studio.save();
+        let erased = studio.erased().clone();
         unsaved(store.restore(&mut studio));
         drop((store, studio));
         // A prompt replayed raised no output, so the rounds it answered are read now (spec #967).
@@ -598,8 +612,16 @@ impl Follower {
         if let Some(at) = self.read_to.clone().filter(|_| self.saves) {
             let (log, now) = (self.log.clone(), (self.clock)());
             let saved_to = self.saved_to.clone();
+            let shared = shared.clone();
             thread::spawn(move || {
-                if save_state(&log, &replayed) {
+                let held = shared.saved_state.lock().unwrap();
+                let state = erase::cut_since(&shared, &erased, replayed);
+                if state.is_none() {
+                    log::error!(target: crate::SAVE_TARGET, "keep the replayed state: a deleted session can't be cut out of it");
+                }
+                let saved = state.is_some_and(|state| save_state(&log, &state));
+                drop(held);
+                if saved {
                     *saved_to.lock().unwrap() = Some(at.file.clone());
                     prune(&log, now, &at.file);
                 }
@@ -683,7 +705,12 @@ impl Follower {
                 );
             }
             Output::Promoted { agent } => {
-                unsaved(app.cards().promoted(&agent));
+                // Its session can have been deleted for good since the line was read.
+                let core = app.core();
+                if core.with_subagent(&agent).next().is_some() {
+                    unsaved(app.cards().promoted(&agent));
+                }
+                drop(core);
             }
             Output::Unrecognised {
                 session_id,

@@ -4,6 +4,7 @@
 //! text its source names, the tag fits the source, Daniel's side comes from his prompt or the stored round or decision, the parts are
 //! on the map, a repeated quote is skipped, and `replaces` rewrites a stored note in place.
 
+use crate::Mark;
 use crate::grounding::{bare, quoted};
 use crate::outgoing::{Clearing, as_sent};
 use crate::{
@@ -427,6 +428,7 @@ pub(crate) fn distil(
     writer: &(impl CardWriter + ?Sized),
     setup: &SummarySetup,
     request: &RuledOutRequest,
+    since: Mark,
     mut log: impl FnMut(String),
 ) -> Option<Vec<RuledOutNote>> {
     let reply = writer.ruled_out(setup, request).and_then(|reply| {
@@ -448,21 +450,22 @@ pub(crate) fn distil(
         .filter_map(|item| serde_json::from_value(item).ok())
         .filter_map(|item| checked(item, request))
         .collect();
-    let kept =
-        store
-            .lock()
-            .unwrap()
-            .update_ruled_out(&request.session_id, &request.project, |entry| {
-                // Another distil of the turn, the queue's or a run's, saved while this call ran: its notes stand.
-                if entry.distilled.contains(&request.turn) {
-                    return Vec::new();
-                }
-                entry.distilled.push(request.turn.clone());
-                let kept: Vec<RuledOutNote> = (notes.into_iter())
-                    .filter_map(|note| keep(entry, note))
-                    .collect();
-                kept
-            });
+    let mut store = store.lock().unwrap();
+    if store.forgot_since(&request.session_id, since) {
+        return None;
+    }
+    let kept = store.update_ruled_out(&request.session_id, &request.project, |entry| {
+        // Another distil of the turn, the queue's or a run's, saved while this call ran: its notes stand.
+        if entry.distilled.contains(&request.turn) {
+            return Vec::new();
+        }
+        entry.distilled.push(request.turn.clone());
+        let kept: Vec<RuledOutNote> = (notes.into_iter())
+            .filter_map(|note| keep(entry, note))
+            .collect();
+        kept
+    });
+    drop(store);
     match kept {
         Ok(kept) => Some(kept),
         Err(e) => {

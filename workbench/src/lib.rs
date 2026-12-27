@@ -23,18 +23,37 @@ use std::{
 /// file beside it, synced, then renamed over it, so a crash leaves the old file or the new one, never a part
 /// of either. The folder must exist; a failed write returns its error and leaves the old file and no temporary one.
 pub fn write_atomic(file: &Path, contents: &[u8]) -> io::Result<()> {
+    temp_beside(file, contents)?.persist(file)?;
+    Ok(())
+}
+
+/// [`write_atomic`] for a file that is the only copy of what it holds (#1540): the new file is read back, and takes the old
+/// one's place only when `check` passes what was read.
+pub fn write_checked(
+    file: &Path,
+    contents: &[u8],
+    check: impl FnOnce(&[u8]) -> bool,
+) -> io::Result<()> {
+    let temp = temp_beside(file, contents)?;
+    if !check(&std::fs::read(temp.path())?) {
+        return Err(io::Error::other("what was written does not read back"));
+    }
+    temp.persist(file)?;
+    Ok(())
+}
+
+/// A temporary file beside `file` that holds `contents`, synced; dropping it deletes it.
+fn temp_beside(file: &Path, contents: &[u8]) -> io::Result<tempfile::NamedTempFile> {
     let folder = file.parent().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("{} has no folder", file.display()),
         )
     })?;
-    // Dropped on any failure below, which deletes it.
     let mut temp = tempfile::NamedTempFile::new_in(folder)?;
     temp.write_all(contents)?;
     temp.as_file().sync_all()?;
-    temp.persist(file)?;
-    Ok(())
+    Ok(temp)
 }
 
 /// The number and title GitHub left on a squash (`Title (#N)`) or a merge commit (`Merge pull request #N …`), whose title is

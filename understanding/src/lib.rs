@@ -55,8 +55,8 @@ pub use rounds::{
 };
 pub use ruled_out::{MapPart, MapParts, RuledOutNote, RuledOutRequest, SessionNotes, Tag, You};
 pub use store::{
-    Arm, Brief, CardStore, CheckResult, Guess, Level, QuizTap, Rating, Reason, Retest, Row,
-    SessionCards, StoredCard, StoredSummary, Surface, Tap, millis,
+    Arm, Brief, CardStore, CheckResult, Guess, Level, Mark, QuizTap, Rating, Reason, Retest, Row,
+    SESSION_STORES, SessionCards, StoredCard, StoredSummary, Surface, Tap, millis,
 };
 pub use studio_workbench::clock::utc_date;
 pub use summary::{
@@ -64,8 +64,9 @@ pub use summary::{
     write_name, write_summary,
 };
 pub use turn_trees::{
-    Hunk, MAX_TURN_FILES, SavedDiffs, add_hunks, anchor, anchor_turn, diff_turn, found_files, hunk,
-    hunk_view, numstat, parse_numstat, shared_git_folder, turn_diffs, turn_facts, turn_hunk,
+    Hunk, MAX_TURN_FILES, SavedDiffs, TurnRef, TurnRefs, add_hunks, anchor, anchor_turn,
+    anchors_made, diff_turn, found_files, hunk, hunk_view, is_there, numstat, parse_numstat,
+    shared_git_folder, turn_diffs, turn_facts, turn_hunk, turn_refs,
 };
 pub use turn_writing::{Core, Effects, TurnWriting, Writer};
 pub use writer::{
@@ -262,6 +263,7 @@ pub fn write_goal(
     writer: &(impl CardWriter + ?Sized),
     request: &CardRequest,
     session: &Session,
+    since: Mark,
     mut log: impl FnMut(String),
 ) -> bool {
     let (owner, agent) = (request.owner(), request.agent.as_deref());
@@ -284,10 +286,12 @@ pub fn write_goal(
     let reply = (writer.goal(&prompts)).and_then(|reply| Ok(goal_in(&reply.text)?));
     match reply {
         Ok(goal) => {
-            let saved = store
-                .lock()
-                .unwrap()
-                .set_goal(owner, goal, prompts.len() as u32);
+            let mut store = store.lock().unwrap();
+            if store.forgot_since(owner, since) {
+                return false;
+            }
+            let saved = store.set_goal(owner, goal, prompts.len() as u32);
+            drop(store);
             match saved {
                 Ok(()) => true,
                 Err(e) => {

@@ -6,6 +6,7 @@ import { drawHistory, historyChanged, readHistory } from "../../dist/history.js"
 import { CLEAR_WINDOW_MS, inHistory, sessionName, sidebarSessions } from "../../dist/list-model.js";
 import { listOrder, showSessions, startList } from "../../dist/list.js";
 import { hintOf } from "../../dist/dom.js";
+import { readDeletions } from "../../dist/erase.js";
 import { studio } from "../../dist/state.js";
 import { windowBinding } from "../../dist/keys.js";
 import { initial } from "../../dist/settings.js";
@@ -22,7 +23,7 @@ const ids = (list) => list.map((s) => s.id);
 // A row of History as the server sends it: a stored session's, but for one `row` was given for a listed one.
 /** @returns {import("../../dist/types.js").HistoryRow} */
 const stored = (id, name, extra = {}) => ({
-  id, name, project: "/w/plotkeeper", folder: "/w/plotkeeper/ui", branch: null, agent: "claude", last_event_at: 1, turns: 0, hidden: false, in_history: true, unreadable: false, ...extra,
+  id, name, project: "/w/plotkeeper", folder: "/w/plotkeeper/ui", branch: null, agent: "claude", last_event_at: 1, turns: 0, hidden: false, in_history: true, ended: true, unreadable: false, ...extra,
 });
 const hidden = (id, name, extra = {}) => stored(id, name, { hidden: true, ...extra });
 
@@ -44,9 +45,9 @@ const body = new El("body");
  */
 function clearPage() {
   const calls = [];
-  const server = { listed: /** @type {any[]} */ ([]), kept: /** @type {any[]} */ ([]), fails: new Set(), held: /** @type {null | ((fails?: boolean) => void)[]} */ (null) };
+  const server = { listed: /** @type {any[]} */ ([]), kept: /** @type {any[]} */ ([]), fails: new Set(), answers: /** @type {Record<string, (args: any) => unknown>} */ ({}), held: /** @type {null | ((fails?: boolean) => void)[]} */ (null) };
   const rows = () => [
-    ...server.listed.filter(inHistory).map((s) => stored(s.id, sessionName(s), { project: s.project, branch: s.transcript.branch, last_event_at: s.last_event_at, turns: s.turns.length })),
+    ...server.listed.filter(inHistory).map((s) => stored(s.id, sessionName(s), { project: s.project, branch: s.transcript.branch, last_event_at: s.last_event_at, turns: s.turns.length, ended: s.state === "ended" })),
     ...server.kept,
   ];
   const counts = () => ({ history: rows().filter((row) => !row.hidden).length, hidden: rows().filter((row) => row.hidden).length });
@@ -64,8 +65,9 @@ function clearPage() {
     return { rows: found.slice(0, 100), more: found.length > 100, ...counts() };
   };
   tauri(calls, (command, args) => {
+    if (server.answers[command]) return server.answers[command](args);
     if (server.fails.has(command)) throw new Error("no");
-    if (command !== "history") return null;
+    if (command !== "history") return command === "unfinished_deletions" ? [] : null;
     const said = answer(args);
     return server.held ? new Promise((done, fail) => server.held?.push((fails) => (fails ? fail(new Error("no")) : done(said)))) : said;
   });
@@ -529,6 +531,204 @@ test("the list's link counts the ended sessions the server has, and opens Histor
   readHistory();
   await settled();
   assert.equal(closed.link(), "History · 2");
+});
+
+// "Delete permanently" (#1542): the page's dialog, over a row of History or Hidden.
+const dialog = () => /** @type {any} */ (document.getElementById("delete-dialog"));
+const node = (id) => /** @type {any} */ (document.getElementById(id));
+const off = () => node("delete-dialog-delete").getAttribute("aria-disabled") === "true";
+// The press on one of the dialog's buttons, as its form hears it; "cancel" closes it natively.
+const press = async (value) => {
+  let kept = false;
+  node("delete-form").onsubmit({ submitter: { value }, preventDefault: () => (kept = true) });
+  if (!kept) dialog().close();
+  await settled();
+};
+const said = () => node("reply-toast").textContent;
+// The toast says one line once, whichever test put it there, so each case dismisses its own.
+const dismiss = () => node("reply-toast").querySelector('[aria-label="Dismiss"]')?.click();
+// Presses a row's "Delete permanently".
+const ask = async (page, id) => {
+  assert.ok(page.at(`${id} erase`), `${id} has no Delete permanently`);
+  page.at(`${id} erase`).focus();
+  page.at(`${id} erase`).click();
+  await settled();
+};
+
+test("only a row of an ended session, which can be read, has Delete permanently (#1542)", async () => {
+  const page = await historyPage(
+    [session("a", "ended", 9, { name: "Ended one" }), session("c", "running", 8, { name: "Cleared, at work", off_list: true })],
+    [stored("s", "Stored", { last_event_at: 3 }), stored("u", "Damaged", { unreadable: true }), hidden("h1", "Hidden, ended"), hidden("h2", "Hidden, at work", { ended: false })],
+  );
+  const has = (id) => page.at(`${id} erase`)?.getAttribute("aria-label") ?? null;
+  assert.deepEqual(["a", "c", "s", "u"].map(has), ["Delete Ended one permanently…", null, "Delete Stored permanently…", null]);
+  await page.open("hidden");
+  assert.deepEqual(["h1", "h2"].map(has), ["Delete Hidden, ended permanently…", null]);
+});
+
+test("the dialog says what stays, and the lines that only sometimes apply once it knows; until then nothing can be deleted (#1542)", async () => {
+  /** @type {[string, () => unknown, string[], boolean, RegExp][]} */
+  const cases = [
+    ["nothing more", () => ({ retired_cards: false, unreadable: [] }), [], false, /^$/],
+    ["retired cards", () => ({ retired_cards: true, unreadable: [] }), ["This session’s retired cards, in cards-v2.json and cards-v1.json"], false, /^$/],
+    [
+      "both",
+      () => ({ retired_cards: true, unreadable: ["briefs.unreadable-5.json", "sessions/x.session"] }),
+      ["This session’s retired cards, in cards-v2.json and cards-v1.json", "Files plotkeeper can’t read that name it: briefs.unreadable-5.json, sessions/x.session"],
+      false, /^$/,
+    ],
+    ["still looking", () => new Promise(() => {}), [], true, /^Checking what else stays…$/],
+    ["it could not look", () => { throw new Error("no such folder"); }, [], true, /could not check what else stays: no such folder/],
+  ];
+  for (const [what, facts, lines, disabled, checking] of cases) {
+    const page = await historyPage([], [stored("s", "Fix it")]);
+    page.server.answers.erase_facts = facts;
+    await ask(page, "s");
+    assert.ok(dialog().open, what);
+    assert.equal(node("delete-name").textContent, "Fix it", what);
+    assert.deepEqual(node("delete-also").children.map((line) => line.textContent), lines, what);
+    assert.equal(off(), disabled, what);
+    assert.match(node("delete-checking").textContent, checking, what);
+    if (disabled) {
+      await press("delete");
+      assert.ok(dialog().open, what);
+    }
+    await press("cancel");
+    assert.deepEqual([page.calls.filter(([command]) => command === "erase_session"), page.names()], [[], ["Fix it"]], what);
+  }
+});
+
+// How a deletion can end: its error, the rows after it, and what is said.
+const gone = "The session is deleted, but some of it could not be erased yet. plotkeeper tries the rest again later: usage: denied";
+/** @type {[string | null, string[], RegExp | null][]} */
+const outcomes = [
+  [null, ["Two"], null],
+  ["plotkeeper is still reading its event log. Try again in a moment", ["One", "Two"], /One was not deleted: plotkeeper is still reading/],
+  [gone, ["Two"], /The session is deleted, but .* usage: denied/],
+];
+// Where its row comes from.
+/** @type {["history" | "hidden", string, (id: string, name: string, at: number) => any][]} */
+const kinds = [
+  ["history", "stored", (id, name, at) => stored(id, name, { last_event_at: at })],
+  ["hidden", "hidden", (id, name, at) => hidden(id, name, { last_event_at: at })],
+  ["history", "in the list", (id, name, at) => session(id, "ended", at, { name })],
+];
+
+test("confirming takes the row away at once, says so once it takes over a second, and only a failure that deleted nothing brings it back, with the reason (#1542)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const [view, kind, make] of kinds) {
+    for (const [error, after, words] of outcomes) {
+      const rows = [make("a", "One", 3), make("b", "Two", 2)];
+      const inList = kind === "in the list";
+      const page = await historyPage(inList ? rows : [], inList ? [] : rows);
+      await page.open(view);
+      /** @type {(value?: unknown) => void} */
+      let done = () => {};
+      page.server.answers.erase_facts = () => ({ retired_cards: false, unreadable: [] });
+      // The server lists the deletion as unfinished while git still runs, which the notice must not flash.
+      page.server.answers.unfinished_deletions = () => [{ id: "a", at: 5, left: ["the git refs of its turns in /w"], can_forget: true }];
+      page.server.answers.erase_session = () =>
+        new Promise((resolve, reject) => (done = () => (error ? reject(new Error(error)) : resolve(null))));
+      await ask(page, "a");
+      await press("delete");
+      assert.deepEqual([dialog().open, page.names(), page.focus()], [false, ["Two"], "b erase"], `${kind} ${error}: at once`);
+      t.mock.timers.tick(900);
+      assert.doesNotMatch(said(), /Deleting/, `${kind} ${error}: a quick one says nothing`);
+      t.mock.timers.tick(200);
+      assert.match(said(), /Deleting One…/, `${kind} ${error}: a slow one says that it runs`);
+      assert.equal(node("reply-toast").hidden, false);
+      // Another event meanwhile reads the row again, and it stays away.
+      await page.changed();
+      readDeletions();
+      await settled();
+      assert.deepEqual(page.names(), ["Two"], `${kind} ${error}: while it runs`);
+      assert.equal(node("deletion-toast").hidden, true, `${kind} ${error}: no notice while it runs`);
+      if (!error || error === gone) {
+        // The list comes before the answer.
+        if (inList) await page.now([rows[1]], []);
+        else page.server.kept = [rows[1]];
+      }
+      done();
+      await settled();
+      assert.doesNotMatch(said(), /Deleting/, `${kind} ${error}: it runs no more`);
+      assert.equal(/One/.test(said()), !!words, `${kind} ${error}: only a failure has more to say`);
+      assert.deepEqual(page.calls.filter(([command]) => command === "erase_session").at(-1), ["erase_session", { id: "a" }]);
+      assert.deepEqual(page.names(), after, `${kind} ${error}`);
+      assert.equal(node("deletion-toast").hidden, false, `${kind} ${error}: what is left shows once it answered`);
+      if (words) assert.match(said(), words, kind);
+      dismiss();
+    }
+  }
+});
+
+test("dismissing the notice while a deletion runs keeps it closed for what it showed, and what that deletion leaves shows later (#1521)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = await historyPage([], [stored("a", "One")]);
+  const old = { id: "old", at: 3, left: ["usage: denied"], can_forget: false };
+  const its = { id: "a", at: 5, left: ["the git refs of its turns in /w"], can_forget: true };
+  /** @type {(value?: unknown) => void} */
+  let done = () => {};
+  page.server.answers.erase_facts = () => ({ retired_cards: false, unreadable: [] });
+  page.server.answers.erase_session = () => new Promise((resolve) => (done = resolve));
+  page.server.answers.unfinished_deletions = () => [old, its];
+  const notice = node("deletion-toast");
+  await ask(page, "a");
+  await press("delete");
+  readDeletions();
+  await settled();
+  assert.deepEqual([notice.hidden, notice.querySelectorAll(".deletion").length], [false, 1], "the other one's");
+  notice.querySelector('[aria-label="Dismiss"]').click();
+  readDeletions();
+  await settled();
+  assert.equal(notice.hidden, true, "nothing new to show");
+  done();
+  await settled();
+  assert.deepEqual([notice.hidden, notice.querySelectorAll(".deletion").length], [false, 2], "what the deletion left is new");
+  t.mock.timers.tick(2000);
+  assert.doesNotMatch(said(), /Deleting/, "it was done within a second");
+});
+
+test("of two deletions of sessions with one name, the first answer leaves the words of the other (#1521)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = await historyPage([], [stored("a", "One"), stored("b", "One")]);
+  /** @type {(() => void)[]} */
+  const answers = [];
+  page.server.answers.erase_facts = () => ({ retired_cards: false, unreadable: [] });
+  page.server.answers.erase_session = () => new Promise((resolve) => answers.push(() => resolve(null)));
+  for (const id of ["a", "b"]) {
+    await ask(page, id);
+    await press("delete");
+  }
+  t.mock.timers.tick(1100);
+  const says = [/Deleting One…/.test(said())];
+  for (const answer of answers) {
+    answer();
+    await settled();
+    says.push(/Deleting One…/.test(said()));
+  }
+  assert.deepEqual(says, [true, true, false]);
+});
+
+test("a session that starts again while the dialog is open closes it, and nothing is deleted (#1542)", async () => {
+  /** @type {[string, any[], any[], any[], any[], "history" | "hidden"][]} */
+  const cases = [
+    ["a listed one resumes", [session("a", "ended", 9, { name: "One" })], [], [session("a", "running", 10, { name: "One" })], [], "history"],
+    ["a hidden one comes back", [], [hidden("a", "One")], [session("a", "running", 10, { name: "One" })], [], "hidden"],
+    ["its row says it has not ended", [], [hidden("a", "One")], [], [hidden("a", "One", { ended: false })], "hidden"],
+  ];
+  for (const [what, listed, kept, thenListed, thenKept, view] of cases) {
+    const page = await historyPage(listed, kept);
+    await page.open(view);
+    page.server.answers.erase_facts = () => ({ retired_cards: false, unreadable: [] });
+    await ask(page, "a");
+    assert.ok(dialog().open, what);
+    await page.now(thenListed, thenKept);
+    assert.equal(dialog().open, false, what);
+    assert.match(said(), /One has started again, so it can’t be deleted/, what);
+    dismiss();
+    await press("delete");
+    assert.deepEqual(page.calls.filter(([command]) => command === "erase_session"), [], what);
+  }
 });
 
 test("Show history is a palette action with no default key", () => {

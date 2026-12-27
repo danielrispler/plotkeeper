@@ -9,7 +9,7 @@
 use crate::common::{Answer, Scripted};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -47,6 +47,7 @@ struct Recorded {
     round: Arc<Mutex<Option<Result<String, String>>>>,
     /// What the page, or another distil of the turn, does while the round or ruled-out writer runs, once.
     meanwhile: Meanwhile,
+    during: During,
     /// What the ruled-out writer replies; `None`: the fake writer's.
     ruled_out: Arc<Mutex<Option<String>>>,
     /// The ruled-out calls' requests, in order.
@@ -56,14 +57,28 @@ struct Recorded {
 /// A step taken once, while the round or ruled-out writer runs.
 type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
+/// A step taken once, while the writer call of the named kind runs.
+type During = Arc<Mutex<Option<(&'static str, Box<dyn FnOnce() + Send>)>>>;
+
+impl Recorded {
+    fn during(&self, call: &str) {
+        let step = self.during.lock().unwrap().take_if(|(at, _)| *at == call);
+        if let Some((_, step)) = step {
+            step();
+        }
+    }
+}
+
 impl CardWriter for Recorded {
     fn goal(&self, prompts: &[&str]) -> Result<Written, CallError> {
         self.events.lock().unwrap().push("goal written".into());
+        self.during("goal");
         FakeWriter.goal(prompts)
     }
 
     fn design(&self, sources: &[(String, String)]) -> Result<Written, CallError> {
         self.events.lock().unwrap().push("design written".into());
+        self.during("design");
         FakeWriter.design(sources)
     }
 
@@ -74,6 +89,7 @@ impl CardWriter for Recorded {
         earlier: &[TurnSummary],
     ) -> Result<Written, CallError> {
         self.summaries.fetch_add(1, Ordering::SeqCst);
+        self.during("summarize");
         if self.failing.load(Ordering::SeqCst) {
             return Err("the writer is away".into());
         }
@@ -95,11 +111,13 @@ impl CardWriter for Recorded {
         response: Option<&str>,
         folder: &str,
     ) -> Result<Written, CallError> {
+        self.during("name");
         FakeWriter.name(setup, prompt, response, folder)
     }
 
     fn round(&self, setup: &SummarySetup, request: &RoundRequest) -> Result<Written, CallError> {
         self.events.lock().unwrap().push("round written".into());
+        self.during("round");
         let meanwhile = self.meanwhile.lock().unwrap().take();
         if let Some(step) = meanwhile {
             step();
@@ -117,6 +135,7 @@ impl CardWriter for Recorded {
         request: &RuledOutRequest,
     ) -> Result<Written, CallError> {
         self.distilled.lock().unwrap().push(request.clone());
+        self.during("ruled_out");
         let meanwhile = self.meanwhile.lock().unwrap().take();
         if let Some(step) = meanwhile {
             step();
@@ -214,6 +233,7 @@ struct Day {
     why: Arc<AtomicBool>,
     round: Arc<Mutex<Option<Result<String, String>>>>,
     meanwhile: Meanwhile,
+    during: During,
     ruled_out: Arc<Mutex<Option<String>>>,
     distilled: Arc<Mutex<Vec<RuledOutRequest>>>,
     /// The session's transcript, which the events name when set.
@@ -271,6 +291,7 @@ impl Day {
         let why = Arc::new(AtomicBool::new(false));
         let round = Arc::<Mutex<_>>::default();
         let meanwhile = Meanwhile::default();
+        let during = During::default();
         let (ruled_out, distilled) = (Arc::<Mutex<_>>::default(), Arc::<Mutex<_>>::default());
         let writer = wrap(Recorded {
             ruled_out: Arc::clone(&ruled_out),
@@ -281,6 +302,7 @@ impl Day {
             why: why.clone(),
             round: Arc::clone(&round),
             meanwhile: Arc::clone(&meanwhile),
+            during: Arc::clone(&during),
         });
         let writing = TurnWriting::stepped(core.clone(), store.clone(), writer, recorder.clone());
         Day {
@@ -299,6 +321,7 @@ impl Day {
             why,
             round,
             meanwhile,
+            during,
             ruled_out,
             distilled,
             transcript: None,
@@ -713,6 +736,7 @@ fn on_an_empty_core() -> (Arc<TurnWriting>, tempfile::TempDir) {
         why: Arc::default(),
         round: Arc::default(),
         meanwhile: Arc::default(),
+        during: During::default(),
         ruled_out: Arc::default(),
         distilled: Arc::default(),
     });
@@ -786,6 +810,7 @@ fn the_threaded_module_writes_the_goal_on_its_sessions_queue_and_its_queue_ends(
             why: Arc::default(),
             round: Arc::default(),
             meanwhile: Arc::default(),
+            during: During::default(),
             ruled_out: Arc::default(),
             distilled: Arc::default(),
         }),
@@ -826,6 +851,7 @@ fn a_turn_opened_in_an_ended_session_gets_its_summary_and_design_and_its_queue_e
             why: Arc::new(AtomicBool::new(true)),
             round: Arc::default(),
             meanwhile: Arc::default(),
+            during: During::default(),
             ruled_out: Arc::default(),
             distilled: Arc::default(),
         }),
@@ -3202,7 +3228,9 @@ const REPORT: &str = "[Subagent hand-back] The report follows:\n  Ruled out a sh
 
 /// A transcript line as Claude Code writes it: a `kind` line with `content`, meta when `meta`.
 fn transcript_line(kind: &str, content: Value, meta: bool) -> String {
-    json!({"type": kind, "isSidechain": false, "isMeta": meta, "message": {"role": kind, "content": content}})
+    json!({"type": kind, "isSidechain": false, "isMeta": meta, "message": {"role": kind, "content": content},
+        // After every event: the day's clock is the real one.
+        "timestamp": "2100-01-01T00:00:00.000Z"})
         .to_string()
         + "\n"
 }
@@ -3422,4 +3450,241 @@ fn woken_twice(day: &mut Day) {
 fn explain(day: &mut Day) {
     let outputs = day.turn_with_files("Explain the build", &[], &[], &long_reply());
     day.pass(outputs);
+}
+
+/// Forgets session `s1` in `store`, as a deletion for good does.
+fn forget(store: &Mutex<CardStore>) {
+    let ids = BTreeSet::from(["s1".to_string()]);
+    store
+        .lock()
+        .unwrap()
+        .forget(&ids, &BTreeSet::new())
+        .unwrap();
+}
+
+impl Day {
+    /// What the store holds of session `s1`.
+    fn held(&self) -> Vec<&'static str> {
+        let store = self.store.lock().unwrap();
+        let summaries = store.summaries().iter();
+        let held = [
+            (
+                "summary",
+                summaries.into_iter().any(|s| s.request.session_id == "s1"),
+            ),
+            ("brief", store.brief("s1").is_some()),
+            ("round", !store.rounds("s1").is_empty()),
+            ("ruled-out", store.ruled_out().contains_key("s1")),
+        ];
+        drop(store);
+        (held.into_iter())
+            .filter_map(|(what, held)| held.then_some(what))
+            .collect()
+    }
+
+    /// What the shell was told: a list to send, a name or a round.
+    fn notices(&self) -> Vec<String> {
+        let told = ["list", "name of", "round of"];
+        let events = self.events().into_iter();
+        events
+            .filter(|e| told.iter().any(|t| e.starts_with(t)))
+            .collect()
+    }
+}
+
+/// A case of `a_result_of_a_session_deleted_for_good_is_dropped`.
+struct Late {
+    /// The writer call that runs.
+    call: &'static str,
+    /// A turn of `s1`, one of whose requests is queued.
+    queue: fn(&mut Day),
+}
+
+/// The one request of `outputs` that `pick` takes, queued on `day`.
+fn queued(day: &Day, outputs: Vec<Output>, pick: fn(&Output) -> bool) {
+    let output = outputs.into_iter().find(pick).expect("the request");
+    match output {
+        Output::Card(request) => day.writing.brief(request),
+        Output::Summary(request) => day.writing.summary(request),
+        Output::Name(request) => day.writing.name(request),
+        Output::Round(request) => day.writing.round(request),
+        _ => panic!("no job"),
+    }
+}
+
+fn queue_summary(day: &mut Day) {
+    let outputs = day.turn_asking("Add one file", &[("a.rs", 3)], &long_reply());
+    queued(day, outputs, |o| matches!(o, Output::Summary(_)));
+}
+
+fn late_cases() -> Vec<Late> {
+    vec![
+        Late {
+            call: "summarize",
+            queue: queue_summary,
+        },
+        Late {
+            call: "design",
+            queue: |day| {
+                day.why.store(true, Ordering::SeqCst);
+                queue_summary(day);
+            },
+        },
+        Late {
+            call: "ruled_out",
+            queue: queue_summary,
+        },
+        Late {
+            call: "goal",
+            queue: |day| {
+                let outputs = day.turn_asking("Add one file", &[("a.rs", 3)], "Done.");
+                queued(day, outputs, |o| matches!(o, Output::Card(_)));
+            },
+        },
+        Late {
+            call: "name",
+            queue: |day| {
+                let prompt = json!({ "prompt": "Fix the build" });
+                let outputs = day.event("UserPromptSubmit", prompt);
+                queued(day, outputs, |o| matches!(o, Output::Name(_)));
+            },
+        },
+        Late {
+            call: "round",
+            queue: |day| {
+                *day.round.lock().unwrap() = Some(Ok(asking_round()));
+                let outputs = day.turn_with_files("/grilling #931", &[], &[], ASKING);
+                queued(day, outputs, |o| matches!(o, Output::Round(_)));
+            },
+        },
+    ]
+}
+
+/// Spec #1521, decision 9, "Late results": a summary, a name, a round, a brief and a ruled-out note that finish after
+/// their session was deleted for good write nothing and give no notice. The session is deleted while the writer runs,
+/// or while the job still waits, its id already that of a session that came back.
+#[test]
+fn a_result_of_a_session_deleted_for_good_is_dropped() {
+    for case in late_cases() {
+        for while_writing in [true, false] {
+            let at = format!("{}, while writing: {while_writing}", case.call);
+            let mut day = Day::new();
+            (case.queue)(&mut day);
+            if while_writing {
+                let store = day.store.clone();
+                let step: Box<dyn FnOnce() + Send> = Box::new(move || forget(&store));
+                *day.during.lock().unwrap() = Some((case.call, step));
+            } else {
+                forget(&day.store);
+            }
+            day.writing.run_queued();
+
+            assert!(day.during.lock().unwrap().is_none(), "{at}: the writer ran");
+            assert_eq!(day.held(), Vec::<&str>::new(), "{at}");
+            assert_eq!(day.notices(), Vec::<String>::new(), "{at}");
+        }
+    }
+}
+
+/// A turn that waits for Daniel is written when he opens it. Deleted for good while the writer runs, before he opens it, or before
+/// its job has it wait, its opening gives nothing, not an error, and only the first asks the writer.
+#[test]
+fn a_waiting_summary_of_a_session_deleted_for_good_is_dropped() {
+    for (deleted, calls) in [("while writing", 1), ("while it waits", 0), ("queued", 0)] {
+        let mut day = Day::new();
+        day.writing.settings(SummarySetup::default(), true);
+        let outputs = day.turn_asking("Add one file", &[("a.rs", 10)], &long_reply());
+        let id = card_id(&outputs);
+        queued(&day, outputs, |o| matches!(o, Output::Summary(_)));
+        if deleted != "queued" {
+            day.writing.run_queued();
+        }
+        day.events.lock().unwrap().clear();
+        let store = day.store.clone();
+        if deleted == "while writing" {
+            let step: Box<dyn FnOnce() + Send> = Box::new(move || forget(&store));
+            *day.during.lock().unwrap() = Some(("summarize", step));
+        } else {
+            forget(&store);
+        }
+        let opened = day.writing.opened(&id);
+        day.writing.run_queued();
+
+        assert!(matches!(opened, Ok(None)), "{deleted}: {opened:?}");
+        assert_eq!(day.summaries.load(Ordering::SeqCst), calls, "{deleted}");
+        assert!(!day.writing.busy("s1"), "{deleted}");
+        assert_eq!(day.held(), Vec::<&str>::new(), "{deleted}");
+        assert_eq!(day.notices(), Vec::<String>::new(), "{deleted}");
+    }
+}
+
+/// Nothing is to come of a session once it is deleted for good (#1540), so one that comes back under its id can be stored again:
+/// not the summary that waited for Daniel, nor the round of a turn whose request was still on its way.
+#[test]
+fn a_session_deleted_for_good_has_nothing_to_come() {
+    let mut day = Day::new();
+    on_open(&mut day);
+    day.writing.run_queued();
+    let outputs = day.turn_with_files("/grilling #931", &[], &[], ASKING);
+    assert!(day.writing.busy("s1"));
+
+    let ids = BTreeSet::from(["s1".to_string()]);
+    let erasure = studio_core::Erasure {
+        ids: ids.clone(),
+        at: u64::MAX,
+    };
+    day.core.lock().unwrap().erase(&erasure);
+    forget(&day.store);
+    day.writing.forget(&ids);
+    queued(&day, outputs, |o| matches!(o, Output::Round(_)));
+    assert_eq!(day.held(), Vec::<&str>::new());
+    day.writing.run_queued();
+
+    assert!(!day.writing.busy("s1"));
+    assert_eq!(day.held(), Vec::<&str>::new());
+}
+
+/// Its jobs that wait on its queue go too, and the running one ends the queue.
+#[test]
+fn the_queue_of_a_session_deleted_for_good_ends_with_its_running_job() {
+    let mut day = Day::new();
+    day.event("UserPromptSubmit", json!({ "prompt": "Fix the build" }));
+    let events = Events::default();
+    let writer = Arc::new(slow(&events));
+    let threaded = TurnWriting::new(
+        day.core.clone(),
+        day.store.clone(),
+        writer,
+        day.recorder.clone(),
+    );
+    for prompt in ["one", "two"] {
+        threaded.name(NameRequest {
+            session_id: "s1".into(),
+            prompt: prompt.into(),
+            response: None,
+            cwd: String::new(),
+        });
+    }
+    let wait = |until: &dyn Fn() -> bool| {
+        (0..1000).any(|_| {
+            thread::sleep(Duration::from_millis(2));
+            until()
+        })
+    };
+    assert!(wait(&|| !events.lock().unwrap().is_empty()));
+    threaded.forget(&BTreeSet::from(["s1".to_string()]));
+
+    assert!(wait(&|| threaded.queues() == 0));
+    assert_eq!(*events.lock().unwrap(), ["start one", "end one"]);
+}
+
+/// A session that comes back under its id after it was deleted for good is written as any other.
+#[test]
+fn a_session_that_came_back_after_its_deletion_is_written_again() {
+    let mut day = Day::new();
+    forget(&day.store);
+    queue_summary(&mut day);
+    day.writing.run_queued();
+
+    assert!(day.held().contains(&"summary"), "{:?}", day.held());
 }

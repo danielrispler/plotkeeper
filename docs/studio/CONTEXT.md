@@ -108,7 +108,7 @@ The waiting room the page used to open on, in the centre column while no session
 _Avoid_: Home for the page as it is now (it is the Map view), start page, dashboard
 
 **History**:
-The view in the left panel over the **Map view** that holds the ended sessions and those **Clear landed** took off the list, newest first by their last event, opened from the session list's "History · N" link or the palette's "Show history". It holds every one of them, however old, 100 rows at a time with Show older. A switch turns it to **Hidden**, of which it says only the count. One search box finds sessions by session name, project name and branch, as a case-insensitive substring, among all of them and not only the rows shown. Clicking a row selects the session, with its story as in the list; each row has a **Hide**. A session whose file can't be opened says so in its row, which opens nothing. An ended session that starts again under its id, and a cleared one at its next prompt or start, leaves History by itself. It adds no colour.
+The view in the left panel over the **Map view** that holds the ended sessions and those **Clear landed** took off the list, newest first by their last event, opened from the session list's "History · N" link or the palette's "Show history". It holds every one of them, however old, 100 rows at a time with Show older. A switch turns it to **Hidden**, of which it says only the count. One search box finds sessions by session name, project name and branch, as a case-insensitive substring, among all of them and not only the rows shown. Clicking a row selects the session, with its story as in the list; each row has a **Hide**, and an ended session's also **Delete permanently**. A session whose file can't be opened says so in its row, which opens nothing. An ended session that starts again under its id, and a cleared one at its next prompt or start, leaves History by itself. It adds no colour.
 _Avoid_: Archive
 
 **Clear landed**:
@@ -120,8 +120,12 @@ Takes one session off the **Session list** and out of **History**, into **Hidden
 _Avoid_: Delete (nothing is erased), remove
 
 **Hidden**:
-The second view of **History**, with the sessions **Hide** took away, newest first by their last event, and a search of its own. Each row has Unhide, which puts the session back where its state says: in **History** when it has ended or is still cleared, else in the **Session list**. No other part of the page shows a hidden session, and History's search never finds one.
+The second view of **History**, with the sessions **Hide** took away, newest first by their last event, and a search of its own. An ended one's row has **Delete permanently** too. Each row has Unhide, which puts the session back where its state says: in **History** when it has ended or is still cleared, else in the **Session list**. No other part of the page shows a hidden session, and History's search never finds one.
 _Avoid_: Archive, trash, deleted sessions
+
+**Delete permanently**:
+Erases one ended session from everything plotkeeper keeps, from its row in **History** or **Hidden**, after a dialog that says what stays: commits and branches, git's own copy of saved diffs until git cleans up, the agent's transcripts, what was sent to a provider or GitHub, and, when there are any, retired cards and files plotkeeper can't read. It cannot be undone. What can't be erased yet is named in a notice, with Retry and, when only git refs are left, Forget, after which those refs stay in the repository.
+_Avoid_: Delete (alone), archive, remove (but in the dialog's promise, "Removed from plotkeeper now, and from its event log once…", which spec #1521 fixed)
 
 **Stored session**:
 A session that left the server's memory for its **Session file**, a week after its last event, once it had ended or was hidden. **History** and **Hidden** list, find and count it as any other. Its next event brings it back to memory.

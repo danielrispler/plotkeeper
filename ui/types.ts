@@ -295,7 +295,7 @@ export type Session = {
 };
 /**
  * One session of History, in memory or in a file of its own (#1530), as `history` and `history_row` give it. `in_history` says whether an
- * unhide puts it in History, not in the list; one that is `unreadable` can't be opened, and may stand beside a row of the same id, what
+ * unhide puts it in History, not in the list; `ended` whether it can be deleted for good (#1542); one that is `unreadable` can't be opened, and may stand beside a row of the same id, what
  * plotkeeper has of the session since.
  */
 export type HistoryRow = Pick<Session, "id" | "project" | "last_event_at"> & {
@@ -306,12 +306,20 @@ export type HistoryRow = Pick<Session, "id" | "project" | "last_event_at"> & {
   turns: number;
   hidden: boolean;
   in_history: boolean;
+  ended: boolean;
   unreadable: boolean;
 };
 /** How many sessions each view of History holds, which the `history` event sends when one changes, or a row does. */
 export type HistoryCounts = { history: number; hidden: number };
 /** One page of a view of History, newest first; `more` when rows come after it. */
 export type SessionHistory = HistoryCounts & { rows: HistoryRow[]; more: boolean };
+/**
+ * A session deleted for good at `at` (Unix ms) of which something is still there (#1540): `left` names each, in words for the page.
+ * `can_forget` when that is git refs alone (#1541).
+ */
+export type UnfinishedDeletion = { id: string; at: number; left: string[]; can_forget: boolean };
+/** What deleting a session for good would leave: whether retired cards hold it, and the files that name it but can't be read. */
+export type EraseFacts = { retired_cards: boolean; unreadable: string[] };
 /**
  * A session's terminal (spec #873): the host app's bundle id, `TERM_PROGRAM` and Herdr's terminal id, as its hook read
  * them, and `app`, the app's name from the core's table, null for an app it does not know.
@@ -1300,6 +1308,13 @@ export interface Commands {
   check_output: { args: { session: string; agent?: string | null; call: string }; reply: CheckOutput | null };
   clear_session: { args: { id: string; lastEventAt: number }; reply: void };
   delete_session: { args: { id: string }; reply: void };
+  // For good (#1540). It fails when nothing was deleted, and also when some of the session could not be erased yet.
+  erase_session: { args: { id: string }; reply: void };
+  erase_facts: { args: { id: string }; reply: EraseFacts };
+  unfinished_deletions: { args: None; reply: UnfinishedDeletion[] };
+  // Both succeed for one that is no longer there. A retry fails with what is still left, and forgetting one that `can_forget` denies.
+  retry_deletion: { args: { id: string; at: number }; reply: void };
+  forget_deletion: { args: { id: string; at: number }; reply: void };
   // `before` is the last row of the page before, or null for the first page.
   history: { args: { query: string; view: "ended" | "hidden"; before: Pick<HistoryRow, "last_event_at" | "id" | "unreadable"> | null }; reply: SessionHistory };
   history_row: { args: { id: string }; reply: HistoryRow | null };

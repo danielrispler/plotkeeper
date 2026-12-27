@@ -1,10 +1,11 @@
 //! The risk note (danielrispler/plotkeeper#296, #298): the card writer's one line on what a blocked command would do if
 //! allowed, led by its risk level, written from the command and its folder alone.
 
+use crate::store::{Forgotten, forget_keys};
 use crate::{CallError, CardWriter, CheckFailed, ClaudeWriter, WriterRequest, read_object};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -153,6 +154,7 @@ pub struct RiskNotes {
     kept: BTreeMap<String, BTreeMap<String, RiskNote>>,
     asked: HashSet<(String, String)>,
     failed: HashSet<(String, String)>,
+    forgotten: Forgotten,
 }
 
 /// The hash of a command and its folder that keys a note, written in the file: FNV-1a, which no Rust release changes.
@@ -178,6 +180,7 @@ impl RiskNotes {
             kept,
             asked: HashSet::new(),
             failed: HashSet::new(),
+            forgotten: Forgotten::default(),
         })
     }
 
@@ -227,6 +230,15 @@ impl RiskNotes {
         let note = RiskNote { level, line, at };
         self.kept.entry(key.0).or_default().insert(key.1, note);
         studio_workbench::write_atomic(&self.path, &serde_json::to_vec(&self.kept)?)
+    }
+
+    /// `CardStore::forget` for the risk notes, and for what this run asked for: a forgotten session that is resumed asks anew.
+    pub fn forget(&mut self, ids: &BTreeSet<String>) -> io::Result<()> {
+        self.forgotten.add(ids);
+        forget_keys(&self.path, &mut self.kept, ids)?;
+        self.asked.retain(|(session, _)| !ids.contains(session));
+        self.failed.retain(|(session, _)| !ids.contains(session));
+        Ok(())
     }
 
     /// What each card of `session` shows of its note; a card nobody asked a note for has none.
@@ -302,12 +314,19 @@ pub fn judge(
     now: impl FnOnce() -> u64,
     mut log: impl FnMut(String),
 ) {
+    // A session forgotten while the judge runs gets no note.
+    let since = notes.lock().unwrap().forgotten.mark();
     let outcome = writer.risk(&ask.command, &ask.cwd);
     let at = now();
     if let Err(line) = &outcome {
         log(format!("no risk note on {}: {line}", ask.session));
     }
-    let kept = (notes.lock().unwrap()).keep(ask, outcome.map_err(String::from), at);
+    let mut notes = notes.lock().unwrap();
+    if notes.forgotten.since(&ask.session, since) {
+        return;
+    }
+    let kept = notes.keep(ask, outcome.map_err(String::from), at);
+    drop(notes);
     if let Err(e) = kept {
         log(format!("save the risk notes: {e}"));
     }

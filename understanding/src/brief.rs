@@ -2,6 +2,7 @@
 //! history (`studio_core::answered`), and Open, computed from what the core recorded. The Goal is the only
 //! slot a model writes (`write_goal`).
 
+use crate::Mark;
 use crate::{CardStore, CardWriter, LineKind};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -180,6 +181,7 @@ pub fn write_design(
     writer: &(impl CardWriter + ?Sized),
     owner: &str,
     turns: &[String],
+    since: Mark,
     mut log: impl FnMut(String),
 ) -> bool {
     let (sources, mut known): (_, BTreeSet<String>) = {
@@ -202,10 +204,12 @@ pub fn write_design(
             if dropped > 0 {
                 log(format!("{dropped} design lines of {owner} dropped"));
             }
-            let saved = store
-                .lock()
-                .unwrap()
-                .set_design(owner, lines, sources.len() as u32);
+            let mut store = store.lock().unwrap();
+            if store.forgot_since(owner, since) {
+                return false;
+            }
+            let saved = store.set_design(owner, lines, sources.len() as u32);
+            drop(store);
             match saved {
                 Ok(()) => true,
                 Err(e) => {

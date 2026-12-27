@@ -48,6 +48,8 @@ pub struct HistoryRow {
     pub hidden: bool,
     /// Whether an unhide puts it in History, not in the list.
     pub in_history: bool,
+    /// Only an ended session can be deleted for good, and a hidden one need not have ended.
+    pub ended: bool,
     /// It can't be opened: its file is damaged or a newer plotkeeper's, or memory has a later part of its session, which the log no
     /// longer joins to it.
     pub unreadable: bool,
@@ -111,11 +113,11 @@ impl Kept<'_> {
         }
     }
 
-    /// Whether `id` is its own id.
-    fn has_id(&self, id: &str) -> bool {
+    /// Its own id.
+    fn id(&self) -> &str {
         match self {
-            Kept::Memory(session) => session.agent.id == id,
-            Kept::Stored(summary, _) => summary.id() == id,
+            Kept::Memory(session) => &session.agent.id,
+            Kept::Stored(summary, _) => summary.id(),
         }
     }
 
@@ -133,6 +135,7 @@ impl Kept<'_> {
                 turns: session.turns.len(),
                 hidden,
                 in_history: session.has_ended() || session.off_list,
+                ended: session.has_ended(),
                 unreadable: false,
             },
             Kept::Stored(summary, unreadable) => HistoryRow {
@@ -146,6 +149,7 @@ impl Kept<'_> {
                 turns: summary.turns,
                 hidden,
                 in_history: summary.ended || summary.off_list,
+                ended: summary.ended,
                 unreadable: *unreadable,
             },
         }
@@ -166,8 +170,11 @@ impl HistoryCounts {
 }
 
 /// How many sessions each view of History holds, which the page is sent, and a mark that differs once any row does. A row can
-/// change with no count: a hidden session's name or state, a cleared one's last event, a file found damaged (#1531).
+/// change with no count: a hidden session's name or state, a cleared one's last event, a file found damaged (#1531). It also
+/// differs once an unfinished deletion does, so the page reads its notice again (#1542).
 pub fn history_mark(app: &App) -> (HistoryCounts, u64) {
+    let mut deletions = DefaultHasher::new();
+    crate::unfinished_deletions(app).hash(&mut deletions);
     let files = app.session_files();
     let studio = app.core();
     let marks = kept(&files, &studio).map(|session| {
@@ -176,7 +183,7 @@ pub fn history_mark(app: &App) -> (HistoryCounts, u64) {
         hasher.finish()
     });
     // Added up, as the rows come in no order.
-    let mark = marks.fold(0, u64::wrapping_add);
+    let mark = marks.fold(deletions.finish(), u64::wrapping_add);
     let counts = HistoryCounts::of(&files, &studio);
     drop(studio);
     drop(files);
@@ -235,10 +242,8 @@ pub fn session_history(
 pub fn history_row(app: &App, id: &str) -> Option<HistoryRow> {
     let files = app.session_files();
     let studio = app.core();
-    let own = (studio.in_memory(id).map(|s| s.agent.id.as_str()))
-        .or_else(|| files.find(id).map(session_files::Summary::id))
-        .unwrap_or(id);
-    let found = kept(&files, &studio).find(|session| session.has_id(own));
+    let own = files.named(&studio, id);
+    let found = kept(&files, &studio).find(|session| own.as_deref() == Some(session.id()));
     let row = found.map(|session| session.row());
     drop(studio);
     drop(files);
@@ -457,9 +462,11 @@ pub fn process_ends(
 
 /// Daniel marked session `id` unseen (danielrispler/Falinks#556), from the rail's menu.
 pub fn mark_unseen(app: &App, id: String) {
-    let marked = app.core().mark_unseen(&id);
-    if let Some((id, turns)) = marked {
+    // The core is held until the store has it, so a deletion for good comes before both or after.
+    let mut core = app.core();
+    if let Some((id, turns)) = core.mark_unseen(&id) {
         unsaved(app.cards().seen(&id, turns));
+        drop(core);
         app.list_changed();
     }
 }
@@ -467,9 +474,11 @@ pub fn mark_unseen(app: &App, id: String) {
 /// The page saw session `id` on an act of Daniel's (#1019, "The read point"): about 5 s on the story while he interacts with it, or an
 /// answer he sent. Only the selected session is seen; the list is sent again with its dot gone.
 pub fn see_session(app: &App, id: String) {
-    let seen = app.core().see_session(&id);
-    if let Some((id, turns)) = seen {
+    // Held as in `mark_unseen`.
+    let mut core = app.core();
+    if let Some((id, turns)) = core.see_session(&id) {
         unsaved(app.cards().seen(&id, turns));
+        drop(core);
         app.list_changed();
     }
 }

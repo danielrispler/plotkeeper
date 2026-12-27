@@ -352,7 +352,15 @@ fn uninstall_diffs(home: &Path) -> usize {
     // The sessions that left memory and the state. Opening their files writes nothing.
     let stored = SessionFiles::open(studio_hook::data_dir(home).join("sessions"));
     roots.extend(stored.summaries().flat_map(|s| s.roots.iter().cloned()));
-    for file in stored.unread() {
+    // The deleted sessions whose refs could not be deleted yet are in none of these.
+    let deleting = studio_server::folders_with_refs(&studio_hook::data_dir(home));
+    let (folders, unread) = deleting.unwrap_or_else(|e| {
+        println!("  failed: could not list the unfinished deletions: {e}");
+        failed += 1;
+        Default::default()
+    });
+    roots.extend(folders);
+    for file in stored.unread().into_iter().chain(unread) {
         println!(
             "  failed: could not read {}: a repository's saved diffs may be missed",
             file.display()

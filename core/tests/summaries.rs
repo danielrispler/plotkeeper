@@ -13,13 +13,13 @@ const CWD: &str = "/Users/danielrispler/work/Falinks";
 fn assistant(text: &str) -> String {
     let text = serde_json::to_string(text).unwrap();
     format!(
-        r#"{{"isSidechain":false,"type":"assistant","message":{{"role":"assistant","content":[{{"type":"text","text":{text}}}]}}}}"#
+        r#"{{"isSidechain":false,"type":"assistant","timestamp":"2026-11-04T09:00:02.000Z","message":{{"role":"assistant","content":[{{"type":"text","text":{text}}}]}}}}"#
     ) + "\n"
 }
 
 /// A transcript: Daniel's prompt, then `reply`.
 fn transcript(reply: &str) -> tempfile::NamedTempFile {
-    let prompt = r#"{"isSidechain":false,"type":"user","message":{"role":"user","content":"Explain the parser"}}"#;
+    let prompt = r#"{"isSidechain":false,"type":"user","timestamp":"2026-11-04T09:00:01.000Z","message":{"role":"user","content":"Explain the parser"}}"#;
     common::temp_file(&format!("{prompt}\n{}", assistant(reply)))
 }
 

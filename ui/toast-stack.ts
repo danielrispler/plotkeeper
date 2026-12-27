@@ -1,7 +1,7 @@
 import { element, pressable, text } from "./elements.js";
 
 // The toasts, in the region's order: all but Clear in its top-right corner, and Clear at its bottom-left.
-const TOASTS = ["toast", "note-toast", "copy-toast", "whats-new-toast", "edit-toast", "pr-toast", "error-toast", "reply-toast", "settings-toast", "server-toast", "writer-toast", "saved-diffs-toast", "clear-toast"] as const;
+const TOASTS = ["toast", "note-toast", "copy-toast", "whats-new-toast", "edit-toast", "pr-toast", "error-toast", "reply-toast", "settings-toast", "server-toast", "writer-toast", "deletion-toast", "saved-diffs-toast", "clear-toast"] as const;
 const said = new Map<string, string>();
 let returnTo: HTMLElement | null = null;
 
@@ -123,7 +123,7 @@ export function watchToastStack(hint: (node: HTMLElement, words: string) => void
   new MutationObserver(() => placeToasts(TOASTS.map((id) => element(id)))).observe(element("map-side"), { attributes: true, attributeFilter: ["hidden", "style"] });
 }
 
-type MessageToast = "reply-toast" | "settings-toast" | "server-toast" | "writer-toast";
+type MessageToast = "reply-toast" | "settings-toast" | "server-toast" | "writer-toast" | "deletion-toast";
 
 /** A main-page message. Keep its body and dismissal button in place across updates. */
 export function messageToast(id: MessageToast, words: string, options?: { dismiss?: () => void; content?: (body: HTMLElement) => void }) {
