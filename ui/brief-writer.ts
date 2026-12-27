@@ -33,7 +33,11 @@ export function namedProviders(): BriefWriterRow["kind"][] {
 /** Runs `run` each time who writes changed. */
 export const onBriefWriters = (run: () => void) => void hear.push(run);
 
-async function refresh() {
+/**
+ * Reads again who gets the code. A refused yes calls it too: installing or removing a program changes who checks the map's text with no
+ * change of the settings, and the next press must name who it is by then.
+ */
+export async function refresh() {
   const mine = ++asked;
   try {
     const now = await invoke("brief_writers");

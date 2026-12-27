@@ -9,7 +9,7 @@
 // `summaries.base_url` (none: OpenAI's own), and an optional key, kept in the same store, as a local Ollama needs none.
 
 import { confirmed, drawWithStatus, failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
-import { briefWriters, briefWriterSection, namedProviders, onBriefWriters } from "./brief-writer.js";
+import { briefWriters, briefWriterSection, namedProviders, onBriefWriters, refresh as readBriefWriters } from "./brief-writer.js";
 import { newTabLink, type SwitchboardHooks, switchboardSection } from "./switchboard.js";
 import type { Settings } from "./settings.js";
 import type { Plan, Writers, WriterKind, WriterTest } from "./types.js";
@@ -511,7 +511,7 @@ const briefWriterNode = () => (briefNode ??= briefWriterSection());
 // The Switchboard section, built once like the writer's, so its select keeps following the settings.
 let switchboardNode: HTMLElement | null = null;
 function switchboard(hooks: Hooks): HTMLElement {
-  switchboardNode ??= switchboardSection({ ...hooks, who: briefWriters, onWho: onBriefWriters, named: namedProviders });
+  switchboardNode ??= switchboardSection({ ...hooks, who: briefWriters, onWho: onBriefWriters, named: namedProviders, refresh: readBriefWriters });
   followClaude();
   return switchboardNode;
 }

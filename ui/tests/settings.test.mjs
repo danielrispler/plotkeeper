@@ -223,7 +223,7 @@ const within = (node, tag) => descend(node).filter((n) => n.tag === tag);
 test("the Switchboard section's select shows the saved editor and saves a pick through set_open_files_in", async () => {
   calls.length = 0;
   const saved = [];
-  const section = switchboardSection({ who: () => null, onWho() {}, named: () => [], openFilesIn: () => "cursor", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
+  const section = switchboardSection({ who: () => null, onWho() {}, named: () => [], refresh: async () => {}, openFilesIn: () => "cursor", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: "TEXT", keymap: null }), saved: (text) => saved.push(text) });
   const [pick] = within(section, "select");
   assert.equal(pick.value, "cursor");
   assert.deepEqual(within(pick, "option").map((o) => o.textContent), ["Automatic", "Zed", "Cursor", "VS Code", "JetBrains IDE"]);
@@ -240,7 +240,7 @@ test("the status-line snippet is shown; its Copy copies it and says Copied or Co
   const written = [];
   const writeText = (words) => (refuse ? Promise.reject(new Error("denied")) : Promise.resolve(void written.push(words)));
   Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText } }, configurable: true });
-  const section = switchboardSection({ who: () => null, onWho() {}, named: () => [], openFilesIn: () => "auto", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: null, keymap: null }), saved: () => {} });
+  const section = switchboardSection({ who: () => null, onWho() {}, named: () => [], refresh: async () => {}, openFilesIn: () => "auto", answer: () => null, onMap() {}, reload: async () => {}, texts: () => ({ settings: null, keymap: null }), saved: () => {} });
   const snippet = '"statusLine": { "type": "command", "command": "plotkeeper statusline" }';
   assert.ok(descend(section).some((n) => n.textContent === snippet), "the snippet is on show");
   assert.match(section.textContent, /Claude Code only\. It replaces a status line you already have; to keep yours, call both from one script\./);
@@ -272,13 +272,20 @@ test("the status-line snippet is shown; its Copy copies it and says Copied or Co
 });
 
 // The automatic-explanations switch over a map state the test moves: the project shown and its answer, `redraw` as each draw of the map.
+// `now`: who the server says gets the code, which the page reads at `refresh`.
 function autoSwitch(shown, writers = writtenBy("claude", undefined, "claude")) {
   const draws = [];
-  const map = { shown, reloads: 0, saved: [] };
+  const hear = [];
+  const map = { shown, now: writers, reloads: 0, saved: [] };
   const section = switchboardSection({
     who: () => writers,
-    onWho() {},
-    named: () => ["codex", "claude"],
+    onWho: (run) => hear.push(run),
+    named: () => [...new Set([writers.by.kind, ...(writers.reviewer ? [writers.reviewer.kind] : [])])],
+    refresh: () => {
+      writers = map.now;
+      for (const run of hear) run();
+      return Promise.resolve();
+    },
     openFilesIn: () => "auto",
     answer: () => map.shown,
     onMap: (run) => draws.push(run),
@@ -353,7 +360,7 @@ test("a press saves the shown project's own answer, holds it through a project c
   calls.length = 0;
   let finish;
   save = () => new Promise((done) => (finish = done));
-  const map = autoSwitch(shownAs("app", "ask"));
+  const map = autoSwitch(shownAs("app", "ask"), writtenBy("codex", undefined, "claude"));
   map.press(true);
   assert.deepEqual(calls, [["set_pr_briefs_auto", { project: "/w/app", on: true, named: ["codex", "claude"], expected: "TEXT" }]]);
   // A second press while saving does nothing.
@@ -396,4 +403,16 @@ test("a failed save puts the switch back and says why, naming its project, until
   map.redraw(shownAs("app", "ask"));
   assert.match(map.says(), /disk full/, "a redraw of the same map keeps the reason");
   assert.equal(calls.length, 2);
+  // Refused as Claude Code, which checked the map's text, is gone: the words and the next press name who gets the code now.
+  const who = autoSwitch(shownAs("app", "ask"), writtenBy("codex", undefined, "claude"));
+  const help = () => within(who.section, "p").find((n) => n.id === "pr-briefs-auto-help").textContent;
+  assert.match(help(), /Claude Code also gets/);
+  who.now = writtenBy("codex", ["codex"]);
+  who.press(true);
+  fail(new Error("it named Codex and Claude Code, and now Codex would get the code"));
+  await soon();
+  assert.doesNotMatch(help(), /Claude Code/);
+  assert.match(who.says(), /Not saved for app: it named Codex and Claude Code/);
+  who.press(true);
+  assert.deepEqual(calls.slice(-2).map(([, args]) => args.named), [["codex", "claude"], ["codex"]]);
 });
