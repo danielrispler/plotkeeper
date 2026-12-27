@@ -3483,7 +3483,7 @@ fn a_personal_map_beside_a_teams_changes_no_answer_about_a_pr() {
 
     // The team's map in the checkout alone, added and not committed: an open PR's brief and its code.
     let repo = Repo::uncommitted();
-    repo.git(&["add", "system-map.json"]);
+    repo.git(&["add", "-f", "system-map.json"]);
     let asked = || {
         let meta = PrMeta {
             number: 7,
