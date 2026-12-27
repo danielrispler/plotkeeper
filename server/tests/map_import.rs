@@ -862,7 +862,14 @@ fn triggers_that_meet_take_a_map_in_once_and_a_write_that_meets_them_is_not_lost
     let linked = b.linked();
     let mut last = named("Mine");
     write(&b.place(), &last);
-    for round in 0..24 {
+    // The first turn's end after a read lists the checkout's files, and tells the page once.
+    b.state();
+    let before = b.told();
+    b.turn_ends_in(b.root());
+    b.hears(before, 1);
+    // In every other round the agent writes again while the first text is taken in. Those come last: a turn's end has a thread of its own,
+    // and can tell the page of the text that does not pass once the round is over.
+    for round in (0..24).step_by(2).chain((1..24).step_by(2)) {
         let row = format!("round {round}");
         b.start(true).unwrap();
         let (map, later) = (
@@ -872,7 +879,6 @@ fn triggers_that_meet_take_a_map_in_once_and_a_write_that_meets_them_is_not_lost
         let wrong = later.replace("app/", "gone/");
         b.agent_writes(&map);
         let before = b.told();
-        // In every other round the agent writes again while the first text is taken in.
         let writes = round % 2 == 1;
         let start = std::sync::Barrier::new(5);
         std::thread::scope(|threads| {
