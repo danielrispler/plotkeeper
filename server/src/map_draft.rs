@@ -728,12 +728,6 @@ impl MapDrafts {
         })
     }
 
-    pub fn track_map(&self, project: &str) -> Result<(), String> {
-        let main = studio_workbench::main_checkout(Path::new(project))?;
-        let _checkout = crate::map_edits::lock();
-        crate::personal_map::track(Path::new(&main))
-    }
-
     pub fn setup_agents(
         &self,
         project: &str,

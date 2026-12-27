@@ -313,11 +313,15 @@ test("a part with no fog is one row: Caught up, the staleness words only when it
 test("an Interface-only part's caught-up row keeps its one line", () => {
   explanations(false);
   const v = view({ fogged: false });
-  for (const [personal, words] of [
-    [false, "Shows only when its laws, links or flows change"],
-    [true, "Doesn't show changes on a map kept on this machine."],
+  const none = "Doesn't show changes while you have a Personal map.";
+  for (const [personal, other_map, words] of [
+    [false, null, "Shows only when its laws, links or flows change"],
+    [true, null, none],
+    [true, "team", none],
+    // A team's map beside a Personal one gets thin mist only (#1747).
+    [false, "mine", none],
   ]) {
-    const { card } = cardOf({ ...v, state: { ...v.state, personal: personal === true, user: { ...v.state.user, tiers: { store: "interface" } } } });
+    const { card } = cardOf({ ...v, state: { ...v.state, personal: personal === true, other_map, user: { ...v.state.user, tiers: { store: "interface" } } } });
     assert.equal(classed(card, "catch-up-caught")[0].textContent, "Caught up");
     assert.equal(classed(card, "catch-up-line")[0].text, words);
   }

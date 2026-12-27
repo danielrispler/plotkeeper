@@ -15,7 +15,7 @@ import { availability, closeButton, element, held, hint, isUnavailable, keyed, m
 import { UNREACHABLE } from "./transport.js";
 import { buildTime, counted, frameSize, insideSpots, ignoredFolders, type MapDoc, openAt, own, parseMap, placement, type Point, plateSize, rimPoint, rolledLines, scanPrompt, organicLayout, unrecognisedLine, points, put, zoneOf } from "./map-model.js";
 import { firstSurface, type MapSurface } from "./map-surface.js";
-import { copyButton } from "./copy-button.js";
+import { agentPrompt } from "./map-waits.js";
 import { buildUsage, LARGE_ABOVE, withHover } from "./run-cost.js";
 import type { MapDraft, MapScan, MapState, MapWeek, Placement, ScanEdit } from "./types.js";
 
@@ -411,25 +411,19 @@ export function draftBlock(
     const usage = text("p", line, "run-cost map-scan-time");
     usage.dataset.key = "scan usage";
     if (warning) usage.append(text("span", " " + warning, "map-scan-share"));
-    block.append(withHover(usage, share));
+    const alone = text("p", "Saved for you alone, outside your project's files.", "map-scan-why");
+    alone.dataset.key = "scan alone";
+    block.append(withHover(usage, share), alone);
   } else block.append(text("p", why, "map-scan-why"));
   return block;
 }
 
-// The copy-prompt for another agent: the skeleton, where to write the map and the check to pass. The copy reads the prompt as drawn, so a
-// panel kept across an edit copies the edited skeleton.
-function promptBlock(skeleton: string): HTMLElement {
+// The copy-prompt for another agent: the skeleton, where to write the map and the check to pass. A panel kept across an edit copies the
+// edited skeleton.
+function promptBlock(state: MapState, skeleton: string): HTMLElement {
   const block = text("div", "", "map-scan-prompt");
   block.dataset.key = "scan prompt";
-  const prompt = scanPrompt(skeleton);
-  const row = text("div", "", "map-draft-row");
-  const pre = text("pre", prompt, "map-draft");
-  // The prompt is for an agent, with the skeleton's JSON in it: a page translator leaves it as it is.
-  pre.setAttribute("translate", "no");
-  const copy = copyButton("Copy the prompt", "Copy this prompt, to paste into your own agent in the project", () => row.querySelector("pre")?.textContent ?? prompt);
-  copy.dataset.key = "scan copy";
-  row.append(pre, copy);
-  block.append(text("p", "Paste into your agent in the project:", "empty"), row);
+  block.append(text("p", "Paste into your agent in the project:", "empty"), agentPrompt(state.project, scanPrompt(skeleton, state.main), false));
   return block;
 }
 
@@ -646,7 +640,7 @@ function overCanvas(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs, op
     ...(box ? [box] : []),
     status,
     drawer(drawerId(state, "adjust"), "Adjust parts", adjustBody(doc, scan, acts, open), "map-scan-adjust"),
-    drawer(drawerId(state, "own"), "Use your own agent", [promptBlock(scan.map)], "map-scan-own-agent"),
+    drawer(drawerId(state, "own"), "Use your own agent", [promptBlock(state, scan.map)], "map-scan-own-agent"),
   ];
 }
 

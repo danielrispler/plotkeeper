@@ -67,6 +67,8 @@ pub struct PendingPr {
 #[derive(Debug, PartialEq, Serialize)]
 pub struct MapState {
     pub project: String,
+    /// The repository's main checkout, which a prompt for the user's own agent names; empty in no git repository.
+    pub main: String,
     pub status: Status,
     /// The text of `system-map.json` as read from `from`; the window parses it.
     pub source: Option<String>,
@@ -874,6 +876,7 @@ fn read_from(
     use crate::personal_map::Which;
     let mut state = MapState {
         project: repo.display().to_string(),
+        main: String::new(),
         status: Status::None,
         source: None,
         from: None,
@@ -921,6 +924,7 @@ fn read_from(
         state.note = Some("not a git repository: no map".into());
         return state;
     };
+    state.main.clone_from(&main);
     // The default branch's ref and commit stay known whichever source the map comes from: micro-worlds build at that commit.
     let committed = match default() {
         Some(branch) => {

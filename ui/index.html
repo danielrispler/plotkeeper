@@ -180,6 +180,9 @@
         <!-- Why? of a check of what landed that failed (#1685), in the server's words; `map-week.ts` fills it. -->
         <section id="map-check-why" class="menu map-check-why" popover aria-label="Why what landed could not be checked"></section>
         <div id="map-banner" class="map-banner"><span class="banner-text" role="status" aria-atomic="true"></span><span class="banner-actions"></span></div>
+        <!-- Whose map this is and what waits for an answer (#1752), one bar at a time, and the status that says its line; `map-waits.ts` fills them. -->
+        <div id="map-waits" class="map-pending" hidden></div>
+        <p id="map-waits-status" class="visually-hidden" role="status"></p>
         <!-- The ways forward of a map whose draft PR closed unmerged, "Map not in the repo" (#765): `map.ts` fills it. -->
         <div id="map-pending" class="map-pending" hidden></div>
         <!-- The edits kept over a default-branch map (#1103): "N edits not in the repo", with Open a PR, Write to checkout and Discard; `map-edits.ts` fills it. -->

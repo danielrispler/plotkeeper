@@ -466,7 +466,7 @@ async function startBuild() {
 const placeOf = () => join(checkout, ".git/plotkeeper/system-map.json");
 
 async function personal() {
-  await visibleText("#map-commit, #map-ref", "Kept on this machine");
+  await visibleText("#map-commit, #map-ref", "Only you see this map");
   await until("the live map canvas", () => page(() => !!document.querySelector("#map-body > .map-canvas .plate")));
   assert(existsSync(placeOf()), "The Git folder has no saved map");
   assert(!existsSync(join(checkout, "system-map.json")), "The save left a map in the project's files");

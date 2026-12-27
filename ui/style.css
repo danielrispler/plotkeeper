@@ -1035,9 +1035,10 @@ h1 { margin: 0 0 var(--sp-4); }
 .toast.edit { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-3) var(--sp-4) var(--sp-5); }
 .toast.edit > .btn.quiet.small { margin: 0; }
 .map-pending-line { margin: 0; text-wrap: pretty; }
+#map-waits { overflow-wrap: anywhere; }
 .map-pending-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); }
 #map-more:has(+ :popover-open) { background: var(--raised); }
-#map-more, #map-actions .btn, .share-dialog .btn, .hist .btn, .map-scan-box .btn, .map-explain .btn, .map-legend-button { touch-action: manipulation; }
+#map-more, #map-waits .btn, #map-actions .btn, .share-dialog .btn, .hist .btn, .map-scan-box .btn, .map-explain .btn, .map-legend-button { touch-action: manipulation; }
 #map-actions { min-inline-size: 0; width: max-content; max-width: min(var(--popover), calc(100vw - 2 * var(--sp-5))); }
 #map-ignored { margin: var(--sp-2); color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
 .map-problems { flex-basis: 100%; min-width: 0; font-size: var(--size-small); color: var(--muted); }

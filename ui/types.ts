@@ -620,6 +620,8 @@ export type MapState = {
   // The user's own map, which Git never sees: in the repository's Git folder, or kept out by plotkeeper’s marked rule in the common
   // Git exclude file.
   personal: boolean;
+  // The repository's main checkout, which a prompt for the user's own agent names; empty in no git repository.
+  main: string;
   // The map that is there and not shown, which `map_show` shows.
   other_map: "team" | "mine" | null;
   // A Personal map that an earlier version kept at the root has moved into the Git folder, until `map_moved_seen`.
@@ -1394,7 +1396,6 @@ export interface Commands {
   // Makes the folder the user's own agent writes its map in, for an `update` with a copy of the Personal map; the press on Copy calls it.
   // What an agent wrote there stays (`MapState.import`).
   map_import_start: { args: Project & { update: boolean }; reply: void };
-  map_track: { args: Project; reply: void };
   map_start_over: { args: Project & { source: string }; reply: void };
   map_restore: { args: Project; reply: { state: "saved"; exclude_failed: boolean } };
   // Refused on a Personal map, which changes no file of the project.

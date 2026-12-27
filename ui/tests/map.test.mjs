@@ -295,14 +295,15 @@ test("the plate's size here is the stylesheet's, so rim points land on the drawn
   assert.match(tokens, /--mist: #c4ccd6/);
 });
 
-test("Draft a map's prompt names the map file and the command that checks it", () => {
-  assert.match(draftPrompt, /system-map\.json/);
-  assert.ok(draftPrompt.includes("run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes."));
-  assert.ok(draftPrompt.includes("If neither can run in your sandbox, say so and ask the user to run it."));
-  assert.match(draftPrompt, /purpose/);
-  assert.doesNotMatch(draftPrompt, /\blaws?\b/i);
-  assert.match(draftPrompt, /holds/);
-  assert.match(draftPrompt, /Add the extractors its `note:` lines suggest to `extractors`\./);
+test("Draft a map's prompt names the map file in the main checkout and the command that checks it", () => {
+  const prompt = draftPrompt("/w/main");
+  assert.ok(prompt.includes("`.plotkeeper/system-map.json` in this repository's main checkout, `/w/main`."), prompt);
+  assert.ok(prompt.includes("run `plotkeeper map check --map .plotkeeper/system-map.json`, or `npx -y --fetch-retries=0 plotkeeper map check --map .plotkeeper/system-map.json` if plotkeeper is not installed, and fix what it reports until it passes."));
+  assert.ok(prompt.includes("If neither can run in your sandbox, say so and ask the user to run it."));
+  assert.match(prompt, /purpose/);
+  assert.doesNotMatch(prompt, /\blaws?\b/i);
+  assert.match(prompt, /holds/);
+  assert.match(prompt, /Add the extractors its `note:` lines suggest to `extractors`\./);
 });
 
 test("a part's sheet gives its purpose, then each held item with its key files, and its plate's hover text the purpose", () => {
@@ -730,10 +731,10 @@ test("the copy-prompt carries the skeleton, asks for zone text when zoned withou
   ];
   for (const [name, file, asks] of cases) {
     const skeleton = JSON.stringify(file);
-    const prompt = scanPrompt(skeleton);
+    const prompt = scanPrompt(skeleton, "/w/main");
     assert.ok(prompt.includes(JSON.stringify(JSON.parse(skeleton), null, 2)), name);
-    assert.match(prompt, /system-map\.json at the root of this repository's main checkout/, name);
-    assert.ok(prompt.includes("run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes."), name);
+    assert.ok(prompt.includes("`.plotkeeper/system-map.json` in this repository's main checkout, `/w/main`."), `${name}: ${prompt}`);
+    assert.ok(prompt.includes("run `plotkeeper map check --map .plotkeeper/system-map.json`, or `npx -y --fetch-retries=0 plotkeeper map check --map .plotkeeper/system-map.json` if plotkeeper is not installed, and fix what it reports until it passes."), name);
     assert.ok(prompt.includes("If neither can run in your sandbox, say so and ask the user to run it."), name);
     assert.equal(zoneAsk.test(prompt), asks, `${name}: ${prompt}`);
     assert.doesNotMatch(prompt.split("\n\n")[0], /\blaws?\b/i, name);
