@@ -1023,21 +1023,6 @@ fn fog_and_history_read_the_default_branch_while_edits_are_pending() {
 /// `origin`'s address as GitHub spells it, which git reads as the local `origin` (`url.<origin>.insteadOf`).
 const GITHUB: &str = "https://github.com/someone/app.git";
 
-/// The folder `path` as a `file://` address, which git reads as a local repository on every platform. A bare Windows path will not do:
-/// `canonicalize` gives `\\?\C:\...`, which git reads as `host:path` with the host `\\?\C` ("hostname contains invalid characters").
-fn file_url(path: &Path) -> String {
-    let text = path.display().to_string();
-    let text = text
-        .strip_prefix(r"\\?\")
-        .unwrap_or(&text)
-        .replace('\\', "/");
-    if text.starts_with('/') {
-        format!("file://{text}")
-    } else {
-        format!("file:///{text}")
-    }
-}
-
 /// A recorded `gh` that answers every call with `stdout`; no test reaches GitHub.
 fn gh(dir: &Path, stdout: &str) -> PathBuf {
     let behaviour = studio_test_support::Behaviour {
@@ -1075,7 +1060,10 @@ fn pr_bench() -> PrBench {
         &main,
         &[
             "config",
-            &format!("url.{}.insteadOf", file_url(&found.origin)),
+            &format!(
+                "url.{}.insteadOf",
+                studio_test_support::file_url(&found.origin)
+            ),
             GITHUB,
         ],
     );
@@ -1131,7 +1119,12 @@ fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merg
     // With `origin` off GitHub it is refused, with a reason that names the bar's own way out.
     git(
         &bench.main,
-        &["remote", "set-url", "origin", &file_url(&origin)],
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            &studio_test_support::file_url(&origin),
+        ],
     );
     let refused = open_pr().unwrap_err();
     assert!(

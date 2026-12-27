@@ -67,7 +67,8 @@ fn bench() -> Bench {
     git(&o.main, &["push", "-q", "origin", "trunk"]);
     git(&o.main, &["config", "user.name", "Studio"]);
     git(&o.main, &["config", "user.email", "studio@example.com"]);
-    let reached = format!("url.{}.insteadOf", o.origin.display());
+    let origin = studio_test_support::file_url(&o.origin);
+    let reached = format!("url.{origin}.insteadOf");
     git(&o.main, &["config", &reached, GITHUB]);
     git(&o.main, &["remote", "set-url", "origin", GITHUB]);
     let data = studio_hook::data_dir(&std::env::home_dir().unwrap());
