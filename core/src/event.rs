@@ -73,6 +73,9 @@ pub(crate) enum Happened {
     Late,
     /// The subagent that sent the line ended.
     SubagentEnd,
+    /// The subagent that sent the line is a conversation of its own, and names only the session at the top of those that
+    /// started it: agy's (#1786).
+    WorksForSession,
     /// The model the session runs at, as the agent last said.
     Model(String),
     /// How full the session's context is, in tokens, where its agent's hooks say (OpenCode's, #719);

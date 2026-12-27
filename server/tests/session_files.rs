@@ -106,6 +106,17 @@ fn kept(id: &str, index: usize, prompt: &str) -> String {
     format!("{line}\n")
 }
 
+/// `agy` of session `a`, with a line of its worker `w1`, a conversation of its own (#1786), just before its prompt: the first
+/// time that conversation starts alone, and later it brings its session back.
+fn agy_with_worker(at: u64) -> Vec<Value> {
+    let mut lines = agy("a", "p1", at / DAY, at);
+    let mut worker = agy("w1", "look", 1, at + 1_500).swap_remove(2);
+    worker["rootConversationId"] = "a".into();
+    let place = if at == MIDNIGHT { 2 } else { 0 };
+    lines.insert(place, worker);
+    lines
+}
+
 /// How a session gets old, is resumed and gets old again.
 struct Life {
     name: &'static str,
@@ -177,6 +188,14 @@ fn lives() -> Vec<Life> {
             first: agy("a", "p1", 1, MIDNIGHT),
             then: agy("a", "p1", 4, back),
             turns: &["p1", "worker  returned"],
+        },
+        Life {
+            name: "as agy's, by a worker's line",
+            id: "a",
+            later_id: "w1",
+            first: agy_with_worker(MIDNIGHT),
+            then: agy_with_worker(back),
+            turns: &["p1", "worker w1 returned"],
         },
     ]
 }
@@ -251,7 +270,7 @@ fn a_session_stored_resumed_and_stored_again_is_the_one_never_stored() {
             drop(app);
             assert_eq!(
                 files,
-                life.name != "as agy's",
+                !life.name.starts_with("as agy's"),
                 "{name}: its first turn's files"
             );
             let (back, never) = (running.session(life.id), never.session(life.id));
@@ -1113,6 +1132,7 @@ fn the_first_start_moves_every_old_session_of_an_older_state() {
         ("state-v19-3", "2026-12-26.jsonl", 1_450),
         ("state-v19-4", "2026-12-26.jsonl", 578),
         ("state-v19-5", "2026-12-26.jsonl", 895),
+        ("state-v19-6", "2026-12-26.jsonl", 3_784),
     ] {
         let state = std::fs::read(samples.join(sample).join("studio-state.json")).unwrap();
         let mut whole = studio_core::Studio::default();
@@ -1212,6 +1232,30 @@ fn the_frozen_session_files_of_version_1_load() {
     }
     let turns = studio.session("agy").unwrap().turns.iter();
     assert_eq!(turns.map(|t| t.wake_up).collect::<Vec<_>>(), [false, true]);
+}
+
+/// The frozen file of version 1 as written once an agy session has its workers, each a conversation of its own (#1786).
+// @law: old-stored-files-load
+#[test]
+fn the_frozen_session_file_of_an_agy_session_with_a_worker_loads() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../understanding/tests/fixtures/stored/session-v1-2/agy-worker.session");
+    let folder = Folder::new();
+    std::fs::create_dir(folder.path("sessions")).unwrap();
+    std::fs::copy(sample, folder.path("sessions/sess-10.session")).unwrap();
+    let files = studio_server::SessionFiles::open(folder.path("sessions"));
+    let mut studio = studio_core::Studio::default();
+    studio.come_back(files.load("worker-10").expect("by its worker's id"));
+
+    // The worker's own state came with it: the start of a call that ended, landing late, opens no step.
+    let mut late = agy("worker-10", "Review it.", 1, 1_796_300_000_000).swap_remove(2);
+    late["rootConversationId"] = "sess-10".into();
+    studio.replay(&late.to_string());
+    let session = studio.session("sess-10").unwrap();
+    let agents: Vec<_> = (session.agents.iter())
+        .map(|a| (a.name.as_str(), a.ended_at.is_some()))
+        .collect();
+    assert_eq!(agents, [("Reviewer", true)]);
 }
 
 /// `lines` as those of a session whose agent runs: this process.

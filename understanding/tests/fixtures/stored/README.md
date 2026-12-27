@@ -164,12 +164,21 @@ none of the three, read with none. `understanding/tests/stored_fixtures.rs` load
 (`not_kept`, left out when false): one Claude Code session whose turn changed such a file, a binary one and an ordinary one. `FORMAT`
 stayed 19: a file's row written before (in `full/`'s summary) reads with false. `understanding/tests/stored_fixtures.rs` loads it.
 
+`state-v19-6/` holds `studio-state.json`, the saved state at format 19 as written once an agy conversation keeps the one it works for
+(`root`, left out when it has none, #1786): one agy session with a worker, whose id names its session in `rows`, and a worker whose root
+was not seen yet, a session of its own. `FORMAT` stayed 19: the older samples' agy sessions, with no `root`, work for none.
+`understanding/tests/stored_fixtures.rs` loads it.
+
 `pr-brief-v14/` holds a stored PR brief and a stored part catch-up as written once each keeps what the secret check removed from its
 requests (`removed`, left out when empty). `understanding/tests/pr_brief.rs` loads both; the older samples read with none.
 
 `session-v1/` holds two files of `sessions/` at version 1, each a session that left memory (#1529): `sample.session`, a Claude Code
 session of two turns with a `/clear` between them, a worker, an answered question, a name of its own and the first turn's file list; and
 `agy.session`, an agy session with the conversation state its adapter keeps. `server/tests/session_files.rs` loads them.
+
+`session-v1-2/` holds one file of `sessions/`, also at version 1, `agy-worker.session`: an agy session as written once it keeps its
+workers' conversations beside its own (`worker_conversations`, left out when it has none, #1786). `session-v1/`, without the field, reads
+with none. `server/tests/session_files.rs` loads it.
 
 `state-v19-4/` holds `studio-state.json`, the saved state at format 19 as written once a session keeps that its first event was a resume
 or a fork (`resumed`, #1537): one Claude Code session resumed a minute before its first prompt. `FORMAT` stayed 19: the older samples,

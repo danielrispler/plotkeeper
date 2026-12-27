@@ -57,7 +57,7 @@ fn the_recorded_run_replays_to_its_turns_steps_and_a_subagent_of_its_own() {
     assert_eq!(session.turns.len(), 4);
     assert_eq!(session.model.as_deref(), Some("gemini-3.8-flash-high"));
     assert_eq!(session.state, State::YourTurn);
-    // agy's payloads name no parent, so its subagent's conversation is a session of its own.
+    // The run is of an agy below 1.5.22, whose payloads name no root: its subagent is a session of its own.
     assert!(session.agents.is_empty());
     let child = studio.session(CHILD).expect("the subagent's own row");
     assert_eq!(child.prompts.len(), 1);
@@ -810,4 +810,625 @@ fn an_agy_turn_that_ended_on_an_error_says_the_agents_reason() {
         assert_eq!(session.turns[0].error.as_deref(), error, "{case}");
         assert_eq!(session.state, State::YourTurn, "{case}");
     }
+}
+
+/// Hook line `event` of `session`, started from conversation `root`, as agy 1.5.22 and later send it: every line names
+/// the root, which for a session of its own is itself.
+fn rooted(root: &str, session: &str, event: &str, at: u64, fields: Value) -> String {
+    let fields = common::with(fields, json!({ "rootConversationId": root })).to_string();
+    line(session, event, at, serde_json::from_str(&fields).unwrap())
+}
+
+/// The start of a turn of `session`, asked `prompt`.
+fn turn_start(root: &str, session: &str, at: u64, prompt: &str) -> String {
+    let fields = json!({ "invocationNum": 0, "initialNumSteps": 1, "lastUserInput": prompt });
+    rooted(root, session, "PreInvocation", at, fields)
+}
+
+/// Call `step` of `session`: tool `name` with `args`, at its `PreToolUse` or `PostToolUse`.
+fn call(
+    root: &str,
+    session: &str,
+    event: &str,
+    at: u64,
+    step: u64,
+    name: &str,
+    args: Value,
+) -> String {
+    let fields = json!({ "stepIdx": step, "toolCall": { "name": name, "args": args } });
+    rooted(root, session, event, at, fields)
+}
+
+/// The start and the end of the call by which `session` starts worker `child`, whose `result` names it as agy's does.
+fn spawn(root: &str, session: &str, child: &str, at: u64, step: u64, role: &str) -> [String; 2] {
+    let args = json!({ "Prompt": format!("{role}, please.\nAll of it."), "Role": role, "TypeName": "self" });
+    let result = format!(
+        "Created the following subagent:\n{{\n  \"conversationId\":  \"{child}\",\n  \"workspaceUris\":  []\n}}\nThe \
+         subagent will send you a message when it has completed its task {{or requires guidance}}."
+    );
+    let end = json!({ "stepIdx": step, "error": "", "result": result,
+        "toolCall": { "name": "invoke_subagent", "args": args } });
+    [
+        call(
+            root,
+            session,
+            "PreToolUse",
+            at,
+            step,
+            "invoke_subagent",
+            args,
+        ),
+        rooted(root, session, "PostToolUse", at + 1, end),
+    ]
+}
+
+fn list(args: &str) -> Value {
+    json!({ "CommandLine": args })
+}
+
+/// A root with two workers, in the order a real run's lines came (agy 1.5.22 and later): each worker's first line lands
+/// between its spawn's start and end, or just after it, the root's turn ends while they work, and each one's report wakes it.
+/// The workers' steps have the numbers of the root's and of each other's.
+pub(crate) fn root_with_two_workers() -> Vec<String> {
+    let stop = |session: &str, at: u64, idle: bool| {
+        let fields = json!({ "fullyIdle": idle, "terminationReason": "NO_TOOL_CALL" });
+        rooted("root", session, "Stop", at, fields)
+    };
+    let [a_starts, a_started] = spawn("root", "root", "worker-a", 20, 2, "Standards Reviewer");
+    let [b_starts, b_started] = spawn("root", "root", "worker-b", 22, 3, "Spec Reviewer");
+    vec![
+        rooted("root", "root", "SessionStart", 1, json!({})),
+        turn_start("root", "root", 10, "review it"),
+        a_starts,
+        a_started,
+        rooted(
+            "root",
+            "worker-a",
+            "SessionStart",
+            21,
+            json!({ "modelName": "small" }),
+        ),
+        b_starts,
+        rooted("root", "worker-b", "SessionStart", 22, json!({})),
+        b_started,
+        turn_start("root", "worker-a", 24, "Standards Reviewer, please."),
+        turn_start("root", "worker-b", 25, "Spec Reviewer, please."),
+        call(
+            "root",
+            "root",
+            "PreToolUse",
+            26,
+            4,
+            "run_command",
+            list("sleep 9"),
+        ),
+        call(
+            "root",
+            "worker-a",
+            "PreToolUse",
+            27,
+            4,
+            "run_command",
+            list("cat a.txt"),
+        ),
+        call(
+            "root",
+            "worker-a",
+            "PostToolUse",
+            28,
+            4,
+            "run_command",
+            list("cat a.txt"),
+        ),
+        call(
+            "root",
+            "worker-b",
+            "PreToolUse",
+            29,
+            4,
+            "run_command",
+            list("cat b.txt"),
+        ),
+        stop("worker-a", 40, true),
+    ]
+}
+
+/// Since 1.5.22 every payload names its root conversation (#1786): one with another root than itself is the root's
+/// subagent, with a name, steps and an end of its own, and no row beside it. What it does moves nothing of its session's.
+#[test]
+fn an_agy_root_with_two_workers_is_one_session_with_two_subagents() {
+    use studio_core::{Parent, Status};
+    let mut lines = root_with_two_workers();
+    let studio = Studio::replayed(&lines);
+    assert_eq!(studio.sessions().len(), 1);
+    let root = studio.session("root").unwrap();
+    let agents: Vec<_> = (root.agents.iter())
+        .map(|a| {
+            let step = a
+                .agent
+                .last_step
+                .as_ref()
+                .and_then(|s| s.command.as_deref());
+            (
+                a.agent.id.as_str(),
+                a.name.as_str(),
+                &a.parent,
+                step,
+                a.ended_at,
+            )
+        })
+        .collect();
+    assert_eq!(
+        agents,
+        [
+            (
+                "worker-a",
+                "Standards Reviewer",
+                &Parent::Session,
+                Some("cat a.txt"),
+                Some(40)
+            ),
+            (
+                "worker-b",
+                "Spec Reviewer",
+                &Parent::Session,
+                Some("cat b.txt"),
+                None
+            ),
+        ]
+    );
+    assert_eq!(root.agents[0].status, Status::Completed);
+    assert_eq!(root.agents[1].status, Status::Running);
+    assert_eq!(
+        root.agents[0].prompt,
+        "Standards Reviewer, please.\nAll of it."
+    );
+    assert_eq!(root.turns.len(), 1);
+    assert_eq!(root.prompts.len(), 1);
+    assert_eq!(root.model.as_deref(), Some("m"));
+    let step = root.agent.last_step.as_ref().unwrap();
+    assert_eq!(step.command.as_deref(), Some("sleep 9"));
+    assert_eq!(
+        root.agent.step_span.unwrap().end,
+        None,
+        "a worker's end of step 4"
+    );
+    assert_eq!(root.state, State::Running);
+    // Its id names its session from then on, as every place that finds a session by a line's id reads it.
+    assert_eq!(studio.session("worker-a").unwrap().agent.id, "root");
+    assert_eq!(
+        studio.ids_in_memory("root"),
+        ["root", "worker-a", "worker-b"]
+    );
+
+    // The root wakes for the first report while the second worker goes on; then nothing runs any more.
+    let idle =
+        |at: u64, idle: bool| rooted("root", "root", "Stop", at, json!({ "fullyIdle": idle }));
+    lines.extend([
+        idle(41, false),
+        turn_start("root", "root", 42, ""),
+        idle(43, false),
+    ]);
+    let studio = Studio::replayed(&lines);
+    assert_eq!(studio.session("root").unwrap().agents[1].ended_at, None);
+    lines.push(idle(50, true));
+    let studio = Studio::replayed(&lines);
+    let root = studio.session("root").unwrap();
+    assert_eq!(
+        root.agents[1].ended_at,
+        Some(29),
+        "at its last event, as it sent no `Stop`"
+    );
+}
+
+/// A worker's lines can come before its root's first, as when plotkeeper was connected while they ran: it is a session of
+/// its own until the root is there, then a subagent of it, with its steps, its end and what it asks. A row: the case, the
+/// worker's lines after its first call, the root's first line, and the worker's status, end and last message then.
+#[test]
+fn an_agy_worker_seen_before_its_root_joins_it_once_the_root_is_there() {
+    use studio_core::{Parent, Status};
+    let question = json!({ "questions": [{ "question": "Which one?" }] });
+    let asks = |event: &str, at: u64| {
+        call(
+            "root",
+            "worker",
+            event,
+            at,
+            3,
+            "ask_question",
+            question.clone(),
+        )
+    };
+    let stop = |fields: Value| rooted("root", "worker", "Stop", 30, fields);
+    let prompt = turn_start("root", "root", 40, "review it");
+    let [_, spawned] = spawn("root", "root", "worker", 39, 2, "Reviewer");
+    let rows = [
+        (
+            "one that works",
+            vec![],
+            prompt.clone(),
+            (Status::Running, None, None),
+        ),
+        (
+            "one that asks",
+            vec![asks("PreToolUse", 30)],
+            rooted("root", "root", "SessionStart", 40, json!({})),
+            (Status::Running, None, None),
+        ),
+        (
+            "one that ended, whose spawn's end is the root's first line",
+            vec![stop(json!({ "fullyIdle": true }))],
+            spawned,
+            (Status::Completed, Some(30), Some("Fine.")),
+        ),
+        (
+            "one that ended on an error",
+            vec![stop(
+                json!({ "terminationReason": "ERROR", "error": "no quota" }),
+            )],
+            prompt,
+            (Status::Ended("failed".into()), Some(30), Some("Fine.")),
+        ),
+    ];
+    let transcript = [
+        json!({ "step_index": 0, "type": "USER_INPUT" }),
+        json!({ "step_index": 1, "type": "PLANNER_RESPONSE", "content": "Fine.\nAll of it." }),
+    ];
+    let (_dir, file) = transcript_of(&transcript);
+    let at_file = |line: &String| {
+        let mut line: Value = serde_json::from_str(line).unwrap();
+        line["transcriptPath"] = file.clone().into();
+        line.to_string()
+    };
+    for (case, after, first_of_root, (status, ended_at, result)) in rows {
+        let edit = json!({ "TargetFile": "/tmp/agy-fixture/a.txt" });
+        let mut lines = vec![
+            turn_start("root", "worker", 10, "Review it.\nAll of it."),
+            call(
+                "root",
+                "worker",
+                "PreToolUse",
+                20,
+                2,
+                "write_file",
+                edit.clone(),
+            ),
+            call("root", "worker", "PostToolUse", 21, 2, "write_file", edit),
+        ];
+        let asks_you = !after.is_empty() && ended_at.is_none();
+        lines.extend(after);
+        let lines: Vec<String> = lines.iter().map(at_file).collect();
+        let mut studio = Studio::replayed(&lines);
+        let alone = studio.session("worker").unwrap();
+        assert_eq!(alone.agent.id, "worker", "{case}: with no root yet");
+        assert!(alone.agents.is_empty(), "{case}");
+
+        studio.select("worker");
+        studio.apply(&first_of_root);
+        assert_eq!(studio.sessions().len(), 1, "{case}");
+        let root = studio.session("root").unwrap();
+        let [worker] = root.agents.as_slice() else {
+            panic!("{case}: {:?}", root.agents)
+        };
+        assert_eq!(worker.agent.id, "worker", "{case}");
+        assert_eq!(worker.parent, Parent::Session, "{case}");
+        assert_eq!(worker.kind, studio_core::Kind::Worker, "{case}");
+        assert_eq!(worker.agent.started_at, 10, "{case}");
+        assert_eq!(worker.prompt, "Review it.\nAll of it.", "{case}");
+        assert_eq!(
+            (&worker.status, worker.ended_at, worker.result.as_deref()),
+            (&status, ended_at, result),
+            "{case}"
+        );
+        assert_eq!(root.state == State::NeedsYou, asks_you, "{case}");
+        assert_eq!(
+            root.asker.as_ref().and_then(|a| a.agent.as_deref()),
+            asks_you.then_some("worker"),
+            "{case}"
+        );
+        let row = root
+            .ledger
+            .rows()
+            .iter()
+            .find(|r| r.tool == "write_file")
+            .unwrap();
+        assert_eq!(row.agent.as_deref(), Some("worker"), "{case}");
+        assert_eq!(studio.ids_in_memory("root"), ["root", "worker"], "{case}");
+        // He looked at the worker's row: its view shows in the root's.
+        let shown = studio.selection().unwrap();
+        assert_eq!(
+            (shown.session.agent.id.as_str(), shown.agent),
+            ("root", Some("worker")),
+            "{case}"
+        );
+
+        // What the worker does next is its own in the root's session: the end of its question's call closes it.
+        if asks_you {
+            studio.apply(&asks("PostToolUse", 50));
+            let root = studio.session("root").unwrap();
+            assert_ne!(root.state, State::NeedsYou, "{case}");
+            assert_eq!(root.agents.len(), 1, "{case}");
+            assert!(root.agents[0].agent.step_span.unwrap().end.is_some());
+        }
+    }
+}
+
+/// A worker's turn and its question, then the first lines of the root that started it.
+pub(crate) fn worker_before_its_root() -> Vec<String> {
+    let asks = json!({ "questions": [{ "question": "Which one?" }] });
+    vec![
+        turn_start("root", "worker", 10, "Review it."),
+        call(
+            "root",
+            "worker",
+            "PreToolUse",
+            20,
+            2,
+            "run_command",
+            list("ls"),
+        ),
+        call(
+            "root",
+            "worker",
+            "PostToolUse",
+            21,
+            2,
+            "run_command",
+            list("ls"),
+        ),
+        call(
+            "root",
+            "worker",
+            "PreToolUse",
+            30,
+            3,
+            "ask_question",
+            asks.clone(),
+        ),
+        turn_start("root", "root", 40, "go on"),
+        call("root", "worker", "PostToolUse", 50, 3, "ask_question", asks),
+        rooted("root", "root", "Stop", 60, json!({ "fullyIdle": false })),
+    ]
+}
+
+/// What a worker asks shows on its session's row, with the worker's name on it (#1786), also when it is a worker's worker,
+/// which shows one level up. Neither the root's turn's end nor its call of the same number closes it.
+#[test]
+fn an_agy_workers_question_needs_you_on_its_sessions_row() {
+    use studio_core::Parent;
+    let question = json!({ "questions": [{ "question": "Which one?" }] });
+    let mut lines = vec![
+        rooted("root", "root", "SessionStart", 1, json!({})),
+        turn_start("root", "root", 2, "go"),
+        call(
+            "root",
+            "root",
+            "PreToolUse",
+            3,
+            9,
+            "run_command",
+            list("ls"),
+        ),
+    ];
+    lines.extend(spawn("root", "root", "worker", 4, 10, "Reviewer"));
+    lines.push(turn_start("root", "worker", 6, "Reviewer, please."));
+    lines.extend(spawn("root", "worker", "helper", 7, 2, "Searcher"));
+    lines.extend([
+        turn_start("root", "helper", 9, "Searcher, please."),
+        call(
+            "root",
+            "helper",
+            "PreToolUse",
+            10,
+            9,
+            "ask_question",
+            question.clone(),
+        ),
+    ]);
+    let mut studio = Studio::replayed(&lines);
+    let own = [
+        call(
+            "root",
+            "root",
+            "PostToolUse",
+            11,
+            9,
+            "run_command",
+            list("ls"),
+        ),
+        rooted("root", "root", "Stop", 12, json!({ "fullyIdle": false })),
+    ];
+    for line in [None, Some(&own[0]), Some(&own[1])] {
+        line.map(|line| studio.apply(line));
+        let root = studio.session("root").unwrap();
+        assert_eq!(root.state, State::NeedsYou, "after {line:?}");
+        let asker = root.asker.as_ref().unwrap();
+        assert_eq!(asker.agent.as_deref(), Some("helper"));
+        assert_eq!(
+            asker.on,
+            studio_core::WaitingOn::Question {
+                text: Some("Which one?".into())
+            }
+        );
+    }
+    let root = studio.session("root").unwrap();
+    let agents: Vec<_> = root
+        .agents
+        .iter()
+        .map(|a| (a.name.as_str(), &a.parent))
+        .collect();
+    assert_eq!(
+        agents,
+        [
+            ("Reviewer", &Parent::Session),
+            ("Searcher", &Parent::Session)
+        ]
+    );
+    assert_eq!(studio.sessions().len(), 1);
+
+    studio.apply(&call(
+        "root",
+        "helper",
+        "PostToolUse",
+        13,
+        9,
+        "ask_question",
+        question,
+    ));
+    assert_eq!(studio.session("root").unwrap().state, State::YourTurn);
+}
+
+/// A worker is a session of its own when no payload names its root, when plotkeeper knows no session of that root, and when
+/// its row is from before plotkeeper read the root (#1786): the state an earlier version saved has none. That row stays
+/// where it was, and so does one that has a file of its own, whatever its lines and its root's say later.
+#[test]
+fn an_agy_worker_with_no_root_known_or_a_row_from_before_stays_a_session_of_its_own() {
+    let unrooted = |line: &String| {
+        let mut line: Value = serde_json::from_str(line).unwrap();
+        line.as_object_mut().unwrap().remove("rootConversationId");
+        line.to_string()
+    };
+    let start = |session: &str, at: u64| turn_start("root", session, at, "go");
+    let step = call(
+        "root",
+        "worker",
+        "PreToolUse",
+        30,
+        2,
+        "run_command",
+        list("ls"),
+    );
+    let alone = |studio: &Studio, case: &str| {
+        let worker = studio.session("worker").unwrap();
+        assert_eq!(worker.agent.id, "worker", "{case}");
+        let step = worker.agent.last_step.as_ref();
+        assert_eq!(
+            step.and_then(|s| s.command.as_deref()),
+            Some("ls"),
+            "{case}"
+        );
+        let root = studio.session("root");
+        assert!(root.is_none_or(|root| root.agents.is_empty()), "{case}");
+    };
+
+    let mut lines = vec![start("root", 1)];
+    lines.extend(spawn("root", "root", "worker", 2, 2, "Reviewer"));
+    lines.extend([start("worker", 20), step.clone()]);
+    let below = Studio::replayed(lines.iter().map(unrooted));
+    alone(&below, "agy below 1.5.22");
+
+    alone(
+        &Studio::replayed([start("worker", 20), step.clone()]),
+        "no root",
+    );
+
+    let mut from_before = Studio::default();
+    let saved =
+        Studio::replayed([start("root", 1), start("worker", 20)].iter().map(unrooted)).save();
+    // `replayed` reads no day file, and a state is resumed only in one.
+    let saved = String::from_utf8(saved)
+        .unwrap()
+        .replace(r#""file":"""#, r#""file":"day""#);
+    from_before
+        .resume(saved.as_bytes(), |_| Some(u64::MAX))
+        .expect("it reads");
+    for line in [&step, &rooted("root", "root", "Stop", 40, json!({}))] {
+        from_before.apply(line);
+    }
+    alone(&from_before, "a row an earlier version saved");
+
+    let mut with_file = Studio::replayed([start("worker", 20)]);
+    let stored = with_file.stored("worker").unwrap();
+    with_file.let_go(&["worker".into()]);
+    with_file.come_back(stored);
+    for line in [&start("root", 25), &step] {
+        with_file.apply(line);
+    }
+    alone(&with_file, "one with a file of its own");
+}
+
+/// A worker's log is its own conversation's transcript, beside its session's.
+#[test]
+fn an_agy_workers_log_is_read_from_its_own_transcript() {
+    let studio = Studio::replayed([
+        turn_start(PARENT, PARENT, 1_794_738_000_000, "go"),
+        turn_start(PARENT, CHILD, 1_794_738_000_001, "look"),
+    ]);
+    let file = studio.subagent_log_file(PARENT, CHILD, 0).unwrap();
+    assert!(file.read().is_some_and(|log| !log.entries.is_empty()));
+}
+
+/// A worker's own `Stop` ends it, as failed when its turn ended on an error, but not while it waits for what it started
+/// itself. No spawn of it is in the log here, and it is its session's all the same. A row: the `Stop`, then the worker's
+/// status and end.
+#[test]
+fn an_agy_workers_stop_ends_it_unless_it_waits() {
+    use studio_core::{Parent, Status};
+    let rows = [
+        (json!({ "fullyIdle": true }), Status::Completed, Some(4)),
+        (json!({}), Status::Completed, Some(4)),
+        (json!({ "fullyIdle": false }), Status::Running, None),
+        (
+            json!({ "fullyIdle": false, "terminationReason": "ERROR", "error": "no quota" }),
+            Status::Ended("failed".into()),
+            Some(4),
+        ),
+    ];
+    for (stop, status, ended_at) in rows {
+        let studio = Studio::replayed([
+            turn_start("root", "root", 1, "go"),
+            turn_start("root", "worker", 2, "look"),
+            rooted("root", "worker", "Stop", 4, stop.clone()),
+        ]);
+        let root = studio.session("root").unwrap();
+        assert_eq!(
+            root.state,
+            State::Running,
+            "{stop}: its session's turn goes on"
+        );
+        assert_eq!(root.turns[0].error, None, "{stop}");
+        let worker = &root.agents[0];
+        assert_eq!(worker.parent, Parent::Session, "{stop}");
+        assert_eq!(
+            (&worker.status, worker.ended_at),
+            (&status, ended_at),
+            "{stop}"
+        );
+    }
+}
+
+/// A root that comes back to memory by no line of its own, as when Daniel opens it, takes in a worker that has a row of its
+/// own by then at its next line, not at the worker's: the worker never has two places.
+#[test]
+fn an_agy_worker_with_a_row_joins_a_root_that_came_back_at_the_roots_next_line() {
+    let step = |at: u64| {
+        call(
+            "root",
+            "worker",
+            "PreToolUse",
+            at,
+            at,
+            "run_command",
+            list("ls"),
+        )
+    };
+    let mut studio = Studio::replayed([turn_start("root", "root", 1, "go")]);
+    let root = studio.stored("root").unwrap();
+    studio.let_go(&["root".into()]);
+    studio.apply(&step(2));
+    studio.come_back(root);
+
+    studio.apply(&step(3));
+    assert_eq!(studio.session("worker").unwrap().agent.id, "worker");
+    assert!(studio.session("root").unwrap().agents.is_empty());
+
+    studio.apply(&rooted(
+        "root",
+        "root",
+        "Stop",
+        4,
+        json!({ "fullyIdle": false }),
+    ));
+    assert_eq!(studio.sessions().len(), 1);
+    assert_eq!(studio.session("root").unwrap().agents.len(), 1);
 }

@@ -17,7 +17,8 @@ use std::{cell::Cell, collections::BTreeMap, fmt};
 /// leaves out is added, so an older file is not read as the new shape and the first launch replays
 /// the whole log: a field the old file lacks makes it unreadable anyway, unless it has a default. #1601 left it at
 /// 19: a full replay would renumber the turns of old Codex sessions, which the kept turn files name by index. #1670 did too,
-/// so a Codex or agy command saved before it as succeeded stays so, a failed one included. A bump adds a
+/// so a Codex or agy command saved before it as succeeded stays so, a failed one included. #1786 did too, so an agy worker
+/// saved before it as a session of its own stays one. A bump adds a
 /// frozen sample and the reader of a session of the format before (`understanding/tests/fixtures/stored/README.md`, #1522).
 const FORMAT: u32 = 19;
 

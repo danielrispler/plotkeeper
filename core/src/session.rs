@@ -3,7 +3,8 @@
 use crate::paths;
 use crate::{
     Asker, Capabilities, CardRequest, Change, Check, CheckStatus, Facts, Ledger, Listed, LiveFacts,
-    Output, SeenTurns, SummaryRequest, Transcript, TurnFiles, WaitingOn, Work, checks, claude,
+    Outcome, Output, Row, SeenTurns, SummaryRequest, Transcript, TurnFiles, WaitingOn, Work,
+    checks, claude,
     event::{self, Event, Happened, ToolKind},
     output::{Call, step_detail},
     studio::Roots,
@@ -1129,6 +1130,68 @@ impl Session {
         &mut self.agents[index]
     }
 
+    /// Takes in `worker`, until now a session of its own, as its subagent (#1786): its lines came before this session's
+    /// first. `own_call` gives a call of it its id here. Its calls until now are of no turn, as none of this session's ran.
+    pub(crate) fn take_in(
+        &mut self,
+        worker: Session,
+        own_call: impl Fn(&str) -> String,
+        roots: &Roots,
+    ) {
+        let id = worker.agent.id.clone();
+        let mut rows: Vec<Row> = worker.ledger.into();
+        for row in &mut rows {
+            row.agent = Some(id.clone());
+            row.call = own_call(&row.call);
+            row.turn = None;
+        }
+        let changed = (rows.iter()).any(|r| r.edits() && r.outcome == Some(Outcome::Succeeded));
+        rows.extend(Vec::from(std::mem::take(&mut self.ledger)));
+        self.ledger = rows.into();
+        self.running
+            .extend(worker.running.into_iter().map(|c| Call {
+                id: c.id.as_deref().map(&own_call),
+                agent: Some(id.clone()),
+                ..c
+            }));
+        self.blocks.extend(worker.blocks.into_iter().map(|b| {
+            Block {
+                agent: Some(id.clone()),
+                named: true,
+                calls: (b.calls.iter())
+                    .map(|(call, _)| (own_call(call), Some(id.clone())))
+                    .collect(),
+                ..b
+            }
+        }));
+
+        let root = roots.of(&worker.cwd);
+        let shares = paths::same(&roots.of(&self.cwd), &root);
+        let owner = if shares { &self.agent.id } else { &id }.clone();
+        let agent = self.agent(&id, worker.agent.started_at);
+        agent.agent = worker.agent;
+        agent.agent.step_call = own_call(&agent.agent.step_call);
+        agent.parent = Parent::Session;
+        if changed {
+            agent.kind = Kind::Worker;
+        }
+        if let Some(asked) = worker.prompts.into_iter().next() {
+            agent.prompt = asked.text;
+        }
+        if !worker.cwd.is_empty() {
+            agent.folder = Some(worker.cwd);
+            (agent.root, agent.owner) = (root, owner);
+        }
+        if let Some(turn) = worker.turns.into_iter().next_back()
+            && let Some(at) = turn.ended_at
+        {
+            agent.end(turn.error.map(|_| "failed"), at);
+            agent.result = turn.message;
+            agent.message = turn.reply;
+        }
+        self.settle_state();
+    }
+
     /// The agent that spawned subagent `a`, when that is another subagent: by its spawn's response,
     /// or else by the spawn call it was matched to.
     fn spawner<'a>(&self, a: &'a Subagent) -> Option<&'a str> {
@@ -1154,7 +1217,10 @@ impl Session {
         };
         for happened in &event.happened {
             match happened {
-                Happened::SubagentEnd => event.agent_id.iter().for_each(|id| end(id, None, at)),
+                Happened::SubagentEnd => {
+                    let status = event.failed().map(|_| "failed");
+                    event.agent_id.iter().for_each(|id| end(id, status, at));
+                }
                 // A wake-up names the task it reports on, and how it ended (danielrispler/Falinks#370 note).
                 Happened::TasksReported(tasks) => {
                     tasks.iter().for_each(|(id, s)| end(id, Some(s), at));
@@ -1253,10 +1319,12 @@ impl Session {
         for (id, status, at) in self.ends(event) {
             self.agent(&id, at).end(status.as_deref(), at);
         }
+        // Such a worker is no fork, and its session's own even when another worker started it.
+        let of_session = event.has(|h| matches!(h, Happened::WorksForSession));
         if let Some(id) = event
             .agent_id
             .as_ref()
-            .filter(|id| !self.is_fork(id, event, roots))
+            .filter(|id| of_session || !self.is_fork(id, event, roots))
         {
             // A child's first event matches it to the oldest open spawn call with no child yet.
             // shortcut: no event names both a child and its spawn's call until the spawn's response,
@@ -1289,6 +1357,9 @@ impl Session {
             let home = self.new_home(id, event, roots);
             let agent = self.agent(id, at);
             agent.agent.last_event_at = agent.agent.last_event_at.max(at);
+            if of_session {
+                agent.parent = Parent::Session;
+            }
             if agent.agent_type.is_none() {
                 agent.agent_type.clone_from(&event.agent_type);
             }
@@ -1345,9 +1416,7 @@ impl Session {
         for happened in &event.happened {
             match happened {
                 Happened::SubagentSpawned(spawned) => {
-                    let parent = event
-                        .agent_id
-                        .clone()
+                    let parent = (event.agent_id.clone().filter(|_| !of_session))
                         .map_or(Parent::Session, Parent::Agent);
                     let call = spawned.call.clone();
                     for agent in &mut self.agents {

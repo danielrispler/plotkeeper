@@ -40,6 +40,12 @@ impl Studio {
         if event.session_id != own_id {
             self.rows.insert(own_id.clone(), event.session_id.clone());
         }
+        // The lines of a worker that is a conversation of its own name it alone, so its id names its session.
+        if event.has(|h| matches!(h, Happened::WorksForSession))
+            && let Some(worker) = &event.agent_id
+        {
+            self.rows.insert(worker.clone(), event.session_id.clone());
+        }
         if let Some(turn) = event.happened.iter().find_map(|h| match h {
             Happened::RoundExtracted(turn) => Some(turn),
             _ => None,
