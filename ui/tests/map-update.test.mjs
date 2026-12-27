@@ -17,7 +17,7 @@ const { drawUpdate, updateLanded } = await import("../../dist/map-update.js");
 const { hintOf } = await import("../../dist/dom.js");
 /** @type {string[]} */
 const clipboard = [];
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: (words) => (clipboard.push(words), Promise.resolve()) } } });
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async (words) => void clipboard.push(words) } } });
 Object.assign(globalThis.window, { dispatchEvent: () => true });
 
 const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];

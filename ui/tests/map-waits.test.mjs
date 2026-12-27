@@ -23,7 +23,7 @@ globalThis.document = fakeDocument({ body: connect(new Live("body")), getElement
 Object.assign(globalThis.window, { dispatchEvent: () => true });
 /** @type {string[]} */
 const clipboard = [];
-Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: (words) => (clipboard.push(words), Promise.resolve()) } } });
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async (words) => void clipboard.push(words) } } });
 
 const { drawWaits, agentPrompt } = await import("../../dist/map-waits.js");
 const { hintOf } = await import("../../dist/dom.js");
@@ -82,7 +82,8 @@ const rows = [
 
 test("one bar says what waits, and its press sends the answer and reads the map again", async () => {
   for (const [name, given, expected, press, command] of rows) {
-    const path = `/w/row${(project += 1)}`;
+    project += 1;
+    const path = `/w/row${project}`;
     calls.length = done.length = 0;
     draw(state({ project: path, ...given }));
     assert.deepEqual(shown(), expected, name);
@@ -127,7 +128,8 @@ test("a bar on screen follows its answer: given here, given in another window, g
     ["switched elsewhere", { other_map: "team" }, { personal: false, other_map: "mine" }, [teams, "Show mine"]],
   ];
   for (const [name, before, after, expected] of changes) {
-    const path = `/w/change${(project += 1)}`;
+    project += 1;
+    const path = `/w/change${project}`;
     draw(state({ project: path, ...before }));
     draw(state({ project: path, ...after }));
     assert.deepEqual(shown(), expected, name);
@@ -136,10 +138,13 @@ test("a bar on screen follows its answer: given here, given in another window, g
   // Refused while a First map or Update map is unfinished: the bar stays with the server's sentence, one press at a time.
   const refusal = "Finish or discard the unfinished Update map first";
   for (const [given, press] of /** @type {[object, string][]} */ ([[{ root_map: "differs" }, "Use that one"], [{ root_map: "differs" }, "Keep mine"], [{ other_map: "team" }, "Show it"]])) {
-    const path = `/w/refused${(project += 1)}`;
+    project += 1;
+    const path = `/w/refused${project}`;
     const now = state({ project: path, ...given });
     let refuse;
-    answers.map_root_answer = answers.map_show = () => new Promise((_, reject) => (refuse = reject));
+    answers.map_root_answer = answers.map_show = () => new Promise((_, reject) => {
+      refuse = reject;
+    });
     calls.length = done.length = 0;
     draw(now);
     const before = shown();
@@ -166,10 +171,13 @@ test("Copy writes the prompt at once, then makes the folder the agent writes in;
   /** @type {[string, boolean | null][]} */
   const cases = [["a scan's prompt", false], ["Update map on a Personal map", true], ["Update map on a Shared map", null]];
   for (const [name, update] of cases) {
-    const path = `/w/prompt${(project += 1)}`;
+    project += 1;
+    const path = `/w/prompt${project}`;
     calls.length = clipboard.length = 0;
     let fail;
-    answers.map_import_start = () => new Promise((_, reject) => (fail = reject));
+    answers.map_import_start = () => new Promise((_, reject) => {
+      fail = reject;
+    });
     const host = connect(new Live("div"));
     host.append(agentPrompt(path, `the prompt of ${name}`, update));
     all(host).find((node) => node.tag === "button").click();
