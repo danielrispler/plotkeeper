@@ -321,6 +321,10 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             .drafts
             .start_over(&arg::<String>(a, "project")?, &arg::<String>(a, "source")?)),
         "map_restore" => res(app.drafts.restore_map(&arg::<String>(a, "project")?)),
+        "map_show" => res(crate::personal_map::map_show(
+            &arg::<String>(a, "project")?,
+            arg(a, "which")?,
+        )),
         "map_track" => res(app.drafts.track_map(&arg::<String>(a, "project")?)),
         "map_setup_agents" => res(app.drafts.setup_agents(&arg::<String>(a, "project")?)),
         "map_setup" => res(app.drafts.setup(&arg::<String>(a, "project")?)),

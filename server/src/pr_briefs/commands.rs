@@ -816,7 +816,7 @@ pub(super) fn finish_chapter(
     let lit = lit_parts(&stored.brief);
     let at = studio_workbench::clock::now_ms() / 1000;
     if let Some(commit) = landed {
-        let source = crate::map::read_map(Path::new(project))
+        let source = crate::map::read_team(Path::new(project))
             .source
             .unwrap_or_default();
         crate::map::update_user(file, project, |user| {

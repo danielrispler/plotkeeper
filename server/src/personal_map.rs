@@ -1,55 +1,136 @@
-//! The checkout owns a Personal map. Git's common exclude file keeps it local.
-//! The copy beside the draft is for recovery only.
+//! A Personal map lives inside the repository's shared Git folder (ADR 0006), where no commit, package or linter meets it and every
+//! linked worktree sees it. The copy beside the draft in the data folder is for recovery only.
+//!
+//! A map saved by an earlier version is the root's `system-map.json`, which two lines in Git's common exclude file keep local.
+use serde::{Deserialize, Serialize};
 use std::{
-    fs,
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
-use studio_workbench::run::{self, RunError, run_until};
 
+/// The two lines an earlier version kept a Personal map at the root out of Git's view with.
 const ENTRY: &str =
     "# plotkeeper: Personal map (Track with Git removes these two lines)\n/system-map.json\n";
 
-/// Where the map of the checkout at `root` is: every reader and writer of the checkout's map asks this.
-pub(crate) fn file(root: &Path) -> PathBuf {
+/// Where the map of the checkout at `root` is: the repository's Personal map when there is one, else [`team_file`].
+pub fn file(root: &Path) -> PathBuf {
+    held(root).unwrap_or_else(|| team_file(root))
+}
+
+/// The `system-map.json` a team commits, at the root of the checkout at `root`.
+pub(crate) fn team_file(root: &Path) -> PathBuf {
     root.join(system_map::MAP_FILE)
 }
 
-/// Whether this call added the pair: a write that then does not land takes it back with [`take_back`].
-pub(crate) fn exclude(root: &Path) -> Result<bool, String> {
-    match run_until(
-        run::git(root).args(["check-ignore", "-q", "--", system_map::MAP_FILE]),
-        Duration::from_secs(10),
-    ) {
-        Ok(_) => return Ok(false),
-        Err(RunError::Failed(out)) if out.status.code() == Some(1) => {}
-        Err(e) => return Err(e.to_string()),
-    }
-    let path = exclude_path(root)?;
-    append(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(true)
+/// The place of the Personal map of the repository that holds `folder`, whichever of its worktrees that is.
+pub(crate) fn place(folder: &Path) -> Result<PathBuf, String> {
+    let shared = studio_workbench::common_dir(folder)?;
+    Ok(shared.join("plotkeeper").join(system_map::MAP_FILE))
 }
 
-/// Writes a Personal map with `write`, the exclude pair first. A failure to add the pair is logged and reported as `true`, never
-/// refusing the write. A pair this call added goes again when `write` fails.
-pub(crate) fn write_personal<T>(
-    root: &Path,
-    write: impl FnOnce(bool) -> Result<T, String>,
-) -> Result<(T, bool), String> {
-    let added = exclude(root).map_err(|why| log::warn!("first map: {why}"));
-    let exclude_failed = added.is_err();
-    match write(exclude_failed) {
-        Ok(done) => Ok((done, exclude_failed)),
-        Err(why) => {
-            if added == Ok(true)
-                && let Err(e) = take_back(root)
-            {
-                log::warn!("first map: the exclude pair was not taken back: {e}");
-            }
-            Err(why)
+/// The file of the repository's Personal map; none when it has none. One reached through a link is none: it is never written.
+pub(crate) fn held(folder: &Path) -> Option<PathBuf> {
+    let file = place(folder).ok()?;
+    let plain = fs::symlink_metadata(&file).is_ok_and(|found| found.is_file());
+    (plain && refuse_link(&file).is_ok()).then_some(file)
+}
+
+/// The place for a new Personal map of the repository that holds `folder`, refused when it or its folder is a link.
+pub(crate) fn free_place(folder: &Path) -> Result<PathBuf, String> {
+    let file = place(folder)?;
+    refuse_link(&file)?;
+    Ok(file)
+}
+
+/// [`free_place`] with its folder made.
+pub(crate) fn make_place(folder: &Path) -> Result<PathBuf, String> {
+    let file = free_place(folder)?;
+    let made = file.parent().map_or(Ok(()), fs::create_dir);
+    match made {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
+            Err(crate::map_draft::write_failed(&file, e))
         }
+        _ => Ok(file),
     }
+}
+
+fn refuse_link(file: &Path) -> Result<(), String> {
+    let linked = [Some(file), file.parent()]
+        .into_iter()
+        .flatten()
+        .find(|path| path.is_symlink());
+    linked.map_or(Ok(()), |path| {
+        Err(format!(
+            "{} is a symbolic link: plotkeeper keeps your map only in a plain file there, so remove the link first",
+            path.display()
+        ))
+    })
+}
+
+/// Whether the backup in the data folder is of the map in `file`, one of the checkout at `root`'s: a Personal map's own, and that of a
+/// map at the root Git does not track while there is no Personal map.
+pub(crate) fn backs_up(root: &Path, file: &Path) -> bool {
+    held(root).map_or_else(|| !tracked(root), |mine| mine == file)
+}
+
+/// Whose map the Map view shows, for a project with both.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Which {
+    /// The Personal map.
+    #[default]
+    Mine,
+    /// The one its team shares.
+    Team,
+}
+
+/// What the user chose about a project's maps, in `first-map/<project>.shown.json`. Each field may be missing.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Shown {
+    which: Which,
+}
+
+fn shown_file(main: &str) -> Option<PathBuf> {
+    crate::pr_briefs::project_path("first-map", main).map(|path| path.with_extension("shown.json"))
+}
+
+/// Without a file, or with one this build does not read, nothing was chosen.
+fn read_shown(file: &Path) -> Shown {
+    let Ok(text) = fs::read(file) else {
+        return Shown::default();
+    };
+    serde_json::from_slice(&text).unwrap_or_else(|why| {
+        log::warn!("map: {} does not read: {why}", file.display());
+        Shown::default()
+    })
+}
+
+/// The map the user chose for the project whose main checkout is `main`.
+pub(crate) fn chosen(main: &str) -> Which {
+    shown_file(main).map_or(Which::Mine, |file| read_shown(&file).which)
+}
+
+/// Whether the repository that holds `folder` has a Personal map and shows it, also beside a team's.
+pub(crate) fn on_screen(folder: &Path) -> bool {
+    held(folder).is_some()
+        && studio_workbench::main_checkout(folder).is_ok_and(|main| chosen(&main) == Which::Mine)
+}
+
+/// `map_show`: shows `project`'s Personal map or its team's from now on, whenever it has both.
+pub fn map_show(project: &str, which: Which) -> Result<(), String> {
+    let main = studio_workbench::main_checkout(Path::new(project))?;
+    let file = shown_file(&main).ok_or("no home folder")?;
+    let _guard = crate::map_edits::lock();
+    let mut shown = read_shown(&file);
+    shown.which = which;
+    let saved = file
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| serde_json::to_vec(&shown).map_err(io::Error::other))
+        .and_then(|text| studio_workbench::write_atomic(&file, &text));
+    saved.map_err(|e| format!("the choice of map could not be saved: {e}"))
 }
 
 fn exclude_path(root: &Path) -> Result<PathBuf, String> {
@@ -85,7 +166,7 @@ fn entries(bytes: &[u8]) -> Vec<(usize, std::ops::Range<usize>)> {
 
 /// Whether Git tracks the map at `root`. A checkout or pull of a branch that tracks it overwrites the ignored file, so a tracked map
 /// is the team's, never Personal, and never refreshes the backup.
-pub(crate) fn tracked(root: &Path) -> bool {
+fn tracked(root: &Path) -> bool {
     crate::map::git(
         root,
         &["ls-files", "--error-unmatch", "--", system_map::MAP_FILE],
@@ -93,7 +174,7 @@ pub(crate) fn tracked(root: &Path) -> bool {
     .is_ok()
 }
 
-/// Personal when the rule Git reads for the map is one of plotkeeper's pairs; else the rule Git names, if any.
+/// Whether the map at `root` is Personal, saved by an earlier version: when the rule Git reads for it is one of plotkeeper's pairs; else the rule Git names, if any.
 pub(crate) fn visibility(root: &Path) -> (bool, Option<String>) {
     let marked = exclude_path(root)
         .ok()
@@ -116,18 +197,6 @@ pub(crate) fn visibility(root: &Path) -> (bool, Option<String>) {
 
 /// Removes every marked pair, so none keeps the map ignored; the person's own lines stay as they are.
 pub(crate) fn track(root: &Path) -> Result<(), String> {
-    remove(root, entries)
-}
-
-/// Removes the pair [`exclude`] appended: the last one, as an earlier pair may be the user's (negated below it, say).
-fn take_back(root: &Path) -> Result<(), String> {
-    remove(root, |bytes| entries(bytes).pop().into_iter().collect())
-}
-
-fn remove(
-    root: &Path,
-    pick: impl Fn(&[u8]) -> Vec<(usize, std::ops::Range<usize>)>,
-) -> Result<(), String> {
     let path = exclude_path(root)?;
     check_path(&path).map_err(|e| e.to_string())?;
     let mut bytes = match fs::read(&path) {
@@ -135,7 +204,7 @@ fn remove(
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e.to_string()),
     };
-    let picked = pick(&bytes);
+    let picked = entries(&bytes);
     if !picked.is_empty() {
         // Last first, so each earlier range still holds.
         for (_, range) in picked.into_iter().rev() {
@@ -156,35 +225,12 @@ fn check_path(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn append(path: &Path) -> io::Result<()> {
-    check_path(path)?;
-    let before = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            Vec::new()
-        }
-        Err(e) => return Err(e),
-    };
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    if !before.is_empty() && !before.ends_with(b"\n") {
-        file.write_all(b"\n")?;
-    }
-    file.write_all(ENTRY.as_bytes())?;
-    file.sync_all()
-}
-
 /// The backup beside `beside`, a file of the project in plotkeeper's `first-map` folder (its draft, or the name with no extension).
 pub(crate) fn backup_file(beside: &Path) -> PathBuf {
     beside.with_extension("backup.json")
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub(crate) struct Backup {
     pub map: String,
     at: u64,

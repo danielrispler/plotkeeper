@@ -8,7 +8,7 @@ import {
   renameSync, rmSync, writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -462,16 +462,16 @@ async function startBuild() {
   });
 }
 
+// Where the Personal map is: the repository's Git folder, which no Git command names.
+const placeOf = () => join(checkout, ".git/plotkeeper/system-map.json");
+
 async function personal() {
   await visibleText("#map-commit, #map-ref", "Kept on this machine");
   await until("the live map canvas", () => page(() => !!document.querySelector("#map-body > .map-canvas .plate")));
-  const file = join(checkout, "system-map.json");
-  assert(existsSync(file), "The checkout has no saved system-map.json");
-  assert.equal(git(["status", "--porcelain"]), "", "Saving changed Git status");
-  const exclude = readFileSync(join(checkout, git(["rev-parse", "--git-path", "info/exclude"])), "utf8");
-  assert.match(exclude, /^# plotkeeper: Personal map \(Track with Git removes these two lines\)\n\/system-map\.json$/m);
-  assert.match(git(["check-ignore", "-v", "system-map.json"]), /info\/exclude:.*\/system-map\.json/);
-  return readFileSync(file, "utf8");
+  assert(existsSync(placeOf()), "The Git folder has no saved map");
+  assert(!existsSync(join(checkout, "system-map.json")), "The save left a map in the project's files");
+  assert.equal(git(["status", "--porcelain", "--ignored"]), "", "Saving changed Git status");
+  return readFileSync(placeOf(), "utf8");
 }
 
 async function startOver() {
@@ -480,7 +480,7 @@ async function startOver() {
   await visibleText("#confirm-dialog[open]", "Start over?");
   await click("#confirm-yes", "Start over");
   await visibleText("#map-explain", "Explain my map");
-  assert(!existsSync(join(checkout, "system-map.json")), "Start over left the checkout map in place");
+  assert(!existsSync(placeOf()), "Start over left the map in place");
 }
 
 async function finishBuild(writers, reduced, closePanel = false, beforeReviews) {
@@ -731,7 +731,7 @@ async function readyBuild() {
 async function recover(saved) {
 
   step = "11-restore-offer";
-  const path = join(checkout, "system-map.json");
+  const path = placeOf();
   rmSync(path);
   await reload();
   await visibleText(".map-scan-box", "Restore your map");
@@ -745,7 +745,7 @@ async function recover(saved) {
   await startOver();
   const third = await startBuild();
   await openBuildPanel();
-  chmodSync(checkout, 0o555);
+  chmodSync(dirname(path), 0o555);
   try {
     await finishBuild(third, true, true);
     await visibleText(".map-drafting-save", "Could not save your map");
@@ -753,11 +753,11 @@ async function recover(saved) {
     assert.match(reason, /permission denied/i);
     assert.match(reason, /check .*permissions/i);
     assert.doesNotMatch(reason, /os error|\.system-map\.json\.|at path/i);
-    assert(!existsSync(path), "The checkout file appeared despite the save failure");
+    assert(!existsSync(path), "The map appeared despite the save failure");
     assert.equal(await page(() => !!document.querySelector("#map-body > .map-canvas")), false, "The failed save appeared live");
     await shot("13-save-failed");
   } finally {
-    chmodSync(checkout, 0o755);
+    chmodSync(dirname(path), 0o755);
   }
   step = "14-retry-saved";
   await click(".map-drafting-save button", "Retry");
@@ -808,7 +808,7 @@ async function editsAcrossReady() {
   await page(() => window.releaseEdit());
   assert.equal(await until("case C refusal", () => page(() => window.refusal)), "There is no Map draft");
   await page(() => document.activeElement.blur());
-  const read = () => amber(readFileSync(join(checkout, "system-map.json"), "utf8"));
+  const read = () => amber(readFileSync(placeOf(), "utf8"));
   await until("A and C in system-map.json", () => read().purpose === edited && read().name === "Amber in flight");
   const source = await page(async project => {
     const reply = await fetch("/api/map_state", {
@@ -865,7 +865,7 @@ async function journey() {
 async function main() {
   if (!["darwin", "linux"].includes(process.platform)) throw Error("snap:journey requires macOS or Linux.");
   assert(["classic", "overlay"].includes(scrollbars), `SNAP_SCROLLBARS is classic or overlay, not ${scrollbars}`);
-  assert(process.getuid() !== 0, "Run snap:journey as a regular user so a read-only checkout refuses writes.");
+  assert(process.getuid() !== 0, "Run snap:journey as a regular user so a read-only folder refuses writes.");
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.once(signal, () => interrupt.abort(Error(`Interrupted by ${signal}`)));
   }
@@ -896,7 +896,7 @@ async function main() {
     }
     const stopped = await Promise.allSettled(children.map(stopChild));
     if (runs) execFileSync(join(bin, "fake-claude"), ["--stop-launchers", runs], { env, timeout: 10_000 });
-    if (checkout && existsSync(checkout)) chmodSync(checkout, 0o755);
+    if (checkout && existsSync(dirname(placeOf()))) chmodSync(dirname(placeOf()), 0o755);
     if (work) rmSync(work, { recursive: true, force: true });
     for (const result of stopped) {
       if (result.status === "fulfilled") continue;

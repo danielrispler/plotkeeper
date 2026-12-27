@@ -260,7 +260,7 @@ A First map field edit the map could not take, kept in the browser for its proje
 _Avoid_: Draft (Daniel's unsent prompt), lost edit
 
 **Personal map**:
-First map saves a `system-map.json` in the main checkout and keeps it out of Git’s view with two marked lines in Git’s common exclude file. The head says “Kept on this machine”, and later commits can show thin **Fog** on its Core parts. **Track with Git** removes the exclude lines. A branch that tracks the file supplies the team’s map. plotkeeper keeps a backup in its data folder for **Restore your map**.
+The map First map saves inside the repository's Git folder, where no commit, branch or tool meets it (ADR 0006). It shows before a team's map until the user chooses that one. The head says “Kept on this machine”, and later commits can show thin **Fog** on its Core parts. plotkeeper keeps a backup in its data folder for **Restore your map**.
 _Avoid_: Local map, private map, uncommitted map (a map Git sees but no commit holds)
 
 **Not verified**:

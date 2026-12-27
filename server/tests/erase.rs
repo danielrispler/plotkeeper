@@ -504,6 +504,7 @@ const KEPT_FILES: [(&str, &[&str]); 8] = [
             "server/src/map_draft.rs {}.update.json",
             "server/src/map_review.rs {pr}.json",
             "server/src/records.rs {name}.json",
+            "shown.json",
         ],
     ),
     (

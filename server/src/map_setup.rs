@@ -118,7 +118,8 @@ pub fn setup(root: &Path, install: &Path) -> Result<Setup, String> {
 /// The card writes both eligible files in one press. Recheck Git here even
 /// if a page saw a tracked map when it requested the preview.
 pub(crate) fn setup_agents(root: &Path, install: &Path) -> Result<Setup, String> {
-    if crate::map::read_map(root).status != crate::map::Status::Loaded {
+    let shown = crate::map::read_map(root);
+    if shown.status != crate::map::Status::Loaded {
         return Err("Open a map before setting up your agents".into());
     }
     let found = setup(root, install)?;
@@ -126,7 +127,8 @@ pub(crate) fn setup_agents(root: &Path, install: &Path) -> Result<Setup, String>
         root,
         Ticked {
             agent: true,
-            ci: found.tracked,
+            // CI checks the team's map, never the Personal one shown beside it.
+            ci: found.tracked && !shown.personal,
         },
         found,
     )?;

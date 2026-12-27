@@ -339,6 +339,20 @@ pub enum Opened {
 /// refusal comes before it: tracking the map would not let the run start there.
 const NOT_IN_GIT: &str = "Back a law reads the map from the default branch, which has no system-map.json yet: use Track with Git in the map's ⋯ menu, then commit and push the map";
 
+const ON_PERSONAL: &str =
+    "Back a law reads the map from the default branch, and this law is on your Personal map";
+
+/// The text of the map of `repo` that no commit holds, `mine` or its team's, which still gives the prompt to copy (#1357).
+fn uncommitted(repo: &Path, mine: bool) -> Option<String> {
+    let team = crate::personal_map::team_file(repo);
+    let file = if !mine && team.is_file() {
+        team
+    } else {
+        crate::personal_map::file(repo)
+    };
+    fs::read_to_string(file).ok()
+}
+
 /// What a click on Back a law did: a run started, or one refused with the prompt to copy instead.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
@@ -536,11 +550,12 @@ impl LawRuns {
             repo,
             &["show", &format!("{commit}:{}", system_map::MAP_FILE)],
         );
-        // A map only in the checkout (a Personal map, or one not committed yet) still gives the prompt to copy (#1357).
+        // A law of a PR's brief is on the team's map, whichever map shows.
+        let mine = guards.is_none() && crate::personal_map::on_screen(repo);
         let source = match &committed {
-            Ok(source) => source.clone(),
-            Err(e) => fs::read_to_string(crate::personal_map::file(repo))
-                .ok()
+            Ok(source) if !mine => source.clone(),
+            Ok(_) => uncommitted(repo, mine).ok_or("your Personal map cannot be read")?,
+            Err(e) => uncommitted(repo, mine)
                 .ok_or_else(|| format!("the default branch has no system-map.json: {e}"))?,
         };
         let source = system_map::convert(&source)?;
@@ -577,6 +592,9 @@ impl LawRuns {
         }
         if committed.is_err() {
             return refuse(NOT_IN_GIT.into());
+        }
+        if mine {
+            return refuse(ON_PERSONAL.into());
         }
         if self.sandbox().is_none() {
             return refuse("`srt` was not found, so plotkeeper cannot prove a patch: install it with `npm install -g @anthropic-ai/sandbox-runtime`".into());

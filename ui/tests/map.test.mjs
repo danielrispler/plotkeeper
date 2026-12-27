@@ -1116,7 +1116,7 @@ test("a failed Map draft group shows its Retry's usage by plan, and the ready dr
   const doc = parseMap(JSON.stringify({ version: 2, parts: ["a", "b"].map((id) => part(id)), actors: [], links: [], laws: [], zones: [] }));
   assert.ok(doc.ok);
   const group = (state, estimate) => ({ parts: ["a"], zones: [], state, why: "timed out", redraft: false, undone: false, estimate });
-  const draft = (groups, ready, cost) => ({ map: "", groups, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready, path: "/w/app/system-map.json", pr_muted: null, cost });
+  const draft = (groups, ready, cost) => ({ map: "", groups, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready, path: "/w/app/.git/plotkeeper/system-map.json", pr_muted: null, cost });
   const acts = /** @type {any} */ ({ retry() {} });
   const { hintOf } = await import("../../dist/dom.js");
   for (const { plan, figure: estimate, line, hover } of usagePlans) {
@@ -1142,9 +1142,10 @@ test("a failed Map draft group shows its Retry's usage by plan, and the ready dr
     assert.ok(listeners.focus && listeners.pointerenter, `${name}: the redrawn line opens its hover`);
   }
   const took = figure("about 3% of the 5-hour window");
-  assert.deepEqual(costWords(headOf(draft([], true, took), doc, "draft /w/app", 0)), ["Took about 3% of the 5-hour window"]);
-  assert.deepEqual(costWords(headOf(draft([], false, took), doc, "draft /w/app", 0)), [], "not until the draft is ready");
-  assert.deepEqual(costWords(headOf(draft([], true, null), doc, "draft /w/app", 0)), [], "none recorded, none shown");
+  assert.deepEqual(costWords(headOf(draft([], true, took), doc, "/w/app", 0)), ["Took about 3% of the 5-hour window"]);
+  assert.deepEqual(costWords(headOf(draft([], false, took), doc, "/w/app", 0)), [], "not until the draft is ready");
+  assert.deepEqual(costWords(headOf(draft([], true, null), doc, "/w/app", 0)), [], "none recorded, none shown");
+  assert.equal(headOf(draft([], true, took), doc, "/w/app", 0)[0].querySelector(".pr-title")?.textContent, "app", "the project's name, wherever its map is saved");
 });
 
 test("Try again requires the same project, target and original field, whatever else in the map changed (#1367)", async () => {

@@ -19,6 +19,7 @@ use studio_server::{
     },
     map_edits::PendingEdits,
     micro_worlds::{Phase, View as WorldView, WorldsState},
+    personal_map::Which,
     pr_briefs::BriefInfo,
     prs::Ready,
     ratify::Pending,
@@ -315,7 +316,9 @@ fn empty(status: Status) -> MapState {
         status,
         source: None,
         from: None,
+        file: None,
         personal: false,
+        other_map: None,
         ignored_by: None,
         backup: None,
         pending: None,
@@ -654,6 +657,19 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
                     path: "/repo/system-map.json".into(),
                     pr_muted,
                 }),
+                ..empty(Status::Loaded)
+            }),
+        ));
+    }
+    // A Personal map beside the team's, then the team's beside it.
+    for (personal, other) in [(true, Which::Team), (false, Which::Mine)] {
+        samples.push((
+            "MapState",
+            json(MapState {
+                source: Some("{ \"parts\": [] }".into()),
+                from: Some(ReadFrom::Checkout),
+                personal,
+                other_map: Some(other),
                 ..empty(Status::Loaded)
             }),
         ));

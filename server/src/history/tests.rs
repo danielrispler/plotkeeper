@@ -91,14 +91,43 @@ fn a_github_remote_gives_the_commit_url_in_either_spelling() {
     assert_eq!(github_commit_url("/tmp/origin.git", "abc"), None);
 }
 
+/// A Personal map of the text `map` in `repo`'s Git folder: its file.
+fn personal_map(repo: &Path, map: &str) -> std::path::PathBuf {
+    let file = repo.join(".git/plotkeeper/system-map.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, map).unwrap();
+    file
+}
+
+#[test]
+fn a_personal_map_beside_a_teams_places_every_commit_on_its_own_parts() {
+    let rig = Rig::new();
+    let repo = rig.dir.path();
+    rig.commit("The map", &[("system-map.json", MAP)]);
+    let touched = rig.commit("Touch a", &[("a/x", "1")]);
+    rig.commit("Touch b", &[("b/x", "1")]);
+    let mine = MAP.replace(r#""id":"a""#, r#""id":"mine""#);
+    let file = personal_map(repo, &mine);
+    assert_eq!(rig.labels("mine"), ["Touch a"]);
+    assert!(rig.labels("a").is_empty());
+    let effect = serde_json::to_value(at(repo, &touched).unwrap()).unwrap();
+    assert_eq!(effect["source"], system_map::convert(&mine).unwrap());
+    assert_eq!(effect["parts"], serde_json::json!(["mine"]));
+    assert_eq!(effect["placement"], "today");
+    // Without it, the team's own map of each commit again.
+    std::fs::remove_file(file).unwrap();
+    let effect = serde_json::to_value(at(repo, &touched).unwrap()).unwrap();
+    assert_eq!(effect["parts"], serde_json::json!(["a"]));
+    assert_eq!(effect["placement"], "own");
+}
+
 #[test]
 fn history_lists_touches_before_and_after_tracking_newest_first() {
     let rig = Rig::new();
     rig.commit("Before the map", &[("a/old", "1")]);
-    crate::personal_map::exclude(rig.dir.path()).unwrap();
-    std::fs::write(rig.dir.path().join("system-map.json"), MAP).unwrap();
+    let personal = personal_map(rig.dir.path(), MAP);
     assert_eq!(rig.labels("a"), ["Before the map"]);
-    crate::personal_map::track(rig.dir.path()).unwrap();
+    std::fs::remove_file(personal).unwrap();
     rig.commit("The map is born (#1)", &[("system-map.json", MAP)]);
     rig.commit("Touch b", &[("b/x", "1")]);
     rig.commit("Touch a (#2)", &[("a/x", "1")]);
@@ -172,8 +201,7 @@ fn caught_up_commits_are_told_from_fogged_ones() {
         if tracked {
             rig.commit("The map", &[("system-map.json", MAP)]);
         } else {
-            crate::personal_map::exclude(repo).unwrap();
-            std::fs::write(repo.join("system-map.json"), MAP).unwrap();
+            personal_map(repo, MAP);
             rig.commit("Before", &[("a/x", "0")]);
         }
         let data = tempfile::tempdir().unwrap();
@@ -428,8 +456,7 @@ fn history_tracks_personal_paths_and_local_commits_while_origin_stands_still() {
             "refs/remotes/origin/main",
         ],
     );
-    crate::personal_map::exclude(repo).unwrap();
-    let write = |text: &str| std::fs::write(repo.join("system-map.json"), text).unwrap();
+    let write = |text: &str| drop(personal_map(repo, text));
     let state = || serde_json::to_value(crate::map::read_shown(repo)).unwrap();
     write(MAP);
     let first = state();
