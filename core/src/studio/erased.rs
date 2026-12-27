@@ -65,6 +65,10 @@ impl Studio {
         // An id that a `/clear` gave names no other session either, should one still list it.
         self.rows
             .retain(|alias, row| !ids.contains(alias) || ids.contains(row));
+        // A worker that waits for it as its root waits for none, as in a saved state (`state_without`).
+        for conversation in self.agy.conversations.values_mut() {
+            conversation.root.take_if(|root| gone.contains(root));
+        }
         self.slot
             .take_if(|s| gone.contains(&s.session().agent.id) && !resumed(s.session()));
         self.stored_work

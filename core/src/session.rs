@@ -1417,7 +1417,7 @@ impl Session {
                         let mut lines = event.reply().lines().map(str::trim);
                         agent.result = lines.find(|line| !line.is_empty()).map(Into::into);
                         agent.message = event.reply().into();
-                        agent.end(None, at);
+                        agent.end(event.failed().map(|_| "failed"), at);
                     }
                     _ => {}
                 }

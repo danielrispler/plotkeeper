@@ -1411,11 +1411,20 @@ fn an_agy_workers_stop_ends_it_unless_it_waits() {
         ),
     ];
     for (stop, status, ended_at) in rows {
-        let studio = Studio::replayed([
+        let lines = [
             turn_start("root", "root", 1, "go"),
             turn_start("root", "worker", 2, "look"),
             rooted("root", "worker", "Stop", 4, stop.clone()),
-        ]);
+        ];
+        // agy's hooks run in the background, so its `Stop` can be its first line to land.
+        let first = Studio::replayed([&lines[0], &lines[2]]);
+        let worker = &first.session("root").unwrap().agents[0];
+        assert_eq!(
+            (&worker.status, worker.ended_at),
+            (&status, ended_at),
+            "{stop}: alone"
+        );
+        let studio = Studio::replayed(&lines);
         let root = studio.session("root").unwrap();
         assert_eq!(
             root.state,

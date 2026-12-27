@@ -49,6 +49,7 @@ impl StoredSession {
     /// Drops each alias that is not in `ids`: it names another session now.
     pub fn keep_aliases(&mut self, ids: &[String]) {
         self.aliases.retain(|alias| ids.contains(alias));
+        (self.subagent_conversations).retain(|alias, _| ids.contains(alias));
     }
 }
 

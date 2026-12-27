@@ -332,4 +332,28 @@ fn a_saved_states_worker_forgets_its_deleted_root() {
         "the worker stays"
     );
     assert!(is_state_without(&left, &saved, &erasure(&[AGY])));
+
+    // Nor does the studio, so a resume of the deleted session does not take it in.
+    let mut studio = Studio::replayed([agy_worker(AT + 1)]);
+    studio.erase(&erasure(&[AGY]));
+    studio.apply(&agy(AT + 2));
+    assert_eq!(studio.ids_in_memory(AGY), [AGY]);
+    assert_eq!(studio.ids_in_memory(WORKER), [WORKER]);
+}
+
+/// A stored session whose worker became a session of its own meanwhile comes back without it, and leaves that one as it is.
+#[test]
+fn a_stored_session_comes_back_without_a_worker_that_is_a_session_of_its_own() {
+    let mut studio = Studio::replayed([agy(1_000), agy_worker(1_100)]);
+    let mut stored = studio.stored(AGY).unwrap();
+    studio.let_go(&[AGY.into()]);
+    studio.apply(&agy_worker(2_000));
+    stored.keep_aliases(&[AGY.into()]);
+    let text = serde_json::to_string(&stored).unwrap();
+    let conversations = text.split_once("subagent_conversations");
+    assert!(conversations.is_none(), "no part of it stays in the file");
+    studio.come_back(stored);
+
+    assert_eq!(studio.ids_in_memory(WORKER), [WORKER]);
+    assert_eq!(studio.ids_in_memory(AGY), [AGY]);
 }
