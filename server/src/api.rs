@@ -325,6 +325,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             &arg::<String>(a, "project")?,
             arg(a, "which")?,
         )),
+        "map_moved_seen" => res(crate::personal_map::map_moved_seen(arg(a, "project")?)),
         "map_track" => res(app.drafts.track_map(&arg::<String>(a, "project")?)),
         "map_setup_agents" => res(app.drafts.setup_agents(&arg::<String>(a, "project")?)),
         "map_setup" => res(app.drafts.setup(&arg::<String>(a, "project")?)),

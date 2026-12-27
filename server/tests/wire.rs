@@ -19,7 +19,7 @@ use studio_server::{
     },
     map_edits::PendingEdits,
     micro_worlds::{Phase, View as WorldView, WorldsState},
-    personal_map::Which,
+    personal_map::{RootMap, Which},
     pr_briefs::BriefInfo,
     prs::Ready,
     ratify::Pending,
@@ -319,6 +319,8 @@ fn empty(status: Status) -> MapState {
         file: None,
         personal: false,
         other_map: None,
+        moved: false,
+        root_map: None,
         ignored_by: None,
         backup: None,
         pending: None,
@@ -670,6 +672,20 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
                 from: Some(ReadFrom::Checkout),
                 personal,
                 other_map: Some(other),
+                ..empty(Status::Loaded)
+            }),
+        ));
+    }
+    // An earlier version's map moved, beside another one at the root; then a map found there alone.
+    for (moved, root_map) in [(true, RootMap::Differs), (false, RootMap::Found)] {
+        samples.push((
+            "MapState",
+            json(MapState {
+                source: Some("{ \"parts\": [] }".into()),
+                from: Some(ReadFrom::Checkout),
+                personal: moved,
+                moved,
+                root_map: Some(root_map),
                 ..empty(Status::Loaded)
             }),
         ));

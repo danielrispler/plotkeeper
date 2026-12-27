@@ -80,6 +80,10 @@ pub struct MapState {
     pub personal: bool,
     /// The map that is there and not shown: the team's beside a Personal map, or the Personal map once the user chose the team's.
     pub other_map: Option<crate::personal_map::Which>,
+    /// A map an earlier version saved at the root moved into the Git folder, and the page has not said so yet (`map_moved_seen`).
+    pub moved: bool,
+    /// What there is to ask about a map at the main checkout's root that Git does not track.
+    pub root_map: Option<crate::personal_map::RootMap>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ignored_by: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -741,6 +745,10 @@ fn read_checked(
             Err(why) => vec![why],
         };
     }
+    if let Ok(main) = studio_workbench::main_checkout(repo) {
+        state.moved = crate::personal_map::moved(repo, &main);
+        state.root_map = crate::personal_map::root_map(&main);
+    }
     if state.status == Status::Loaded
         && let Some(shown) = &state.source
     {
@@ -817,18 +825,19 @@ pub(crate) fn read_pending(file: &Path) -> Option<PendingFile> {
 /// Where a map was found, its text or why it cannot be read, and for a `checkout` one its file.
 type Found = (ReadFrom, Result<String, String>, Option<PathBuf>);
 
-/// The team's map of the main checkout `main`, in [`read_team`]'s order, with the default branch's text in `committed`; and the draft
-/// PR it waits on, when that is where it is.
+/// The team's map of the main checkout `main`, in [`read_team`]'s order, with the default branch's text in `committed` and the
+/// checkout's in `at_root`; and the draft PR it waits on, when that is where it is.
 fn team_source(
     main: &str,
     committed: Option<String>,
+    at_root: Option<Result<String, String>>,
     pending: impl FnOnce(&str) -> Option<PathBuf>,
 ) -> (Option<Found>, Option<PendingPr>) {
     if let Some(text) = committed {
         return (Some((ReadFrom::DefaultBranch, Ok(text), None)), None);
     }
     let checkout = crate::personal_map::team_file(Path::new(main));
-    if let Some(text) = text_in(&checkout) {
+    if let Some(text) = at_root {
         return (Some((ReadFrom::Checkout, text, Some(checkout))), None);
     }
     let Some(found) = pending(main).as_deref().and_then(read_pending) else {
@@ -863,6 +872,8 @@ fn read_from(
         file: None,
         personal: false,
         other_map: None,
+        moved: false,
+        root_map: None,
         ignored_by: None,
         backup: None,
         pending: None,
@@ -915,9 +926,17 @@ fn read_from(
             None
         }
     };
-    let (team, waiting) = team_source(&main, committed, pending);
+    let root = Path::new(&main);
+    // The root before the Git folder: a map on its way from the one to the other (`personal_map::move_in`) is in one of them.
+    let at_root = match committed {
+        None => text_in(&crate::personal_map::team_file(root)),
+        Some(_) => None,
+    };
     let mine = crate::personal_map::held(repo)
         .and_then(|file| Some((ReadFrom::Checkout, text_in(&file)?, Some(file))));
+    // Beside a Personal map, a map at the root that Git does not track is no team's (`MapState::root_map`).
+    let at_root = at_root.filter(|_| mine.is_none() || crate::personal_map::tracked(root));
+    let (team, waiting) = team_source(&main, committed, at_root, pending);
     let (from, text, file) = match (mine, team) {
         (Some(mine), None) => {
             state.personal = true;
@@ -1498,6 +1517,12 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
         );
     }
     let repo = Path::new(&project);
+    // Before anything of the map is read. A folder in no repository has none to move.
+    if let Err(why) = crate::personal_map::move_in(repo, &crate::map_draft::Disk)
+        && studio_workbench::main_checkout(repo).is_ok()
+    {
+        log::warn!("map: the map of {project} was not moved into its .git folder: {why}");
+    }
     let file = state_file()?;
     // The first map with this build is every part's staleness baseline.
     if let Err(why) = crate::staleness::start(&file, &project, crate::ratify::now()) {
