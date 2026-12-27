@@ -7,6 +7,7 @@
 //! - `UserState` is Daniel's per-project choices (never in the repository); a ticket adds a `#[serde(default)]` field.
 //! - `Fetches` guards every `git fetch` of a repository: use `Fetches::run` for any new trigger.
 
+use crate::settings::{pr_consent, reviews_alone};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -1623,8 +1624,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
         unmark(state.ci.as_mut());
     }
     state.ready = app.prs.ready(&project);
-    state.pr_consent = crate::settings::pr_consent(&project);
-    state.reviews_alone = crate::settings::reviews_alone(&project);
+    (state.pr_consent, state.reviews_alone) = (pr_consent(&project), reviews_alone(&project));
     app.briefs.annotate(&project, &mut state.ready);
     let known;
     (state.ratify, known) = pending_ratify(app, &project, &refs);
