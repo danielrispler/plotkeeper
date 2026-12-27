@@ -10,7 +10,7 @@ npx plotkeeper
 
 Runs locally. Free to explore. You choose when to use an AI model. [See what is sent, and when](docs/privacy.md).
 
-On a repository that isn't yours? The map you explain is saved for you alone, outside your project's files: it lives in the repository's `.git` folder, so no commit or push takes it along. **Share with the team** is a press of its own.
+Your map is yours alone, outside the project's files, until you press **Share with the team**.
 
 Works with Claude Code, Codex, Antigravity CLI, Cursor, OpenCode, Qwen Code, GitHub Copilot and Cline, on macOS, Linux and Windows (preview). PR explanations need Claude Code.
 
@@ -62,8 +62,6 @@ Built independently by [Daniel Rispler](https://github.com/danielrispler). Feedb
 
 <details>
 <summary><b>What each agent shows</b></summary>
-
-All eight show on the map while they work, with the files each turn changed.
 
 | Agent | Says when it needs you | Context size | Sessions already open when you connect |
 | --- | :---: | :---: | --- |
