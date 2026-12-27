@@ -78,6 +78,14 @@ impl Studio {
                         session.project = crate::session::project_of(&session.cwd).into();
                     }
                 }
+                // A build from before #1786 drops the root that a worker's conversation names, and keeps the rest.
+                for (id, row) in &state.rows {
+                    if (state.sessions.get(row)).is_some_and(|s| s.subagent(id).is_some())
+                        && let Some(conversation) = state.agy.conversations.get_mut(id)
+                    {
+                        conversation.root.get_or_insert_with(|| row.clone());
+                    }
+                }
                 *self = state;
                 Some(self.log_end.clone())
             }

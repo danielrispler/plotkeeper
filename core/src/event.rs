@@ -74,8 +74,10 @@ pub(crate) enum Happened {
     /// The subagent that sent the line ended.
     SubagentEnd,
     /// The subagent that sent the line is a conversation of its own, and names only the session at the top of those that
-    /// started it: agy's (#1786).
-    WorksForSession,
+    /// started it: agy's (#1786). `starts` when the line starts a turn of it.
+    WorksForSession {
+        starts: bool,
+    },
     /// The model the session runs at, as the agent last said.
     Model(String),
     /// How full the session's context is, in tokens, where its agent's hooks say (OpenCode's, #719);

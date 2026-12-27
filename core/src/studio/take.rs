@@ -20,6 +20,25 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 impl Studio {
+    /// Whether `event`, whose line names `own_id`, is of the row a worker had until it joined its session (#1786): a name, a
+    /// hide or its process's end written of that row is not its session's.
+    fn names_joined_worker(&self, own_id: &str, event: &Event) -> bool {
+        let session = self.sessions.get(&event.session_id);
+        event.session_id != own_id && session.is_some_and(|s| s.subagent(own_id).is_some())
+    }
+
+    /// Keeps the session that `event` is of as the row of `own_id`, the id its line names, and of the worker that sent it when
+    /// that is a conversation of its own: its lines name it alone.
+    fn keep_row(&mut self, own_id: &str, event: &Event) {
+        let sends = event.has(|h| matches!(h, Happened::WorksForSession { .. }));
+        let worker = event.agent_id.as_deref().filter(|_| sends);
+        for id in [Some(own_id), worker].into_iter().flatten() {
+            if id != event.session_id {
+                self.rows.insert(id.to_owned(), event.session_id.clone());
+            }
+        }
+    }
+
     /// Takes one event of a log line into its session's row, and returns what the shell must do.
     pub(super) fn take_event(
         &mut self,
@@ -29,6 +48,9 @@ impl Studio {
     ) -> Vec<Output> {
         let own_id = event.session_id.clone();
         event.session_id = self.row(&event);
+        if self.names_joined_worker(&own_id, &event) {
+            return Vec::new();
+        }
         // A line the server wrote is Claude-shaped whatever the session's agent, so it reads as the
         // session's own agent's (#352).
         if event.written_by_studio()
@@ -37,15 +59,7 @@ impl Studio {
             event.capabilities = session.capabilities;
         }
         let continues = event.session_id != own_id && !self.rows.contains_key(&own_id);
-        if event.session_id != own_id {
-            self.rows.insert(own_id.clone(), event.session_id.clone());
-        }
-        // The lines of a worker that is a conversation of its own name it alone, so its id names its session.
-        if event.has(|h| matches!(h, Happened::WorksForSession))
-            && let Some(worker) = &event.agent_id
-        {
-            self.rows.insert(worker.clone(), event.session_id.clone());
-        }
+        self.keep_row(&own_id, &event);
         if let Some(turn) = event.happened.iter().find_map(|h| match h {
             Happened::RoundExtracted(turn) => Some(turn),
             _ => None,

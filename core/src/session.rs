@@ -806,6 +806,14 @@ impl Subagent {
         self.ended_at.get_or_insert(at);
     }
 
+    /// It runs, again when it had ended, if `on`.
+    fn runs(&mut self, on: bool) {
+        if on {
+            self.status = Status::Running;
+            self.ended_at = None;
+        }
+    }
+
     /// It ended with a status other than `completed`, such as `killed`.
     pub fn failed(&self) -> bool {
         matches!(self.status, Status::Ended(_))
@@ -1190,6 +1198,10 @@ impl Session {
             agent.result = turn.message;
             agent.message = turn.reply;
         }
+        if worker.ended {
+            let at = agent.agent.last_event_at;
+            agent.end(None, at);
+        }
         self.settle_state();
     }
 
@@ -1321,7 +1333,7 @@ impl Session {
             self.agent(&id, at).end(status.as_deref(), at);
         }
         // Such a worker is no fork, and its session's own even when another worker started it.
-        let of_session = event.has(|h| matches!(h, Happened::WorksForSession));
+        let of_session = event.has(|h| matches!(h, Happened::WorksForSession { .. }));
         if let Some(id) = event
             .agent_id
             .as_ref()
@@ -1384,15 +1396,17 @@ impl Session {
             let kind = event.tool().map(|t| &t.kind);
             let changed = kind == Some(&ToolKind::Edit) && event.tool_succeeds()
                 || kind == Some(&ToolKind::Command) && worktree_changed && event.ran();
+            // Sent before its end and landed after, a line runs it no more.
+            let late = agent.ended_at.is_some_and(|end| at < end);
             for happened in &event.happened {
                 match happened {
                     // A step after its end means its parent continued it (`SendMessage`).
                     Happened::ToolStart { tool, id } => {
                         let step = Step::new(&tool.name, &tool.input, &event.cwd);
                         agent.agent.step(step, id, at);
-                        agent.status = Status::Running;
-                        agent.ended_at = None;
+                        agent.runs(!late);
                     }
+                    Happened::WorksForSession { starts } => agent.runs(*starts && !late),
                     Happened::ToolEnd { id, .. } => {
                         agent.agent.step_done(id, at);
                         if changed {
@@ -1486,11 +1500,14 @@ impl Session {
         self.resolve(|(_, agent)| ended(agent));
     }
 
-    /// The subagent a wake-up with no markup is taken to be from: the one that sent the latest
-    /// event, as its report is what wakes the session (its `Stop` may land after the wake-up);
-    /// empty when there is none.
+    /// The subagent a wake-up with no markup is taken to be from: the one that ended last since the
+    /// turn before the wake-up's started, as its report is what wakes the session, or else the one that sent the
+    /// latest event (its `Stop` may land after the wake-up); empty when there is none.
     pub(crate) fn woken_by(&self) -> String {
-        let last = self.agents.iter().max_by_key(|a| a.agent.last_event_at);
+        let since = (self.turns.iter().nth_back(1)).map_or(0, |turn| turn.started_at);
+        let ended = self.agents.iter().filter(|a| a.ended_at >= Some(since));
+        let last = (ended.max_by_key(|a| a.ended_at))
+            .or_else(|| self.agents.iter().max_by_key(|a| a.agent.last_event_at));
         last.map(|a| a.agent.id.clone()).unwrap_or_default()
     }
 
@@ -1946,8 +1963,14 @@ impl Session {
                 .entry(root.clone())
                 .or_insert_with(|| (tree.clone(), None));
         }
+        // One recorded before the turn's own end, though its line landed after, is not the turn's last.
+        let past = turn
+            .ended_at
+            .is_some_and(|end| event.studio_received_ms < end);
         for (root, tree) in &event.studio_turn_end {
-            if let Some(trees) = turn.trees.get_mut(root) {
+            if let Some(trees) = turn.trees.get_mut(root)
+                && !(past && trees.1.is_some())
+            {
                 trees.1 = Some(tree.clone());
             }
         }

@@ -421,6 +421,7 @@ impl Adapter {
 /// branch are not the session's, and its turn's end is its own when `ends`.
 fn as_worker(event: &mut Event, root: &str, ends: bool) {
     let worker = std::mem::replace(&mut event.session_id, root.into());
+    let starts = event.has(|h| matches!(h, Happened::TurnStart { .. }));
     // agy numbers a call by its step in its conversation, so another agent of the session can have the same.
     let own = |call: String| own_call(&worker, &call);
     event.happened = std::mem::take(&mut event.happened)
@@ -451,7 +452,7 @@ fn as_worker(event: &mut Event, root: &str, ends: bool) {
                 _ => return None,
             })
         })
-        .chain([Happened::WorksForSession])
+        .chain([Happened::WorksForSession { starts }])
         .collect();
     event.agent_id = Some(worker);
     event.prompt_id = None;

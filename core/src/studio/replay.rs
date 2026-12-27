@@ -124,9 +124,6 @@ impl Studio {
             if let Some(session) = self.sessions.get_mut(root) {
                 session.take_in(worker, |call| agy::own_call(&id, call), &self.roots);
             }
-            if self.held.as_ref() == Some(&id) {
-                self.held = None;
-            }
             if self.selected.as_ref() == Some(&id) {
                 self.selected = Some(root.into());
                 self.viewed = Some(id.clone());
