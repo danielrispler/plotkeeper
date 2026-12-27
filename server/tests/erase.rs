@@ -2086,13 +2086,6 @@ fn a_stop_after_the_refs_are_gone_is_finished_by_the_next_start() {
         );
         let lock = repository.path().join(".git/packed-refs.lock");
         std::fs::write(&lock, "").unwrap();
-        // Read by its own name: a temporary file beside it can be gone at once.
-        let file = || {
-            let entries = std::fs::read_dir(folder.path("deleting")).ok()?;
-            let mut names = entries.map(|e| e.unwrap().file_name().into_string().unwrap());
-            let name = format!("deleting/{}", names.find(|n| n.starts_with(GONE))?);
-            Some((std::fs::read(folder.path(&name)).ok()?, name))
-        };
         let known = |bytes: &[u8]| {
             let line = bytes.split(|b| *b == b'\n').next().unwrap();
             let said: Value = serde_json::from_slice(line).unwrap();
@@ -2105,14 +2098,22 @@ fn a_stop_after_the_refs_are_gone_is_finished_by_the_next_start() {
         let app = running.app.clone();
         let (bytes, name) = std::thread::scope(|threads| {
             let erased = threads.spawn(move || studio_server::erase_session(&app, GONE));
-            wait_for("the file says where the refs are", || {
-                file().is_some_and(|(bytes, _)| known(&bytes))
+            // Asked of plotkeeper: Windows refuses to replace a file that is being read, and the deletion would stop there.
+            let refs = json!([format!("the git refs of its turns in {}", repository.root)]);
+            wait_for("only its refs are left, at the repository", || {
+                unfinished(&running)
+                    .first()
+                    .is_some_and(|d| d["left"] == refs)
             });
-            let at_the_delete = file().unwrap();
+            let mut files = std::fs::read_dir(folder.path("deleting")).unwrap();
+            let file = files.next().unwrap().unwrap();
+            let name = format!("deleting/{}", file.file_name().to_str().unwrap());
+            let bytes = std::fs::read(file.path()).unwrap();
+            assert!(known(&bytes), "{}", String::from_utf8_lossy(&bytes));
             assert_eq!(repository.refs(), before);
             std::fs::remove_file(&lock).unwrap();
             erased.join().unwrap().unwrap();
-            at_the_delete
+            (bytes, name)
         });
         assert_eq!(repository.refs(), without_its_own(&before));
         assert_eq!(deleting(&by_name(&folder)), Vec::<String>::new());
