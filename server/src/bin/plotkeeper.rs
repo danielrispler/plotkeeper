@@ -328,6 +328,8 @@ fn disconnect(home: &Path, names: &[&str]) -> Result<(), String> {
         let failed = uninstall_diffs(home, &mut maps);
         // Last, so the maps that stay are what uninstall ends with (#1744).
         for (file, project) in maps {
+            // Git names its folder with `/` on Windows too.
+            let file: std::path::PathBuf = file.components().collect();
             println!("Your map of {project} stays: {}", file.display());
         }
         failed

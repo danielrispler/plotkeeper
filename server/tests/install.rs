@@ -3705,7 +3705,11 @@ fn uninstall_names_each_personal_map_that_stays_once_per_repository_and_deletes_
     let out = uninstall_with_git(&machine, command, "");
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(out.status.success(), "{out:?}");
-    let stays = format!("Your map of mapped stays: {}", map.display());
+    let native: PathBuf = map.components().collect();
+    let native = native.display().to_string();
+    // What `canonicalize` puts before a Windows path.
+    let native = native.strip_prefix(r"\\?\").unwrap_or(&native);
+    let stays = format!("Your map of mapped stays: {native}");
     assert_eq!(text.matches("Your map of").count(), 1, "{text}");
     assert!(text.trim_end().ends_with(&stays), "{text}");
     assert!(!text.contains(plain.to_str().unwrap()), "{text}");
