@@ -96,7 +96,7 @@
       <li><strong>Test</strong> in Settings: one tiny call to the writer you picked.</li>
       </ul>
       <p>Around a background run, or when you press Detect again, plotkeeper may also run <code>claude -p /usage</code> to read how much of your plan is used.</p>
-      <p>A background run (a map text review, First map, Update map, Draft laws, Back a law or Explore this) works in a sandbox on a copy. The sandbox blocks credential folders such as <code>~/.ssh</code> and plotkeeper’s own data folder. It does not block reading the rest of your home folder. On Linux, a run that uses a shell (Back a law) also blocks the rest of your home folder, apart from the toolchains it needs. Windows has no such sandbox: there a run gets no shell, Claude Code's own permission rules keep its file tools out of those folders, and Back a law does not run.</p>
+      <p>A background run (a map text review, First map, Update map, Draft laws, Back a law or Explore this) works in a sandbox on a copy. The sandbox blocks credential folders such as <code>~/.ssh</code> and plotkeeper’s own data folder. After version 0.13.0 it also blocks the folders where Codex and Antigravity keep their logins, <code>~/.codex</code> and <code>~/.gemini</code>. It does not block reading the rest of your home folder. On Linux, a run that uses a shell (Back a law) also blocks the rest of your home folder, apart from the toolchains it needs. Windows has no such sandbox: there a run gets no shell, Claude Code's own permission rules keep its file tools out of those folders, and Back a law does not run.</p>
       <h2>What is sent to GitHub and your git host</h2>
       <p>These use your own <code>gh</code> and <code>git</code>, with your own login.</p>
       <ul>
