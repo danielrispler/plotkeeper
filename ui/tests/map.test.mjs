@@ -295,14 +295,15 @@ test("the plate's size here is the stylesheet's, so rim points land on the drawn
   assert.match(tokens, /--mist: #c4ccd6/);
 });
 
-test("Draft a map's prompt names the map file and the command that checks it", () => {
-  assert.match(draftPrompt, /system-map\.json/);
-  assert.ok(draftPrompt.includes("run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes."));
-  assert.ok(draftPrompt.includes("If neither can run in your sandbox, say so and ask the user to run it."));
-  assert.match(draftPrompt, /purpose/);
-  assert.doesNotMatch(draftPrompt, /\blaws?\b/i);
-  assert.match(draftPrompt, /holds/);
-  assert.match(draftPrompt, /Add the extractors its `note:` lines suggest to `extractors`\./);
+test("Draft a map's prompt names the map file in the main checkout and the command that checks it", () => {
+  const prompt = draftPrompt("/w/main");
+  assert.ok(prompt.includes("`.plotkeeper/system-map.json` in this repository's main checkout, `/w/main`."), prompt);
+  assert.ok(prompt.includes("run `plotkeeper map check --map .plotkeeper/system-map.json`, or `npx -y --fetch-retries=0 plotkeeper map check --map .plotkeeper/system-map.json` if plotkeeper is not installed, and fix what it reports until it passes."));
+  assert.ok(prompt.includes("If neither can run in your sandbox, say so and ask the user to run it."));
+  assert.match(prompt, /purpose/);
+  assert.doesNotMatch(prompt, /\blaws?\b/i);
+  assert.match(prompt, /holds/);
+  assert.match(prompt, /Add the extractors its `note:` lines suggest to `extractors`\./);
 });
 
 test("a part's sheet gives its purpose, then each held item with its key files, and its plate's hover text the purpose", () => {
@@ -730,10 +731,10 @@ test("the copy-prompt carries the skeleton, asks for zone text when zoned withou
   ];
   for (const [name, file, asks] of cases) {
     const skeleton = JSON.stringify(file);
-    const prompt = scanPrompt(skeleton);
+    const prompt = scanPrompt(skeleton, "/w/main");
     assert.ok(prompt.includes(JSON.stringify(JSON.parse(skeleton), null, 2)), name);
-    assert.match(prompt, /system-map\.json at the root of this repository's main checkout/, name);
-    assert.ok(prompt.includes("run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes."), name);
+    assert.ok(prompt.includes("`.plotkeeper/system-map.json` in this repository's main checkout, `/w/main`."), `${name}: ${prompt}`);
+    assert.ok(prompt.includes("run `plotkeeper map check --map .plotkeeper/system-map.json`, or `npx -y --fetch-retries=0 plotkeeper map check --map .plotkeeper/system-map.json` if plotkeeper is not installed, and fix what it reports until it passes."), name);
     assert.ok(prompt.includes("If neither can run in your sandbox, say so and ask the user to run it."), name);
     assert.equal(zoneAsk.test(prompt), asks, `${name}: ${prompt}`);
     assert.doesNotMatch(prompt.split("\n\n")[0], /\blaws?\b/i, name);
@@ -1116,7 +1117,7 @@ test("a failed Map draft group shows its Retry's usage by plan, and the ready dr
   const doc = parseMap(JSON.stringify({ version: 2, parts: ["a", "b"].map((id) => part(id)), actors: [], links: [], laws: [], zones: [] }));
   assert.ok(doc.ok);
   const group = (state, estimate) => ({ parts: ["a"], zones: [], state, why: "timed out", redraft: false, undone: false, estimate });
-  const draft = (groups, ready, cost) => ({ map: "", groups, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready, path: "/w/app/system-map.json", pr_muted: null, cost });
+  const draft = (groups, ready, cost) => ({ map: "", groups, verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready, path: "/w/app/.git/plotkeeper/system-map.json", pr_muted: null, cost });
   const acts = /** @type {any} */ ({ retry() {} });
   const { hintOf } = await import("../../dist/dom.js");
   for (const { plan, figure: estimate, line, hover } of usagePlans) {
@@ -1142,9 +1143,10 @@ test("a failed Map draft group shows its Retry's usage by plan, and the ready dr
     assert.ok(listeners.focus && listeners.pointerenter, `${name}: the redrawn line opens its hover`);
   }
   const took = figure("about 3% of the 5-hour window");
-  assert.deepEqual(costWords(headOf(draft([], true, took), doc, "draft /w/app", 0)), ["Took about 3% of the 5-hour window"]);
-  assert.deepEqual(costWords(headOf(draft([], false, took), doc, "draft /w/app", 0)), [], "not until the draft is ready");
-  assert.deepEqual(costWords(headOf(draft([], true, null), doc, "draft /w/app", 0)), [], "none recorded, none shown");
+  assert.deepEqual(costWords(headOf(draft([], true, took), doc, "/w/app", 0)), ["Took about 3% of the 5-hour window"]);
+  assert.deepEqual(costWords(headOf(draft([], false, took), doc, "/w/app", 0)), [], "not until the draft is ready");
+  assert.deepEqual(costWords(headOf(draft([], true, null), doc, "/w/app", 0)), [], "none recorded, none shown");
+  assert.equal(headOf(draft([], true, took), doc, "/w/app", 0)[0].querySelector(".pr-title")?.textContent, "app", "the project's name, wherever its map is saved");
 });
 
 test("Try again requires the same project, target and original field, whatever else in the map changed (#1367)", async () => {

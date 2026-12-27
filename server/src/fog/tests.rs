@@ -378,7 +378,7 @@ fn card(rig: &Rig, part: &str) -> Vec<String> {
 /// Mark as caught up on `part` with the commits its card listed.
 fn know(rig: &Rig, part: &str, listed: &[String]) {
     let listed = listed.iter().cloned().collect();
-    clear_commits(&rig.file(), &rig.main, &listed, &rig.set(&[part])).unwrap();
+    clear_commits(&rig.file(), &rig.main, None, &listed, &rig.set(&[part])).unwrap();
 }
 
 #[test]
@@ -628,7 +628,14 @@ fn clearing_a_set_of_commits_from_a_set_of_parts_leaves_the_rest() {
     rig.commit(&[("a/x", "3"), ("b/x", "3")]);
     rig.fog();
     let commits: HashSet<String> = [first.clone()].into();
-    clear_commits(&rig.file(), &rig.main, &commits, &rig.set(&["a", "c"])).unwrap();
+    clear_commits(
+        &rig.file(),
+        &rig.main,
+        None,
+        &commits,
+        &rig.set(&["a", "c"]),
+    )
+    .unwrap();
     let raw = rig.raw();
     assert_eq!(raw.parts["a"].len(), 1, "only that commit left a");
     assert_ne!(raw.parts["a"][0].commit, first);
@@ -936,8 +943,14 @@ fn catching_up_clears_only_the_paths_the_part_owns_in_what_it_covered() {
     rig.commit(&[("a/x", "3")]);
     let later = rig.head();
     rig.fog_on(BASE);
-    crate::part_catch_ups::complete(&rig.file(), &rig.main, "a", std::slice::from_ref(&covered))
-        .unwrap();
+    crate::part_catch_ups::complete(
+        &rig.file(),
+        &rig.main,
+        None,
+        "a",
+        std::slice::from_ref(&covered),
+    )
+    .unwrap();
     let unread = unread(&read_user(&rig.file(), &rig.main), BASE);
     let commits = |part: &str| -> Vec<String> {
         unread[part]
@@ -947,32 +960,69 @@ fn catching_up_clears_only_the_paths_the_part_owns_in_what_it_covered() {
             .collect()
     };
     assert_eq!((commits("a"), commits("b")), (vec![later], vec![covered]));
-    // A brief chapter of PR 7 that lights a, read to its end after the merge: a's paths of that PR go, b's stay.
-    let rig = Rig::personal();
-    rig.open();
-    rig.branch();
-    rig.commit(&[("a/x", "2"), ("b/x", "2")]);
-    let x = rig.head();
-    rig.squash();
-    rig.read_merged(0, &x, &[&["a"]]);
-    assert_eq!(rig.fog_on(BASE), strengths(&[("b", Strength::Thin)]));
+    // A brief chapter of PR 7 that lights a, read to its end after the merge, before the walk or after it: a's paths of that PR go, b's
+    // stay. So they do beside a Personal map, whose parts the brief does not light.
+    for (beside, walked) in [(false, false), (false, true), (true, false), (true, true)] {
+        let rig = if beside { Rig::new() } else { Rig::personal() };
+        if beside {
+            save_mine(Path::new(&rig.main), MINE);
+        }
+        rig.open();
+        rig.branch();
+        rig.commit(&[("a/x", "2"), ("b/x", "2")]);
+        let x = rig.head();
+        rig.squash();
+        if walked {
+            assert_eq!(rig.fog_on(BASE).len(), 2);
+        }
+        rig.read_merged(0, &x, &[&["a"]]);
+        rig.commit(&[("ign/x", "2")]);
+        let case = format!("beside {beside}, walked {walked}");
+        assert_eq!(
+            rig.fog_on(BASE),
+            strengths(&[("b", Strength::Thin)]),
+            "{case}"
+        );
+        assert_eq!(
+            rig.fog_on(MINE),
+            strengths(&[("rest", Strength::Thin)]),
+            "{case}"
+        );
+    }
 }
 
 #[test]
-fn a_brief_read_before_the_merge_of_a_commit_with_no_map_files_only_what_changed_after() {
-    let rig = Rig::personal();
-    rig.open();
-    rig.branch();
-    rig.commit(&[("a/x", "2"), ("b/x", "2"), ("c/x", "2")]);
-    let x = rig.head();
-    // Chapters light a and b; c is in no chapter, so it keeps its change whatever was read.
-    rig.read(0, &x, &[&["a", "b"]], 1);
-    rig.commit(&[("b/x", "3")]);
-    rig.squash();
-    assert_eq!(
-        rig.fog_on(BASE),
-        strengths(&[("b", Strength::Thin), ("c", Strength::Thin)])
-    );
+fn a_brief_read_before_the_merge_files_only_the_paths_changed_after() {
+    // The commits hold no map; or they hold the team's, and beside it is a Personal map, whose parts no brief lights. In the last case
+    // the next landing hands the parts' files to others, and one walk reads both.
+    for (case, beside, later) in [
+        ("no map in the commits", false, false),
+        ("beside a Personal map", true, false),
+        ("beside one, the team's parts change later", true, true),
+    ] {
+        let rig = if beside { Rig::new() } else { Rig::personal() };
+        if beside {
+            save_mine(Path::new(&rig.main), MINE);
+        }
+        rig.open();
+        rig.branch();
+        rig.commit(&[("a/x", "2"), ("b/x", "2"), ("c/x", "2")]);
+        let x = rig.head();
+        // Chapters light a and b; c is in no chapter, so it keeps its change whatever was read.
+        rig.read(0, &x, &[&["a", "b"]], 1);
+        rig.commit(&[("b/x", "3")]);
+        rig.squash();
+        let squash = rig.head();
+        if later {
+            let renamed = BASE.replace(r#""id":"a","name":"A""#, r#""id":"front","name":"A""#);
+            rig.commit(&[("system-map.json", &renamed)]);
+        }
+        rig.fog_on(BASE);
+        let raw = rig.raw();
+        let left: Vec<&String> = raw.files[&squash].paths.keys().collect();
+        assert_eq!(left, ["b/x", "c/x"], "{case}");
+        assert!(raw.parts.is_empty(), "{case}");
+    }
 }
 
 #[test]
@@ -1061,6 +1111,130 @@ fn a_state_file_from_before_file_entries_reads_and_survives_the_first_walk() {
     assert_eq!(after.fog.parts, before.fog.parts);
     assert_eq!(after.fog.reads, before.fog.reads);
     assert_eq!(after.staleness, before.staleness);
+}
+
+// ---- A Personal map beside a team's (spec #1713, ticket #1747): what lands is filed by its paths, for both maps.
+
+/// A Personal map whose part ids are not `BASE`'s: `app` owns a/, `rest` owns b/ and c/.
+const MINE: &str = r#"{"version":2,"parts":[
+    {"id":"app","name":"App","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["a/"]},
+    {"id":"rest","name":"Rest","caption":"c","purpose":"p","holds":[],"tier":"core","paths":["b/","c/"]}],
+  "actors":[],"links":[],"ignored":[],"laws":[]}"#;
+
+/// Saves `map` as the Personal map of the repository at `main`.
+fn save_mine(main: &Path, map: &str) {
+    let place = main.join(".git/plotkeeper/system-map.json");
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    std::fs::write(place, map).unwrap();
+}
+
+#[test]
+fn beside_a_personal_map_what_lands_mists_the_parts_of_either_map_that_own_it() {
+    use crate::personal_map::{Which, map_show};
+    crate::isolated_home::set();
+    for (which, part, left) in [
+        (Which::Mine, "app", [("rest", Strength::Thin)]),
+        (Which::Team, "a", [("b", Strength::Thin)]),
+    ] {
+        let rig = Rig::new();
+        let main = Path::new(&rig.main);
+        rig.open();
+        // Filed by part, before the Personal map came.
+        rig.commit(&[("c/x", "2")]);
+        assert_eq!(rig.fog(), strengths(&[("c", Strength::Thin)]));
+        let before = rig.raw();
+        save_mine(main, MINE);
+        map_show(&rig.main, which).unwrap();
+        // A changed law is thick by part; beside a Personal map the mist is thin, by the files alone.
+        rig.commit(&[("a/x", "2"), ("b/x", "2"), ("system-map.json", LAW_CHANGED)]);
+        let commit = rig.head();
+        assert_eq!(
+            rig.fog_on(MINE),
+            strengths(&[("app", Strength::Thin), ("rest", Strength::Thin)]),
+            "{which:?}"
+        );
+        assert_eq!(
+            rig.fog(),
+            strengths(&[
+                ("a", Strength::Thin),
+                ("b", Strength::Thin),
+                ("c", Strength::Thin)
+            ]),
+            "{which:?}"
+        );
+        assert_eq!(rig.raw().parts, before.parts, "{which:?}: as it was");
+        // The build before this one reads the entry: a file entry with the fields it knows.
+        let stored: Value = serde_json::from_slice(&std::fs::read(rig.file()).unwrap()).unwrap();
+        assert_eq!(
+            stored["projects"][&rig.main]["fog"]["files"][&commit],
+            serde_json::json!({"pr": null, "paths": {"a/x": 2, "b/x": 2}}),
+            "{which:?}"
+        );
+        // Caught up on the map on screen, the part stays clear on it when the next commit lands.
+        know(&rig, part, &[commit]);
+        rig.commit(&[("ign/x", "2")]);
+        let shown = match which {
+            Which::Mine => rig.fog_on(MINE),
+            Which::Team => {
+                let mut team = rig.fog();
+                team.remove("c");
+                team
+            }
+        };
+        assert_eq!(shown, strengths(&left), "{which:?}");
+        // Without the Personal map, by part again.
+        std::fs::remove_file(main.join(".git/plotkeeper/system-map.json")).unwrap();
+        rig.commit(&[("system-map.json", BASE)]);
+        assert_eq!(rig.fog()["a"], Strength::Thick, "{which:?}");
+    }
+}
+
+#[test]
+fn a_map_that_does_not_read_costs_the_one_beside_it_no_mist() {
+    let broken = "{ not a map";
+    for (case, mine, team, on) in [
+        ("the team's does not read", MINE, broken, (MINE, "app")),
+        ("the Personal one does not read", broken, BASE, (BASE, "a")),
+    ] {
+        let rig = Rig::new();
+        rig.commit(&[("system-map.json", team), ("c/x", "2")]);
+        save_mine(Path::new(&rig.main), mine);
+        rig.open();
+        rig.commit(&[("a/x", "2")]);
+        let (map, part) = on;
+        assert_eq!(
+            rig.fog_on(map),
+            strengths(&[(part, Strength::Thin)]),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_commit_walked_again_after_a_personal_map_came_or_went_is_filed_once() {
+    for came in [true, false] {
+        let rig = Remote::new();
+        let place = rig.o.main.join(".git/plotkeeper/system-map.json");
+        if !came {
+            save_mine(&rig.o.main, MINE);
+        }
+        rig.local(&[("a/x", "2")]);
+        assert_eq!(rig.fog(), misted(&[("a", &["a/x=2"])]));
+        let before = read_user(&rig.file(), &rig.project()).fog;
+        if came {
+            save_mine(&rig.o.main, MINE);
+        } else {
+            std::fs::remove_file(&place).unwrap();
+        }
+        // The branches part and the merge joins them, so the walk reads the local commit again.
+        rig.fetched(&[("b/x", "2")]);
+        rig.fog();
+        rig.rewrite(&["merge", "-q", "--no-edit", "origin/trunk"], "merge");
+        let fog = rig.fog();
+        assert_eq!(fog["a"], ["a/x=2"], "came {came}");
+        let after = read_user(&rig.file(), &rig.project()).fog;
+        assert_eq!(after.parts.get("a"), before.parts.get("a"), "came {came}");
+    }
 }
 
 // Next to read's map. Dependents: d and e on b; d on c; on a only c, however many links reach it (an actor's, its own and a

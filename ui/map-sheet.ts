@@ -17,7 +17,7 @@ import { logStop, markMap } from "./stop-rules.js";
 import { briefWriters, insteadNodes, onBriefWriters } from "./brief-writer.js";
 import { age, availability, closeButton, cut, element, failure, hint, invoke, isUnavailable, keepsFold, keyed, messageOf, pageStore, patch, pressable, prose, statusLine, text, unseenWords } from "./dom.js";
 import { checkLanded, currentMap, lawMark, nameIn, onBuildRead, onDraw, onWeek, onMapLanded, onPlateClick, onZoneClick, openZone, openZones, reloadMap, registerLayer, sheetLawRow, showsNow, syncSide, type MapView } from "./map.js";
-import { partLawDraft } from "./law-draft.js";
+import { lawMap, lawsOf, partLawDraft } from "./law-draft.js";
 import { zoneSheetCard } from "./map-zone-sheet.js";
 import { openUpdateEstimate } from "./map-update.js";
 import { editable, partEditActions, setMapTier } from "./map-edits.js";
@@ -38,7 +38,7 @@ import { type Fold, fold, partDetails, partFolds } from "./map-sheet-folds.js";
 import { fillRuled } from "./map-ruled-out.js";
 import { drawMapRow, hideMapRow, unreadList, weekList } from "./map-week.js";
 import { pathLink } from "./editor-link.js";
-import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone } from "./map-model.js";
+import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone, thinOnly, whichMap } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
 import { lawAction, lawActionNodes, patchActs } from "./patch-review.js";
 import { explainedChoice, explainedLinks, explanationsOn, explainToggle, onExplanations, SHEET } from "./explanations.js";
@@ -77,7 +77,7 @@ const lifted = (node: HTMLElement) =>
 
 // Mark as caught up sends the commits the card listed (`listed`), so what landed since keeps the mist, which then does not lift.
 async function know(view: MapView, part: string, listed: UnreadCommit[]) {
-  const { fog } = await invoke("map_know", { project: view.project, part, commits: listed.map((entry) => entry.commit) });
+  const { fog } = await invoke("map_know", { project: view.project, which: whichMap(view.state), part, commits: listed.map((entry) => entry.commit) });
   logStop("know", view.project);
   const filesBefore = view.state.user.fog?.files ?? {};
   if (own(fog?.parts, part)?.length || Object.keys(fog?.files ?? {}).some((commit) => !own(filesBefore, commit))) return reloadMap();
@@ -225,13 +225,14 @@ function appendLawDraft(card: HTMLElement, view: MapView, part: Part, focused: E
     leaveLaws();
     return null;
   }
-  if (lawDraft?.project !== view.project || lawDraft.part !== part.id) {
+  const map = lawMap(view.state);
+  if (lawDraft?.project !== view.project || lawDraft.map !== map || lawDraft.part !== part.id) {
     leaveLaws();
     for (const draft of pressingLaws) {
-      if (draft.project === view.project && draft.part === part.id) lawDraft = draft;
+      if (draft.project === view.project && draft.map === map && draft.part === part.id) lawDraft = draft;
       if (draft === lawDraft || !draft.busy()) pressingLaws.delete(draft);
     }
-    lawDraft ??= partLawDraft(view.project, part.id);
+    lawDraft ??= partLawDraft(lawsOf(view.state), part.id);
     void lawDraft.refresh();
   }
   const targets = view.state.from === "checkout" || view.state.from === "default-branch"
@@ -307,7 +308,7 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
   content.append(
     ...statusRow(view, part, sheet, passing ? chip : null, explain),
     // Light edits (#1103) are of now, on a map that can be edited.
-    ...(showsNow(view) && editable(view.state) ? [partEditActions(view.project, part, view.doc.parts, reloadMap)] : []),
+    ...(showsNow(view) && editable(view.state) ? [partEditActions(view.state, part, view.doc.parts, reloadMap)] : []),
     ...(source ? [source] : []),
   );
   const description = sheet.purpose ? Object.assign(prose("p", sheet.purpose), { className: "sheet-purpose whole" })
@@ -367,7 +368,7 @@ function verificationNotes(view: MapView, part: string): HTMLElement[] {
     keep.setAttribute("aria-disabled", "true");
     status.textContent = "Keeping…";
     try {
-      await invoke("map_keep_text", { project: view.project, part });
+      await invoke("map_keep_text", { project: view.project, which: whichMap(view.state), part });
       await reloadMap();
     } catch (why) {
       keep.removeAttribute("aria-disabled");
@@ -497,7 +498,7 @@ function ciChip(view: MapView, state: NonNullable<ReturnType<typeof sheetCi>>): 
 // The tier buttons, the selected one's meaning under them with the explanations on.
 function tierChoice(view: MapView, part: string, sheet: Sheet, explain: boolean): HTMLElement[] {
   const tiers = text("div", "", "sheet-tiers");
-  const meaning = (tier: Tier) => (view.state.personal && tier === "interface" ? SHEET.personalInterface : SHEET.tiers[tier]);
+  const meaning = (tier: Tier) => (thinOnly(view.state) && tier === "interface" ? SHEET.personalInterface : SHEET.tiers[tier]);
   let selected: HTMLElement | undefined;
   for (const each of sheet.tiers) {
     const button = pressable(text("button", each.label, "btn"), each.pressed, () => setTier(view, part, each.tier).catch(failure("map_set_tier")));
@@ -640,7 +641,7 @@ function caughtUp(view: MapView, part: string, sheet: Sheet): HTMLElement {
   });
   const row = text("div", "", "catch-up-row");
   row.append(said, enter);
-  const tierLine = view.state.personal && sheet.tier === "interface" ? SHEET.personalInterface : sheet.fogLine;
+  const tierLine = thinOnly(view.state) && sheet.tier === "interface" ? SHEET.personalInterface : sheet.fogLine;
   card.append(row, ...(sheet.tier !== "core" ? [text("p", tierLine, "catch-up-line")] : []));
   return card;
 }

@@ -3,6 +3,7 @@
 
 use crate::App;
 use crate::fog::{Unread, UnreadCommit};
+use crate::personal_map::Which;
 use crate::pr_briefs::{Chosen, SharedWriter};
 use serde::Serialize;
 use serde_json::json;
@@ -12,7 +13,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 use studio_understanding::part_catch_up::{
-    CatchUpSource, CatchUpStore, Draft, StoredCatchUp, gather_catch_up, write_part_catch_up,
+    CatchUpSource, CatchUpStore, Draft, StoredCatchUp, gather_catch_up, gather_catch_up_on,
+    write_part_catch_up,
 };
 use studio_understanding::pr_brief_check::Stage;
 use studio_understanding::{CallError, WriterKind};
@@ -123,10 +125,11 @@ pub fn offer(
 
 /// Reading `part`'s catch-up to its end: the fog entries it covered (`covered`, its fog list) leave the part, and it is a learning
 /// activity on the part, which starts or resets its staleness (#1373; opening it is not). No PR brief is marked read, so each
-/// stays to be entered on its own.
+/// stays to be entered on its own. The part is one of the map `which`, whichever shows by now; none for the one on screen.
 pub fn complete(
     file: &Path,
     project: &str,
+    which: Option<Which>,
     part: &str,
     covered: &[String],
 ) -> Result<crate::map::UserState, String> {
@@ -134,7 +137,7 @@ pub fn complete(
     let activity = crate::staleness::Activity::CatchUp;
     crate::staleness::record(file, project, part, activity, crate::ratify::now())?;
     let commits = covered.iter().cloned().collect();
-    crate::fog::clear_commits(file, project, &commits, &[part.to_string()].into())
+    crate::fog::clear_commits(file, project, which, &commits, &[part.to_string()].into())
 }
 
 /// The catch-up stored for `part` when it covers exactly `fog`, its current fog list; a different list makes it stale.
@@ -157,6 +160,8 @@ pub fn earlier(store: &CatchUpStore, part: &str, fog: &[String]) -> Option<Store
 /// the page hears it either way.
 #[derive(Default)]
 pub struct CatchUps {
+    /// They are of the parts of the user's Personal map, and not of the team's.
+    personal: bool,
     busy: Arc<Mutex<Busy>>,
     /// The fog list whose write failed, per project and part: the sheet says so, and a click tries again.
     failed: Arc<Mutex<Failed>>,
@@ -247,12 +252,36 @@ impl Drop for Claim {
     }
 }
 
-impl CatchUps {
-    /// The catch-ups, sending the page each draft as it grows and how its write ended.
+/// The catch-ups of the team's map and those of the Personal one, apart: a part of one can have the id of another of the other.
+pub struct BothCatchUps {
+    team: CatchUps,
+    mine: CatchUps,
+}
+
+impl BothCatchUps {
+    /// [`CatchUps::emitting`] for each.
     pub fn emitting(events: Arc<crate::Events>) -> Self {
+        Self {
+            team: CatchUps::emitting(events.clone(), Which::Team),
+            mine: CatchUps {
+                personal: true,
+                ..CatchUps::emitting(events, Which::Mine)
+            },
+        }
+    }
+
+    /// Those of the Personal map's parts, or of the team's.
+    pub(crate) fn of(&self, personal: bool) -> &CatchUps {
+        if personal { &self.mine } else { &self.team }
+    }
+}
+
+impl CatchUps {
+    /// The catch-ups of the parts of the map `which`, sending the page each draft as it grows and how its write ended.
+    fn emitting(events: Arc<crate::Events>, which: Which) -> Self {
         Self::telling(move |project, draft, what| match what {
             Told::Grew { moved } => {
-                let grown = json!({ "project": project, "draft": draft });
+                let grown = json!({ "project": project, "which": which, "draft": draft });
                 events.emit("catch-up-draft", grown);
                 if moved {
                     events.emit("map-landed", project.into());
@@ -261,7 +290,7 @@ impl CatchUps {
             // The end names its write, so no other write of the part is taken for the one read.
             Told::Ended(stored) => {
                 let (part, fog) = (&draft.catch_up.part, &draft.catch_up.fog);
-                let ended = json!({ "project": project, "part": part, "fog": fog, "started": draft.started, "stored": stored });
+                let ended = json!({ "project": project, "which": which, "part": part, "fog": fog, "started": draft.started, "stored": stored });
                 events.emit("catch-up-ended", ended);
             }
         })
@@ -323,20 +352,27 @@ impl CatchUps {
     }
 }
 
-/// A project's catch-ups live beside its PR briefs, in a folder of their own.
-pub fn store_of(project: &str) -> Option<CatchUpStore> {
-    CatchUpStore::open(&crate::pr_briefs::project_path(
-        "pr-briefs-by-project",
-        project,
-    )?)
-    .ok()
+/// A project's catch-ups live beside its PR briefs, in a folder of their own, those of its Personal map (`personal`) in one more.
+pub fn store_of(project: &str, personal: bool) -> Option<CatchUpStore> {
+    let mut folder = crate::pr_briefs::project_path("pr-briefs-by-project", project)?;
+    if personal {
+        folder.push("personal");
+    }
+    CatchUpStore::open(&folder).ok()
 }
 
-/// What `part` of `project` has not been caught up on, placed as the map state places it (`fog::unread`, #1372), oldest first;
-/// none when it shows no mist.
-fn fog_of(file: &Path, project: &str, part: &str) -> Vec<UnreadCommit> {
+/// The text of `project`'s Personal map or of its team's, whichever shows; none when that one is gone.
+pub(crate) fn map_of(project: &str, personal: bool) -> Option<String> {
+    let which = if personal { Which::Mine } else { Which::Team };
+    let read = crate::map::read_which(Path::new(project), which);
+    read.source.filter(|_| read.personal == personal)
+}
+
+/// What `part` of `project`'s Personal map (`personal`) or of its team's has not been caught up on, placed as the map state places it
+/// (`fog::unread`, #1372), oldest first; none when it shows no mist.
+fn fog_of(file: &Path, project: &str, part: &str, personal: bool) -> Vec<UnreadCommit> {
     let user = crate::map::read_user(file, project);
-    let source = crate::map::read_map(Path::new(project)).source;
+    let source = map_of(project, personal);
     let unread = crate::fog::unread(&user, source.as_deref().unwrap_or_default());
     oldest_first(Path::new(project), &unread)
         .remove(part)
@@ -409,8 +445,10 @@ pub fn offers(
     unread: &BTreeMap<String, Unread>,
 ) -> BTreeMap<String, Offer> {
     let repo = Path::new(project);
-    let store = store_of(project);
+    let store = store_of(project, catch_ups.personal);
     let lit_of = lit_of(project);
+    // A brief's chapters are of the team's parts.
+    let lit_of = |pr| lit_of(pr).filter(|_| !catch_ups.personal);
     oldest_first(repo, unread)
         .into_iter()
         .map(|(part, fog)| {
@@ -471,12 +509,13 @@ pub enum Opened {
 /// Adds to a gathered source what the project knows of its entries beyond git.
 type Know = Box<dyn Fn(&mut CatchUpSource) + Send>;
 
-/// What `project` knows of a source's entries: how and why each fogs the part, and its PR's stored brief.
-fn know(file: &Path, project: &str) -> Know {
+/// What `project` knows of a source's entries: how and why each fogs the part, and its PR's stored brief, which tells of the team's
+/// parts and so nothing of one of the Personal map (`personal`).
+fn know(file: &Path, project: &str, personal: bool) -> Know {
     let (file, project) = (file.to_path_buf(), project.to_string());
     Box::new(move |source| {
-        let fog = fog_of(&file, &project, &source.part);
-        let briefs = crate::pr_briefs::store_of(&project);
+        let fog = fog_of(&file, &project, &source.part, personal);
+        let briefs = crate::pr_briefs::store_of(&project).filter(|_| !personal);
         for entry in &mut source.entries {
             if let Some(known) = fog.iter().find(|e| e.commit == entry.commit) {
                 entry.thick = known.strength == crate::fog::Strength::Thick;
@@ -512,6 +551,7 @@ fn start(
     claim.done = Some(Box::new(done));
     let failed = catch_ups.failed.clone();
     let (drafts, on_draft) = (catch_ups.drafts.clone(), catch_ups.on_draft.clone());
+    let personal = catch_ups.personal;
     let (project, part) = (project.to_string(), part.to_string());
     std::thread::spawn(move || {
         let mut fog = fog;
@@ -524,21 +564,25 @@ fn start(
             }
         };
         loop {
-            // Today's map places a range that ends before the first tracked map.
-            let passed = crate::map::read_map(Path::new(&project)).source;
-            let written = gather_catch_up(Path::new(&project), &part, &fog, passed.as_deref())
-                .map_err(CallError::from)
-                .and_then(|mut source| {
-                    know(&mut source);
-                    write_part_catch_up(
-                        writer.as_ref(),
-                        &model,
-                        &source,
-                        &store,
-                        |line| log::warn!("part catch-up of {part}: {line}"),
-                        told,
-                    )
-                });
+            let repo = Path::new(&project);
+            let passed = map_of(&project, personal);
+            let gathered = match (&passed, personal) {
+                (Some(map), true) => gather_catch_up_on(repo, &part, &fog, map),
+                (None, true) => Err("the Personal map is gone".into()),
+                // Today's map places a range that ends before the first tracked map.
+                (_, false) => gather_catch_up(repo, &part, &fog, passed.as_deref()),
+            };
+            let written = gathered.map_err(CallError::from).and_then(|mut source| {
+                know(&mut source);
+                write_part_catch_up(
+                    writer.as_ref(),
+                    &model,
+                    &source,
+                    &store,
+                    |line| log::warn!("part catch-up of {part}: {line}"),
+                    told,
+                )
+            });
             if let Err(why) = &written {
                 log::warn!("write the part catch-up of {part}: {why}");
                 let failure = (fog.clone(), why.not_sent());
@@ -641,7 +685,11 @@ pub fn turn_ended(app: &Arc<App>, folder: String) {
             return;
         };
         // The free check (#1102): new files show on the map without a press, and no model runs.
-        crate::map::checked_on_turn_end(&app, &project);
+        let listed = crate::map::checked_on_turn_end(&app, &project);
+        // The map this session may have written: taken in, it tells the page for both.
+        if !crate::map_import::turn_ended(&app, &project) && listed {
+            app.events.emit("map-landed", serde_json::json!(project));
+        }
         let Ok(file) = crate::map::state_file() else {
             return;
         };
@@ -672,21 +720,22 @@ pub fn part_catch_up(
     named: WriterKind,
 ) -> Result<Option<Opened>, String> {
     let file = crate::map::state_file()?;
-    let fog = commits(&fog_of(&file, &project, &part));
+    let personal = crate::personal_map::on_screen(Path::new(&project));
+    let fog = commits(&fog_of(&file, &project, &part, personal));
     if fog.is_empty() {
         return Ok(None);
     }
-    let store = store_of(&project).ok_or("no data folder")?;
+    let store = store_of(&project, personal).ok_or("no data folder")?;
     let events = app.events.clone();
     let landed = project.clone();
     let opened = ask(
-        &app.catch_ups,
+        app.catch_ups.of(personal),
         app.briefs.chosen_as(named),
         &project,
         &part,
         fog,
         older,
-        know(&file, &project),
+        know(&file, &project, personal),
         store,
         move || events.emit("map-landed", serde_json::json!(landed)),
     )?;
@@ -697,15 +746,16 @@ pub fn part_catch_up(
     Ok(Some(opened))
 }
 
-/// `part`'s catch-up over `fog` was read to its end (its last step seen, its check answered when it holds one): those entries leave
+/// The catch-up of `part`, one of the map `which`, over `fog` was read to its end (its last step seen, its check answered when it holds one): those entries leave
 /// the part, and no PR brief is marked read.
 pub fn part_catch_up_done(
     app: &App,
     project: String,
+    which: Option<Which>,
     part: String,
     fog: Vec<String>,
 ) -> Result<(), String> {
-    complete(&crate::map::state_file()?, &project, &part, &fog)?;
+    complete(&crate::map::state_file()?, &project, which, &part, &fog)?;
     app.events.emit("map-landed", serde_json::json!(project));
     Ok(())
 }

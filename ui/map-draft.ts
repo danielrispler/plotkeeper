@@ -428,8 +428,7 @@ function sectionOf(title: string, count: string, ...content: Node[]): HTMLElemen
   return section;
 }
 
-export function headOf(draft: ShownDraft, doc: Doc, key: string, now: number, files: Record<string, number> = {}, bar = barOf(key)(draft.groups, files, now, draft.ms_per_part)): HTMLElement[] {
-  const folder = draft.path.slice(0, draft.path.lastIndexOf("/")) || draft.path;
+export function headOf(draft: ShownDraft, doc: Doc, project: string, now: number, files: Record<string, number> = {}, bar = barOf(`draft ${project}`)(draft.groups, files, now, draft.ms_per_part)): HTMLElement[] {
   const head = text("div", "", "pr-head");
   const status = text("p", "", "pr-meta");
   status.dataset.key = "draft status";
@@ -439,11 +438,11 @@ export function headOf(draft: ShownDraft, doc: Doc, key: string, now: number, fi
   // What its runs took together, once the draft is ready (#1056).
   const took = draft.ready ? spentLine(draft.cost, "map-drafting-cost", "span") : null;
   if (took) status.append(took);
-  const title = text("h2", folder.slice(folder.lastIndexOf("/") + 1) || folder, "pr-title");
+  const title = text("h2", project.slice(project.lastIndexOf("/") + 1) || project, "pr-title");
   title.setAttribute("translate", "no");
   head.append(text("p", "Map draft", "pr-eyebrow"), title, status);
   // A ready draft's bar starts afresh, as a new draft after it would.
-  if (draft.ready) bars.delete(key);
+  if (draft.ready) bars.delete(`draft ${project}`);
   return draft.pause ? [head] : [head, meterOf(bar, true)];
 }
 
@@ -737,7 +736,7 @@ function panelOf(draft: MapDraft, doc: Doc, acts: DraftActs, project: string, no
   };
   panel.append(closeButton("Close the progress", closePanel, "small build-close"));
   panel.setAttribute("aria-label", "Map draft");
-  panel.append(...headOf(draft, doc, key, now, files, bar), buildWeekLine());
+  panel.append(...headOf(draft, doc, project, now, files, bar), buildWeekLine());
   const save = draft.save;
   panel.append(saveStatus(draft, acts));
   const failed = failedOf(draft, doc, acts);

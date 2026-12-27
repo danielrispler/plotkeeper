@@ -38,13 +38,14 @@ pub enum Status {
     NotGit,
 }
 
-/// Where a project's map was read from (#753, "Reading the map"), in the order `read_map` tries them.
+/// Where a project's map was read from (#753, "Reading the map").
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ReadFrom {
     /// `system-map.json` on the default branch.
     DefaultBranch,
-    /// The file in the main checkout's working tree, not committed to the default branch.
+    /// A file on this machine: the Personal map in the Git folder (`MapState::personal`), or the one in the main checkout's working
+    /// tree, not committed to the default branch.
     Checkout,
     /// The accepted map waiting on its draft PR, in the data folder.
     PendingPr,
@@ -66,13 +67,27 @@ pub struct PendingPr {
 #[derive(Debug, PartialEq, Serialize)]
 pub struct MapState {
     pub project: String,
+    /// The repository's main checkout, which a prompt for the user's own agent names; empty in no git repository.
+    pub main: String,
     pub status: Status,
     /// The text of `system-map.json` as read from `from`; the window parses it.
     pub source: Option<String>,
     /// Where the map was read from; none when no source has one.
     pub from: Option<ReadFrom>,
-    /// A checkout map kept out of Git by plotkeeper’s marked exclude entry.
+    /// Where a `checkout` map was read from: the file its edits rewrite.
+    #[serde(skip)]
+    pub file: Option<PathBuf>,
+    /// The user's own map: the one in the repository's Git folder (`personal_map.rs`), or a checkout map that plotkeeper’s marked
+    /// exclude entry keeps out of Git, which [`read_checked`] alone tells.
     pub personal: bool,
+    /// The map that is there and not shown: the team's beside a Personal map, or the Personal map once the user chose the team's.
+    pub other_map: Option<crate::personal_map::Which>,
+    /// A map an earlier version saved at the root moved into the Git folder, and the page has not said so yet (`map_moved_seen`).
+    pub moved: bool,
+    /// What there is to ask about a map at the main checkout's root that Git does not track.
+    pub root_map: Option<crate::personal_map::RootMap>,
+    /// The map the user's own agent writes, while it is not taken in (`map_import.rs`).
+    pub import: Option<crate::map_import::Import>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ignored_by: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -629,26 +644,51 @@ pub(crate) fn walked_tip(repo: &Path) -> Result<Option<String>, String> {
     }
 }
 
-/// Reads `repo`'s map, with no user state yet, from the first source that has one (#753, "Reading the map"):
-/// 1. `system-map.json` on the default branch, which wins whenever it is there (spec #306, "Single commit of truth");
-/// 2. else the file in the main checkout's working tree, as the user's own agent wrote it;
-/// 3. else the accepted map waiting on its draft PR, in the data folder (`pending_file`).
+/// Reads the map `repo` shows, with no user state yet: its Personal map (ADR 0006), unless the user chose the team's ([`read_team`]) or
+/// there is none.
 ///
-/// A folder in no git repository has no map: `Status::NotGit`. Only the default branch is fetched, by `map_state`; the other two
-/// are read as they are.
+/// A folder in no git repository has no map: `Status::NotGit`. Only the default branch is fetched, by `map_state`; the others are read
+/// as they are.
 pub fn read_map(repo: &Path) -> MapState {
     read_map_at(repo, &Refs::read(repo))
 }
 
 /// [`read_map`] with the default branch as `refs` has it.
 pub(crate) fn read_map_at(repo: &Path, refs: &Refs) -> MapState {
-    read_from(repo, || refs.default.clone(), pending_file)
+    read_from(
+        repo,
+        || refs.default.clone(),
+        pending_file,
+        crate::personal_map::chosen,
+    )
+}
+
+/// The team's map, for what is about a commit, a pull request or CI, from the first source that has one (#753, "Reading the map"):
+/// 1. `system-map.json` on the default branch, which wins whenever it is there (spec #306, "Single commit of truth");
+/// 2. else the file in the main checkout's working tree, as the user's own agent wrote it;
+/// 3. else the accepted map waiting on its draft PR, in the data folder (`pending_file`).
+///
+/// A repository with none of them has its Personal map read instead. What is drawn or placed on the screen takes `read_map`.
+pub(crate) fn read_team(repo: &Path) -> MapState {
+    read_team_at(repo, &Refs::read(repo))
+}
+
+/// [`read_team`] with the default branch as `refs` has it.
+pub(crate) fn read_team_at(repo: &Path, refs: &Refs) -> MapState {
+    let team = |_: &str| crate::personal_map::Which::Team;
+    read_from(repo, || refs.default.clone(), pending_file, team)
+}
+
+/// The map `which` names of `repo`, whatever the user chose; the other one when it has none ([`MapState::personal`] says which it is).
+pub(crate) fn read_which(repo: &Path, which: crate::personal_map::Which) -> MapState {
+    let refs = Refs::read(repo);
+    read_from(repo, || refs.default.clone(), pending_file, |_| which)
 }
 
 /// The map of a repository that never committed one, for its PR briefs (#753, "PR briefs while the map is not committed"): the
-/// map `read_map` reads from the checkout or a pending PR; none when it reads the default branch's, or none.
+/// map [`read_team`] reads from the checkout or a pending PR; none when it reads the default branch's, or none.
 pub(crate) fn uncommitted_map(repo: &Path) -> Option<String> {
-    let read = read_map(repo);
+    let read = read_team(repo);
     match read.from {
         Some(ReadFrom::Checkout | ReadFrom::PendingPr) => read.source,
         _ => None,
@@ -661,15 +701,17 @@ pub fn read_shown(repo: &Path) -> MapState {
     read_checked(repo, &Refs::read(repo), pending_file)
 }
 
-/// `read_map` as the Map view shows it: for a `checkout` map that reads, also the problems `system-map check` finds in the working tree,
-/// for the banner over the map. The default branch's map gets none, since CI owns that; nor do the other readers, which need only the map.
+/// `read_map` as the Map view shows it: for a `checkout` map that reads, also the problems the map check finds with it in the working
+/// tree, for the banner over the map. The default branch's map gets none, since CI owns that; nor do the other readers, which need only the map.
 /// A default-branch map is drawn with its pending edits (`map_edits::drawn`), its own text kept in `committed`.
 fn read_checked(
     repo: &Path,
     refs: &Refs,
     pending: impl FnOnce(&str) -> Option<PathBuf>,
 ) -> MapState {
-    let mut state = read_from(repo, || refs.default.clone(), pending);
+    let chosen = crate::personal_map::chosen;
+    let mut state = read_from(repo, || refs.default.clone(), pending, chosen);
+    crate::map_drift::date_parts(&state);
     state.history = state
         .source
         .as_deref()
@@ -697,16 +739,25 @@ fn read_checked(
         }
         state.edits = Some(edits);
     }
-    if state.from == Some(ReadFrom::Checkout)
-        && state.status == Status::Loaded
+    if state.status == Status::Loaded
+        && let Some(file) = &state.file
         && let Ok(main) = studio_workbench::main_checkout(repo)
     {
         let root = Path::new(&main);
-        (state.personal, state.ignored_by) = crate::personal_map::visibility(root);
-        state.problems = match checkout_files(root) {
-            Ok(files) => system_map::check_files(root, files).problems,
+        if !state.personal {
+            state.ignored_by = crate::personal_map::visibility(root).1;
+        }
+        // The file as it is, not `source`: the check also says what an older version's map needs.
+        let text = std::fs::read_to_string(file).map_err(|e| e.to_string());
+        let checked = text.and_then(|text| Ok((checkout_files(root)?, text)));
+        state.problems = match checked {
+            Ok((files, text)) => system_map::check_text(root, files, &text).problems,
             Err(why) => vec![why],
         };
+    }
+    if let Ok(main) = studio_workbench::main_checkout(repo) {
+        state.moved = crate::personal_map::moved(repo, &main);
+        state.root_map = crate::personal_map::root_map(&main);
     }
     if state.status == Status::Loaded
         && let Some(shown) = &state.source
@@ -760,9 +811,9 @@ pub fn pending_file(main: &str) -> Option<PathBuf> {
         .map(|path| path.with_extension("pending.json"))
 }
 
-/// The text of `system-map.json` in the main checkout `main`; none when there is no such file, else why it cannot be read.
-fn checkout_text(main: &str) -> Option<Result<String, String>> {
-    match std::fs::read_to_string(Path::new(main).join(MAP_FILE)) {
+/// The text of the map in `file`; none when there is no such file, else why it cannot be read.
+fn text_in(file: &Path) -> Option<Result<String, String>> {
+    match std::fs::read_to_string(file) {
         Ok(text) => Some(Ok(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => Some(Err(format!("cannot read it ({error})"))),
@@ -781,19 +832,53 @@ pub(crate) fn read_pending(file: &Path) -> Option<PendingFile> {
     }
 }
 
-/// `read_map` with the default branch given by `default`, asked only in a git repository, and the pending file of each main checkout
-/// by `pending`.
-fn read_from(
-    repo: &Path,
-    default: impl FnOnce() -> Option<DefaultBranch>,
+/// Where a map was found, its text or why it cannot be read, and for a `checkout` one its file.
+type Found = (ReadFrom, Result<String, String>, Option<PathBuf>);
+
+/// The team's map of the main checkout `main`, in [`read_team`]'s order, with the default branch's text in `committed` and the
+/// checkout's in `at_root`; and the draft PR it waits on, when that is where it is.
+fn team_source(
+    main: &str,
+    committed: Option<String>,
+    at_root: Option<Result<String, String>>,
     pending: impl FnOnce(&str) -> Option<PathBuf>,
-) -> MapState {
-    let mut state = MapState {
+) -> (Option<Found>, Option<PendingPr>) {
+    if let Some(text) = committed {
+        return (Some((ReadFrom::DefaultBranch, Ok(text), None)), None);
+    }
+    let checkout = crate::personal_map::team_file(Path::new(main));
+    if let Some(text) = at_root {
+        return (Some((ReadFrom::Checkout, text, Some(checkout))), None);
+    }
+    let Some(found) = pending(main).as_deref().and_then(read_pending) else {
+        return (None, None);
+    };
+    let waiting = PendingPr {
+        number: found.number,
+        closed: found.closed,
+        path: checkout.display().to_string(),
+        pr_muted: None,
+    };
+    (
+        Some((ReadFrom::PendingPr, Ok(found.map), None)),
+        Some(waiting),
+    )
+}
+
+/// The state of the folder `repo` with nothing of its map read yet.
+fn unread(repo: &Path) -> MapState {
+    MapState {
         project: repo.display().to_string(),
+        main: String::new(),
         status: Status::None,
         source: None,
         from: None,
+        file: None,
         personal: false,
+        other_map: None,
+        moved: false,
+        root_map: None,
+        import: None,
         ignored_by: None,
         backup: None,
         pending: None,
@@ -826,12 +911,25 @@ fn read_from(
         not_verified: BTreeMap::new(),
         drift_flags: Vec::new(),
         landed_check: None,
-    };
+    }
+}
+
+/// `read_map` with the default branch given by `default`, asked only in a git repository, and the pending file and the user's choice of
+/// each main checkout by `pending` and `chosen`.
+fn read_from(
+    repo: &Path,
+    default: impl FnOnce() -> Option<DefaultBranch>,
+    pending: impl FnOnce(&str) -> Option<PathBuf>,
+    chosen: impl FnOnce(&str) -> crate::personal_map::Which,
+) -> MapState {
+    use crate::personal_map::Which;
+    let mut state = unread(repo);
     let Ok(main) = studio_workbench::main_checkout(repo) else {
         state.status = Status::NotGit;
         state.note = Some("not a git repository: no map".into());
         return state;
     };
+    state.main.clone_from(&main);
     // The default branch's ref and commit stay known whichever source the map comes from: micro-worlds build at that commit.
     let committed = match default() {
         Some(branch) => {
@@ -846,22 +944,42 @@ fn read_from(
             None
         }
     };
-    let (from, text) = if let Some(text) = committed {
-        (ReadFrom::DefaultBranch, Ok(text))
-    } else if let Some(text) = checkout_text(&main) {
-        (ReadFrom::Checkout, text)
-    } else if let Some(found) = pending(&main).as_deref().and_then(read_pending) {
-        state.pending = Some(PendingPr {
-            number: found.number,
-            closed: found.closed,
-            path: Path::new(&main).join(MAP_FILE).display().to_string(),
-            pr_muted: None,
-        });
-        (ReadFrom::PendingPr, Ok(found.map))
-    } else {
-        return state;
+    let root = Path::new(&main);
+    // The root before the Git folder: a map on its way from the one to the other (`personal_map::move_in`) is in one of them.
+    let at_root = match committed {
+        None => text_in(&crate::personal_map::team_file(root)),
+        Some(_) => None,
     };
-    state.from = Some(from);
+    let mine = crate::personal_map::held(repo)
+        .and_then(|file| Some((ReadFrom::Checkout, text_in(&file)?, Some(file))));
+    // Beside a Personal map, a map at the root that Git does not track is no team's (`MapState::root_map`). Nor is an older hidden one,
+    // once the user started over.
+    let at_root = at_root.filter(|text| match (&mine, text) {
+        (Some(_), _) => crate::personal_map::tracked(root),
+        (None, Ok(text)) => !crate::personal_map::left_hidden(root, text),
+        (None, Err(_)) => true,
+    });
+    let (team, waiting) = team_source(&main, committed, at_root, pending);
+    let (from, text, file) = match (mine, team) {
+        (Some(mine), None) => {
+            state.personal = true;
+            mine
+        }
+        (Some(mine), Some(_)) if chosen(&main) == Which::Mine => {
+            (state.personal, state.other_map) = (true, Some(Which::Team));
+            mine
+        }
+        (mine, Some(team)) => {
+            // One that an earlier version hid at the root, and that could not move from there.
+            state.personal =
+                mine.is_none() && team.2.is_some() && crate::personal_map::hidden(root);
+            state.other_map = mine.map(|_| Which::Mine);
+            state.pending = waiting;
+            team
+        }
+        (None, None) => return state,
+    };
+    (state.from, state.file) = (Some(from), file);
     // A version 1 map is stored converted, so everything after reads version 2 only.
     match text.and_then(|text| readable(&text)) {
         Ok(text) => {
@@ -1393,6 +1511,14 @@ pub(crate) fn default_commit(repo: &Path) -> Option<String> {
     Refs::read(repo).default?.commit
 }
 
+/// Takes the marks of a failed law off `ci`: CI runs the team's laws, so what failed there marks no part of a Personal map.
+fn unmark(ci: Option<&mut crate::ci_laws::Ci>) {
+    if let Some(ci) = ci {
+        ci.parts.clear();
+        ci.laws.clear();
+    }
+}
+
 /// The Map view's payload for `project`. `fetch` asks for `origin` first: when the view opens and when the window gains
 /// focus while it is open, never on a timer; the cooldown and the in-flight lock decide whether it runs. The same triggers
 /// read CI on the default branch in the background (`ci_laws::refresh_later`), which tells the window when it has an answer.
@@ -1425,6 +1551,16 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
         );
     }
     let repo = Path::new(&project);
+    // Before anything of the map is read. A folder in no repository has none to move.
+    if let Err(why) = crate::personal_map::move_in(repo, &crate::map_draft::Disk)
+        && studio_workbench::main_checkout(repo).is_ok()
+    {
+        log::warn!("map: the map of {project} was not moved into its .git folder: {why}");
+    }
+    // The map an agent wrote, before the map is read, which it may become.
+    let import = studio_workbench::main_checkout(repo)
+        .ok()
+        .and_then(|main| crate::map_import::look(app, &main));
     let file = state_file()?;
     // The first map with this build is every part's staleness baseline.
     if let Err(why) = crate::staleness::start(&file, &project, crate::ratify::now()) {
@@ -1434,6 +1570,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     let before = read_user(&file, &project);
     let refs = Refs::read(repo);
     let mut state = read_checked(repo, &refs, pending_file);
+    state.import = import;
     // The free check (#1102): turn ends check a project once its map was read; a focus checks when `HEAD` moved, behind the answer.
     if let Ok(main) = studio_workbench::main_checkout(repo) {
         app.free_checks.opened(&main);
@@ -1468,12 +1605,20 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     let measured = state.measured().map(str::to_string);
     if let Some(source) = &measured {
         measure_fog(&mut state, &file, &project, source);
-        let born = crate::staleness::births(&app.births, repo, refs.commit(), source);
+        // The default branch's history says when a part of the team's map came, not one of the Personal map.
+        let born = if state.personal {
+            BTreeMap::new()
+        } else {
+            crate::staleness::births(&app.births, repo, refs.commit(), source)
+        };
         let now = crate::ratify::now();
         state.stale = crate::staleness::bands(&state.user, source, &born, now);
         state.stale_why = crate::staleness::lines(&state.user, source, &born, now);
     }
     state.ci = cache.get(&project);
+    if state.personal {
+        unmark(state.ci.as_mut());
+    }
     state.ready = app.prs.ready(&project);
     state.pr_consent = crate::settings::pr_consent(&project);
     app.briefs.annotate(&project, &mut state.ready);
@@ -1482,9 +1627,9 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     // The record of runs and the plan, read once for every cost figure the state carries.
     let costs = app.runner.costs();
     state.runs = app.runner.runs_with(&project, &costs);
-    let needs = app.briefs.chosen().err();
+    let (catch_ups, needs) = (app.catch_ups.of(state.personal), app.briefs.chosen().err());
     state.catch_ups =
-        crate::part_catch_ups::offers(&app.catch_ups, needs.as_deref(), &project, &state.unread);
+        crate::part_catch_ups::offers(catch_ups, needs.as_deref(), &project, &state.unread);
     state.pre_flight = crate::pre_flight::current(&project);
     state.micro_worlds = app.worlds.state(&project, state.commit.as_deref(), &costs);
     state.law_patches = app.laws.patches(&project, &costs);
@@ -1538,7 +1683,7 @@ fn measure_fog(state: &mut MapState, file: &Path, project: &str, source: &str) {
 /// staleness activity: dismissing is not learning (#1372).
 pub fn map_know(project: String, part: String, commits: Vec<String>) -> Result<UserState, String> {
     let commits = commits.into_iter().collect();
-    crate::fog::clear_commits(&state_file()?, &project, &commits, &[part].into())
+    crate::fog::clear_commits(&state_file()?, &project, None, &commits, &[part].into())
 }
 
 /// The refresher of `part` was seen to its last row (#1381): an activity on the part, which clears its staleness band.
@@ -1623,10 +1768,10 @@ pub fn pr_diff(args: PrDiffArgs) -> Result<crate::history::Commit, String> {
     // A story written at the landing lights today's parts. Earlier briefs still use the head map.
     let map = parts.as_ref().and_then(|_| {
         (!past)
-            .then(|| crate::history::at(repo, &head).ok().map(|at| at.source))
+            .then(|| crate::history::map_text(repo, &head))
             .flatten()
-            .or_else(|| read_map(repo).source)
             .and_then(|text| system_map::parse_lenient(&text).ok())
+            .or_else(|| system_map::parse_lenient(&read_team(repo).source?).ok())
     });
     let keep = |all: Vec<String>| match (parts, paths) {
         (None, None) => all,
@@ -2079,11 +2224,9 @@ fn free_check(checks: &FreeChecks, main: &str) -> bool {
 }
 
 /// A session in `main` ended its turn: the free check runs when its Map view was read since plotkeeper started, and the page hears
-/// `map-landed` when the files changed (`part_catch_ups::turn_ended`, on its thread).
-pub(crate) fn checked_on_turn_end(app: &crate::App, main: &str) {
-    if app.free_checks.is_open(main) && free_check(&app.free_checks, main) {
-        app.events.emit("map-landed", main.into());
-    }
+/// `map-landed` when the files changed (`part_catch_ups::turn_ended`, on its thread). Whether they did.
+pub(crate) fn checked_on_turn_end(app: &crate::App, main: &str) -> bool {
+    app.free_checks.is_open(main) && free_check(&app.free_checks, main)
 }
 
 /// The Map view's open or focus of `project`: the free check runs on a thread of its own when the checkout's `HEAD` moved since the

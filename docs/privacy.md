@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 26 December 2026
+Last updated: 27 December 2026
 
 plotkeeper runs on your computer. It has no account, no telemetry, no analytics, no crash reports and no update check, and the project runs no server that receives your data.
 
@@ -9,7 +9,9 @@ It does send some of your work to other companies: the AI provider that writes i
 ## What stays on your computer
 
 - **The record of your sessions.** Hooks in your coding agents write each event to files in plotkeeper's data folder: your prompts, the agents' replies, the tools they used, commands with the end of their output, and file paths and changes (not the contents of a [secret-named file](#what-is-never-kept-or-sent)). plotkeeper also reads the transcripts your agents keep on your disk, and passes over what one holds from before it knew the session: a session already running when you installed plotkeeper starts with no earlier reply, and one it first meets at a resume or a fork is read from your next prompt on. It saves what it read of each session in the same folder. A session that ended, or that you hid, and has been silent for a week gets a file of its own there, with its prompts, replies, commands and file names.
-- **What plotkeeper makes from it:** summaries, notes, PR briefs, map state and settings. They are plain files in the same folder. A map you build is also saved as `system-map.json` in its project.
+- **What plotkeeper makes from it:** summaries, notes, PR briefs, map state and settings. They are plain files in the same folder.
+- **Your map.** A map you build is for you alone until you press **Share with the team**. It is `plotkeeper/system-map.json` inside the repository's `.git` folder, outside your project's files, so no commit or push takes it along. plotkeeper keeps a backup copy in its data folder: if you delete the clone, the map goes with it and the backup stays. The last map you removed with **Start over** is kept there too, as `first-map/<project>.set-aside.json`, once the backup is of another map. A map an earlier version saved at the project's root moves into `.git` when you open the project. Sharing writes it into your checkout as `system-map.json`, or opens a draft PR with it.
+- **The `.plotkeeper/` folder.** When you copy the prompt for your own agent to write or update your map, plotkeeper makes this folder at the root of the project's main checkout. For an update it puts a copy of your map there. Git ignores everything in it. Once the agent's map passes the check, plotkeeper saves it as your map and removes the folder. Until then the folder stays.
 - **The page.** It is served on `127.0.0.1` only, behind a private token, and loads nothing from other sites. A link to GitHub opens only when you click it.
 - **API keys** you paste are kept in the macOS Keychain, the Linux Secret Service or the Windows Credential Manager, and sent only to the API they belong to. On Windows, other programs you run under the same Windows user may be able to read a key kept this way.
 
@@ -41,7 +43,7 @@ For all of these but an API key, plotkeeper runs the provider's own command on y
 PR briefs and map text reviews start on their own only in a project you turned on, while plotkeeper runs. They need a project with a system map. PR briefs, and the catch-ups, merged PRs' stories, pre-flights and law sentences you press for, use the program picked under "PR explanations and Catch up" in Settings: `claude` unless you pick `codex`. When that program is not installed, nothing is sent, and plotkeeper never switches to the other by itself. After you pick another program, the projects you turned on use it too. Map text reviews always use `claude`, and do not start without it. You answer for each project: the PR panel asks on an open PR, and Settings has the switch.
 
 - **PR briefs.** In a project you turned on, when a pull request is open and not a draft, whoever wrote it. Sent: its title and description, the issue it closes, its check results, the system map, and up to 64 KB of the diff. The PRs already open when you turn a project on are not sent until you open or press for one, or it gets a new push. Of the PRs already open when plotkeeper starts, it sends only those whose last commit is under 2 hours old, at most 3 in each project; the others wait until you open them. A new push to the PR can send it again.
-- **Map text reviews.** After a brief of your own PR, in a project you turned on, when that PR changes map text. Claude Code gets a copy of the project's files at that PR, with tools that can only read and search files. One case starts without the switch: the review of a PR that you opened with Draft laws or Keep.
+- **Map text reviews.** After a brief of your own PR, in a project you turned on, when that PR changes map text. Claude Code gets a copy of the project's files at that PR, with tools that can only read and search files. One case starts without the switch: the review of a PR that you opened for drafted laws.
 
 If your `settings.json` already has `prBriefs.auto` set to `true`, every project with no answer of its own counts as turned on.
 
@@ -83,7 +85,7 @@ These use your own `gh` and `git`, with your own login.
 
 - **On by default, `gh`:** plotkeeper asks GitHub about your branches' pull requests and issues, the project's open PRs, and its latest CI run. It asks at a start, when an agent's turn ends, and when you open or return to the page. GitHub sees the repository, your GitHub user, branch names and PR and issue numbers, not your code.
 - **On by default, `git fetch`:** for a project whose map you have opened, when you open or return to the map and when a turn ends. It also runs for any project when the PR of an agent's worktree merges, and to get the commits of an open PR that your copy of the repository lacks, such as one from a fork, when plotkeeper looks at that PR or you open it. A fetch only downloads.
-- **Only after you press a button that proposes a change** (Open draft PR, Open a draft PR, Open a PR, Draft laws, or Keep on a drafted law): the change is pushed to a new branch and a draft PR is opened. When the map is on your default branch, Draft laws does this by itself once its laws are written.
+- **Only after you press a button that proposes a change** (Open draft PR, Open a draft PR, Open a draft PR with all, or Open a PR): the change is pushed to a new branch and a draft PR is opened.
 
 ## Other connections
 
@@ -97,7 +99,7 @@ These use your own `gh` and `git`, with your own login.
 | To stop | Do this |
 | --- | --- |
 | Everything plotkeeper starts | Stop plotkeeper with `Ctrl+C`. A background run already going finishes by itself, within 30 minutes; cancel it on the map first. |
-| PR briefs and map text reviews | They are off until you turn a project on. To turn it off again, open its map and switch off "Explain PRs automatically in <project>" in Settings (its entry under `prBriefs.projects` in `settings.json`; `prBriefs.auto` covers the projects with no entry). None then starts by itself, and a review still waiting in the queue is dropped unless you asked for it; one already running finishes. The exception is the map text review of a PR that Draft laws or Keep opened. Pressing Explain this PR or Review map text still runs one. |
+| PR briefs and map text reviews | They are off until you turn a project on. To turn it off again, open its map and switch off "Explain PRs automatically in <project>" in Settings (its entry under `prBriefs.projects` in `settings.json`; `prBriefs.auto` covers the projects with no entry). None then starts by itself, and a review still waiting in the queue is dropped unless you asked for it; one already running finishes. The exception is the map text review of a PR you opened for drafted laws. Pressing Explain this PR or Review map text still runs one. |
 | Session texts | Stop plotkeeper, remove `summaries.writer` from `settings.json`, and put `{"open": false}` in `writer-gate.json`. Both files are in the data folder. Or pick a local Ollama to keep the texts on your computer. |
 | GitHub lookups | Log out of `gh`, or do not install it. Then no PR briefs or map text reviews start either. |
 | `git fetch` | There is no setting for this. For a project whose map you never open, it runs only when the PR of an agent's worktree merges, or to get an open PR's commits that your copy of the repository lacks. |
@@ -123,6 +125,7 @@ If the agent quotes or summarizes the old conversation after you resume it, that
 Saved diffs, event log days, summaries and all sessions together can each be deleted by themselves:
 
 - **Saved diffs:** press **Delete saved diffs** in Settings, with the repository on screen. Git erases the data at its next clean-up; `git gc --prune=now` does it now.
+- **A map:** press **Start over** in the map's menu, or delete `plotkeeper/system-map.json` in the repository's `.git` folder. Its backup copy stays in the data folder, and so does the last map Start over removed.
 - **Event log days:** stop plotkeeper and delete the files in the data folder's `events/` folder, named by date.
 - **Summaries:** stop plotkeeper and delete `summaries.json` and `agent-summaries.json` in the data folder.
 - **All sessions:** stop plotkeeper and delete `studio-state.json`, its older copies, `decisions.json` (your answers) and the `sessions/`, `asks/` and `deleting/` folders in the data folder. Summaries that an earlier version kept hold the diffs of their turns, so delete those as above too. The next start reads the sessions of the event log's days again, so delete those days too if they should go.
@@ -137,7 +140,7 @@ To delete everything:
    - Windows: `%USERPROFILE%\AppData\Local\plotkeeper\`
 4. Delete the background runs' folder: `~/Library/Caches/plotkeeper/` on macOS, `~/.cache/plotkeeper/` or `plotkeeper/` in your `$XDG_CACHE_HOME` on Linux. On Windows they are inside the folder in step 3.
 5. Clear your browser's data for `127.0.0.1`.
-6. Delete `system-map.json` from a project if you no longer want its map.
+6. Delete the maps you no longer want. `plotkeeper uninstall` leaves them, and ends by saying where the ones it knows of are. In such a repository, delete the `.git/plotkeeper/` folder, and `.plotkeeper/` if it is there. A map an earlier version saved, in a project you have not opened since, is still `system-map.json` at its root. A map you shared is a file of the project.
 
 What an AI provider or GitHub already received is under their policies; ask them to delete it.
 

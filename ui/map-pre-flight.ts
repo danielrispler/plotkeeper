@@ -8,7 +8,7 @@
 import { drawWithStatus, element, failure, hint, invoke, messageOf, pressable, statusLine, text } from "./dom.js";
 import { briefWriters, namedWriter } from "./brief-writer.js";
 import { sentLine } from "./brief-writer-model.js";
-import { currentMap, onDraw, onPlate, onZone, registerLayer, reloadMap, shownProject, type LoadedMap } from "./map.js";
+import { currentMap, onDraw, onPlate, onZone, registerLayer, reloadMap, shownProject, shownWhich, type LoadedMap } from "./map.js";
 import { own } from "./map-model.js";
 import { staleWords } from "./refresher.js";
 import { logStop } from "./stop-rules.js";
@@ -233,7 +233,7 @@ function show(next: Phase | null) {
 
 // The prediction, asked of the writer the button named.
 const predicted = async (project: string, issue: number | null, words: string, who: BriefWriters | null) =>
-  invoke("pre_flight_predict", { project, issue, text: issue === null ? words : null, writer: namedWriter(who) });
+  invoke("pre_flight_predict", { project, which: shownWhich(), issue, text: issue === null ? words : null, writer: namedWriter(who) });
 
 // A pre-flight framed: logged for the stop rules, and the map read again, so its plates are marked.
 function framed(pre: PreFlight, project: string) {

@@ -355,7 +355,6 @@ for (const [id, words] of [
   ["rename", "Give this session a name of your own"],
   ["mark-unseen", "Mark this session unseen, to come back to it"],
   ["hide", "Take this session off the list and out of History, into Hidden; its data stays"],
-  ["keep-current-button", "Snippets for your agent instructions and CI that keep the map true"],
   ["pre-flight-button", "Before you start: the parts this work will likely cross"],
   ["rename-dialog-save", "Save this name (↩)"],
   ["rename-dialog-cancel", "Keep the old name (Esc)"],
@@ -365,6 +364,9 @@ for (const [id, words] of [
   ["delete-dialog-cancel", "Keep it (Esc)"],
   ["confirm-yes", "Go ahead; this cannot be undone"],
   ["confirm-dialog-cancel", "Keep it (Esc)"],
+  ["share-write", "Write into your checkout, uncommitted"],
+  ["share-pr", "Open a draft PR on a new branch, leaving your checkout as it is"],
+  ["share-cancel", "Close without writing (Esc)"],
   ["map-connect-line", "What each connected agent needs before its sessions show"],
   ["connection-reload", "Load this tab again from the plotkeeper that runs now"],
 ] as const)

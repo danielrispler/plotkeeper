@@ -3,7 +3,7 @@
 import { sentLine } from "./brief-writer-model.js";
 import { counted, own } from "./map-model.js";
 import { NOT_SENT } from "./words.js";
-import type { BriefStep, BriefWriters, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, UnreadCommit, FogListEntry, MapState, StoredCatchUp } from "./types.js";
+import type { BriefStep, BriefWriters, CatchUpDraft, CatchUpOffer, CatchUpStage, Fog, UnreadCommit, FogListEntry, MapState, StoredCatchUp, WhichMap } from "./types.js";
 
 // ---- The part catch-up (spec #378, ticket #391): what a fogged part's sheet offers, from the server's `catch_ups`.
 
@@ -72,13 +72,13 @@ export function stageLabel(stage: CatchUpStage | undefined): string {
 }
 
 /**
- * The number a part catch-up plays under in `briefPlayer`: a negative one, which no PR has, one per project, part and fog list, so a
+ * The number a part catch-up plays under in `briefPlayer`: a negative one, which no PR has, one per project, map, part and fog list, so a
  * catch-up rewritten for a new fog list starts at its first step rather than where the old story was left.
  */
-export function catchUpIds(): (project: string, part: string, fog: string[]) => number {
+export function catchUpIds(): (project: string, which: WhichMap, part: string, fog: string[]) => number {
   const ids = new Map<string, number>();
-  return (project, part, fog) => {
-    const key = `${project}|${part}|${fog.join(",")}`;
+  return (project, which, part, fog) => {
+    const key = `${project}|${which}|${part}|${fog.join(",")}`;
     const id = ids.get(key) ?? -(ids.size + 1);
     ids.set(key, id);
     return id;

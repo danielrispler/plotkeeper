@@ -680,6 +680,19 @@ h1 { margin: 0 0 var(--sp-4); }
 /* The confirm before a destructive button (#459): its heading, and its scroll kept in the dialog, never chained to the page under it. */
 .ask-heading { margin: 0 0 var(--sp-4); font-size: var(--size); font-weight: 600; }
 #confirm-dialog:modal { max-height: 80dvh; overflow-y: auto; }
+/* Share with the team (spec #1713): the files scroll between the heading and the two ways, each way over what it does. */
+.share-dialog { width: min(72ch, calc(100vw - 2 * var(--sp-5))); }
+.share-dialog:modal { max-height: 85dvh; }
+.share-files { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-4); }
+.share-files label { display: flex; align-items: center; gap: var(--sp-3); margin: 0; }
+.share-path { font-weight: 600; min-width: 0; }
+.share-files .share-words { margin: var(--sp-1) 0 0; color: var(--muted); }
+.share-written { margin: var(--sp-2) 0 0; padding: var(--sp-3) var(--sp-4); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--size-mono); background: var(--raised); border-radius: var(--radius); }
+.share-dialog .ask-buttons { flex-wrap: wrap; align-items: flex-start; }
+.share-way { display: grid; justify-items: start; align-content: start; gap: var(--sp-2); min-width: 0; max-width: 30ch; }
+.share-way[hidden] { display: none; }
+.share-note { font-size: var(--size-small); color: var(--muted); }
+.share-dialog .share-cancel { margin-inline-end: auto; background: none; }
 /* The decision history (danielrispler/Falinks#479), collapsed above the turns: one muted entry per answer, newest first. A
    cleared marker is dashed, so its edge carries meaning. */
 .decisions { margin: var(--sp-4) 0; }
@@ -1022,25 +1035,12 @@ h1 { margin: 0 0 var(--sp-4); }
 .toast.edit { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-3) var(--sp-4) var(--sp-5); }
 .toast.edit > .btn.quiet.small { margin: 0; }
 .map-pending-line { margin: 0; text-wrap: pretty; }
+#map-waits { overflow-wrap: anywhere; }
 .map-pending-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-top: var(--sp-3); }
 #map-more:has(+ :popover-open) { background: var(--raised); }
-#map-more, #map-actions .btn, .map-keep .btn, .hist .btn, .map-scan-box .btn, .map-explain .btn, .map-legend-button { touch-action: manipulation; }
+#map-more, #map-waits .btn, #map-actions .btn, .share-dialog .btn, .hist .btn, .map-scan-box .btn, .map-explain .btn, .map-legend-button { touch-action: manipulation; }
 #map-actions { min-inline-size: 0; width: max-content; max-width: min(var(--popover), calc(100vw - 2 * var(--sp-5))); }
 #map-ignored { margin: var(--sp-2); color: var(--muted); font-size: var(--size-small); overflow-wrap: anywhere; }
-.map-keep { flex-basis: 100%; max-block-size: 55dvh; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-2); min-width: 0; font-size: var(--size-small); color: var(--muted); display: grid; gap: var(--sp-4); }
-.map-keep[hidden] { display: none; }
-.map-keep > * { max-width: 60ch; min-width: 0; overflow-wrap: anywhere; }
-.map-keep > .btn { justify-self: start; }
-.map-keep:has(.map-keep-snippet + .map-keep-snippet) { max-width: calc(120ch + var(--sp-4)); grid-template-columns: repeat(auto-fit, minmax(min(100%, 45ch), 1fr)); }
-.map-keep > :not(.map-keep-snippet) { grid-column: 1 / -1; }
-.map-keep > .map-keep-head { max-width: none; }
-.map-keep > p:empty { display: none; }
-.map-keep-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
-.map-keep-heading, .map-keep-title, .map-keep-words { margin: 0; }
-.map-keep-heading { font-size: var(--size); color: var(--fg); }
-.map-keep-title { font-size: inherit; font-weight: 600; }
-.map-keep-words { text-wrap: pretty; }
-.map-keep-code { margin: var(--sp-2) 0 0; padding: var(--sp-3) var(--sp-4); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--size-mono); background: var(--raised); color: var(--fg); border-radius: var(--radius); }
 .map-problems { flex-basis: 100%; min-width: 0; font-size: var(--size-small); color: var(--muted); }
 .map-problems-head { display: flex; align-items: center; gap: var(--sp-3); }
 .map-problems-title, .map-problems-more { margin: 0; }
@@ -1466,8 +1466,8 @@ body.panel-open .map-empty { inset-inline-start: calc(var(--inset) + var(--panel
 /* Its gutter is kept whether or not it scrolls, so rows never rewrap when a landing makes it start to. */
 .map-scan-panel { display: flex; flex-direction: column; gap: var(--sp-4); min-height: 0; padding: var(--sp-6) var(--map-gutter) var(--sp-6) var(--sp-4); overflow-y: auto; overscroll-behavior: contain;
                   scrollbar-gutter: stable; }
-.map-scan-panel .map-empty-title, .map-scan-panel .empty, .map-scan-time, .map-scan-why { margin: 0; }
-.map-scan-time, .map-scan-why { font-size: var(--size-small); color: var(--muted); }
+.map-scan-panel .map-empty-title, .map-scan-panel .empty, .map-scan-time, .map-scan-why, .map-scan-alone { margin: 0; }
+.map-scan-time, .map-scan-why, .map-scan-alone { font-size: var(--size-small); color: var(--muted); }
 .map-scan-own { font-size: var(--size); padding: var(--sp-3) var(--sp-6); }
 /* The free map's way on in the head (#1566): a quiet outlined button, and beside it what it costs or why it is not Explain my map. */
 .map-explain { min-width: 0; }
