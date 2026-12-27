@@ -7,6 +7,7 @@
 //! ([`pr_briefs`]). What reaches the page leaves through [`Events`], which holds the web server's [`Sink`]; the read loop is [`follow`].
 //! Workbench-only commands (terminals, projects, worktrees, skills, usage, restart) stay in the shell.
 
+use axum::body::Bytes;
 use std::{
     collections::HashMap,
     io::{self, Write},
@@ -108,6 +109,15 @@ pub type Notices = Mutex<Notifications>;
 pub trait Sink: Send + Sync {
     /// Sends event `name` with `payload` to the window or the page.
     fn emit(&self, name: &str, payload: serde_json::Value);
+    /// Sends event `name` with the array of `rows`, each the JSON text of one item. The web server sends them as they are and never
+    /// joins them: the session list is megabytes, and the allocator keeps the memory of each such text after it is freed (#1718).
+    fn emit_rows(&self, name: &str, rows: &[Bytes]) {
+        let item = |row: &Bytes| -> serde_json::Value {
+            serde_json::from_slice(row).expect("a row is JSON")
+        };
+        let items = rows.iter().map(item);
+        self.emit(name, items.collect());
+    }
     /// Whether Daniel is looking at the window or page now: the "seen" and notice rules read it through the loop.
     fn focused(&self) -> bool;
     /// The log's replay at start is done, and the first list is sent.
@@ -130,6 +140,13 @@ impl Events {
     pub fn emit(&self, name: &str, payload: serde_json::Value) {
         if let Some(sink) = self.0.get() {
             sink.emit(name, payload);
+        }
+    }
+
+    /// [`Events::emit`] for the array of `rows` ([`Sink::emit_rows`]).
+    pub fn emit_rows(&self, name: &str, rows: &[Bytes]) {
+        if let Some(sink) = self.0.get() {
+            sink.emit_rows(name, rows);
         }
     }
 

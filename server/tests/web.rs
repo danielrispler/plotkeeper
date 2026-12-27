@@ -715,10 +715,22 @@ fn the_page_is_served_with_a_policy_that_lets_no_frame_load_a_url() {
 /// The events the stream carries up to a `ping` the test sends after what it checks, as `(name, data)`.
 fn events_to_ping(f: &Fixture, stream: TcpStream) -> Vec<(String, serde_json::Value)> {
     f.app.events.emit("ping", serde_json::json!(null));
+    // The body's chunks joined, as a browser does: an event can be in several, each after a line with its length in hex.
+    let mut stream = BufReader::new(stream);
+    let mut body = String::new();
+    while !body.ends_with("event: ping\ndata: null\n\n") {
+        let mut length = String::new();
+        stream.read_line(&mut length).unwrap();
+        if !length.trim().is_empty() {
+            let length = usize::from_str_radix(length.trim(), 16).unwrap();
+            let mut chunk = vec![0; length];
+            stream.read_exact(&mut chunk).unwrap();
+            body += std::str::from_utf8(&chunk).unwrap();
+        }
+    }
     let mut events = vec![];
     let mut name = String::new();
-    for line in BufReader::new(stream).lines() {
-        let line = line.unwrap();
+    for line in body.lines() {
         if let Some(event) = line.strip_prefix("event: ") {
             name = event.to_string();
         } else if let Some(data) = line.strip_prefix("data: ") {
@@ -729,6 +741,53 @@ fn events_to_ping(f: &Fixture, stream: TcpStream) -> Vec<(String, serde_json::Va
         }
     }
     events
+}
+
+/// A page slower than the updates (#1718): every list is still sent, whole and in order, the last as a page that opens reads it.
+#[test]
+fn a_page_that_reads_late_gets_every_change_to_the_list_in_order() {
+    let mut f = fixture();
+    let stream = open_stream(f.web.port());
+    // Today's file, as a hook writes: the loop goes on to it once a session of the fixture's ends.
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    let day = format!("events/{}.jsonl", studio_workbench::clock::utc_date(now));
+    let mut file = (std::fs::OpenOptions::new().create(true).append(true))
+        .open(f._dir.path().join(day))
+        .unwrap();
+    let added = ["n1", "n2", "n3"];
+    for id in added {
+        // A line break and a comma in a row stay inside its text.
+        let line = serde_json::json!({
+            "session_id": id, "cwd": "/nowhere", "hook_event_name": "UserPromptSubmit", "prompt_id": "p",
+            "prompt": "One,\ntwo], [three", "studio_received_ms": now,
+        });
+        writeln!(file, "{line}").unwrap();
+        f.follower.pass();
+    }
+
+    let read: serde_json::Value = serde_json::from_str(&post(&f, "sessions", "{}").body).unwrap();
+    let lists: Vec<_> = (events_to_ping(&f, stream).into_iter())
+        .filter(|(name, _)| name == "sessions")
+        .map(|(_, list)| list)
+        .collect();
+    let new = |list: &serde_json::Value| -> Vec<bool> {
+        let rows = list.as_array().unwrap();
+        (added
+            .iter()
+            .map(|id| rows.iter().any(|row| row["id"] == *id)))
+        .collect()
+    };
+    let mut seen: Vec<_> = lists.iter().map(new).collect();
+    seen.dedup();
+    assert_eq!(
+        seen,
+        [
+            [true, false, false],
+            [true, true, false],
+            [true, true, true]
+        ]
+    );
+    assert_eq!(lists.last(), Some(&read));
 }
 
 #[test]

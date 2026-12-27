@@ -1,8 +1,10 @@
 //! The session view's commands: the list, the selection, the subagent log, the brief and its risk notes (spec #720).
 
 use super::*;
+use axum::body::Bytes;
 use std::{
     cmp::Reverse,
+    collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
 };
 
@@ -11,6 +13,24 @@ use std::{
 /// The session list as the page gets it, in its order. Each session is read where it is, never copied with its steps
 /// (#1533); the core is unlocked before the card store is locked, which ends each row's line.
 pub fn sessions(app: &App) -> serde_json::Value {
+    listed(app, |row| row)
+}
+
+/// [`sessions`] as the event stream sends it: each row's JSON text on its own. A row that did not change since `sent` is its
+/// text there, so the list last sent, one on its way to a slow page and this one share it (#1718).
+pub(crate) fn session_rows(app: &App, sent: &[Bytes]) -> Vec<Bytes> {
+    let sent: HashSet<Bytes> = sent.iter().cloned().collect();
+    let mut text = Vec::new();
+    listed(app, |row| {
+        text.clear();
+        serde_json::to_writer(&mut text, &row).expect("a row serializes");
+        let same = sent.get(text.as_slice()).cloned();
+        same.unwrap_or_else(|| Bytes::copy_from_slice(&text))
+    })
+}
+
+/// Each row of the session list through `each`, in the list's order.
+fn listed<T, L: FromIterator<T>>(app: &App, mut each: impl FnMut(serde_json::Value) -> T) -> L {
     let studio = app.core();
     let now = studio.now();
     let rows: Vec<Row> = (studio.sessions().into_iter())
@@ -18,7 +38,7 @@ pub fn sessions(app: &App) -> serde_json::Value {
         .collect();
     drop(studio);
     let cards = app.cards();
-    rows.into_iter().map(|row| cards.row(row)).collect()
+    rows.into_iter().map(|row| each(cards.row(row))).collect()
 }
 
 /// The sessions a view of History holds.

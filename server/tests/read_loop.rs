@@ -3,7 +3,9 @@
 //! (spec #1072), and how the first start moves the old `events.jsonl` into them.
 
 mod isolated_home;
+use axum::body::Bytes;
 use std::{
+    collections::HashSet,
     io::Write,
     path::{Path, PathBuf},
     sync::{
@@ -11,7 +13,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
-use studio_server::{App, Follower, Notice, Sink, hook_copies, migrate, tell};
+use studio_server::{App, Follower, Notice, ServerEffects, Sink, hook_copies, migrate, tell};
 use studio_understanding::{CardStore, Effects, FakeWriter, RiskNotes};
 
 const LOG: &str = include_str!("../../core/tests/fixtures/two-sessions.jsonl");
@@ -26,6 +28,8 @@ const FIRST: &str = "c41d8e27-6a3f-4b90-8e15-2f7a9b0c3d64";
 #[derive(Default)]
 struct FakeSink {
     events: Mutex<Vec<(String, serde_json::Value)>>,
+    /// The rows of the last list sent by them.
+    rows: Mutex<Vec<Bytes>>,
     focused: AtomicBool,
     replayed: AtomicBool,
 }
@@ -33,6 +37,13 @@ struct FakeSink {
 impl Sink for FakeSink {
     fn emit(&self, name: &str, payload: serde_json::Value) {
         self.events.lock().unwrap().push((name.into(), payload));
+    }
+    fn emit_rows(&self, name: &str, rows: &[Bytes]) {
+        *self.rows.lock().unwrap() = rows.to_vec();
+        let items = rows
+            .iter()
+            .map(|row| serde_json::from_slice::<serde_json::Value>(row).unwrap());
+        self.emit(name, items.collect());
     }
     fn focused(&self) -> bool {
         self.focused.load(Ordering::Acquire)
@@ -109,6 +120,12 @@ fn the_replay_sends_the_list_once_and_a_live_line_sends_it_again() {
         sink.take("sessions").is_empty(),
         "an unchanged list is not sent again"
     );
+    // The writer's jobs run on threads of their own: a list one sent could come before an older one of the loop's (#1718).
+    let effects = ServerEffects::default();
+    effects.attach(&app);
+    effects.list();
+    assert!(sink.take("sessions").is_empty(), "only the loop sends it");
+    assert!(app.list_changed.load(Ordering::Acquire), "on its next pass");
 
     let mut file = std::fs::OpenOptions::new().append(true).open(&day).unwrap();
     writeln!(
@@ -120,6 +137,27 @@ fn the_replay_sends_the_list_once_and_a_live_line_sends_it_again() {
     let lists = sink.take("sessions");
     assert_eq!(lists.len(), 1);
     assert!(ids(&lists[0]).contains(&"third"));
+    // The rows that did not change are the same memory, not megabytes written again for each line (#1718). Today's file, as the
+    // loop is in it: it wrote there that the fixture's sessions ended.
+    follower.pass();
+    let before = sink.rows.lock().unwrap().clone();
+    let day = format!(
+        "{}.jsonl",
+        studio_workbench::clock::utc_date(studio_understanding::millis())
+    );
+    let prompt = serde_json::json!({
+        "session_id": "fourth", "prompt_id": "p", "cwd": "/nowhere", "hook_event_name": "UserPromptSubmit", "prompt": "Hello",
+        "studio_received_ms": studio_understanding::millis(),
+    });
+    let mut file = (std::fs::OpenOptions::new().create(true).append(true))
+        .open(log.join(day))
+        .unwrap();
+    writeln!(file, "{prompt}").unwrap();
+    follower.pass();
+    let after = sink.rows.lock().unwrap().clone();
+    let at = |rows: &[Bytes]| -> HashSet<_> { rows.iter().map(|row| row.as_ptr()).collect() };
+    assert_eq!((before.len(), after.len()), (3, 4));
+    assert!(at(&before).is_subset(&at(&after)));
 }
 
 struct NoPage;

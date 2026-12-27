@@ -30,7 +30,7 @@ use studio_core::{
 
 /// What only the shell can do, called from the module's jobs with no lock of the core or the store held.
 pub trait Effects: Send + Sync {
-    /// Sends the session list: a row's line changed with no line read.
+    /// Has the session list sent: a row's line changed with no line read.
     fn list(&self);
     /// Appends the line that names session `session_id` `name` to the event log.
     fn name(&self, session_id: &str, name: &str);

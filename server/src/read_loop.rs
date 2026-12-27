@@ -8,8 +8,10 @@ use crate::{
     App, CardsKey, HistoryCounts, PROCESS_CHECK, append_to, cards, current_cards_key, erase,
     history_mark, process_ends, refresh_landed, report, resume, save_roots, save_state, selected,
     session_files::{self, Again, Moved, SessionFiles},
-    sessions, set_state_aside, unsaved, warn_log,
+    session_view::session_rows,
+    set_state_aside, unsaved, warn_log,
 };
+use axum::body::Bytes;
 use std::{
     collections::HashMap,
     fs::File,
@@ -30,7 +32,7 @@ use studio_understanding::{
 /// What the read loop last sent, so it sends each again only when it changes.
 #[derive(Default)]
 struct Sent {
-    list: Option<serde_json::Value>,
+    list: Option<Vec<Bytes>>,
     history: Option<(HistoryCounts, u64)>,
     projects: Option<Vec<crate::projects::Project>>,
     selected: Option<serde_json::Value>,
@@ -60,9 +62,9 @@ impl Sent {
                 .emit("projects", serde_json::to_value(&projects).unwrap());
             self.projects = Some(projects);
         }
-        let list = sessions(app);
+        let list = session_rows(app, self.list.as_deref().unwrap_or_default());
         if self.list.as_ref() != Some(&list) {
-            app.events.emit("sessions", list.clone());
+            app.events.emit_rows("sessions", &list);
             self.list = Some(list);
         }
         let history = history_mark(app);
@@ -219,7 +221,8 @@ impl ServerEffects {
 impl Effects for ServerEffects {
     fn list(&self) {
         if let Some(app) = self.app() {
-            app.events.emit("sessions", sessions(&app));
+            // Only the read loop sends the list: one sent from here could come before an older one of the loop's.
+            app.list_changed();
         }
     }
 

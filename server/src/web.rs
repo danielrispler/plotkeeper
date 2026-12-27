@@ -59,23 +59,26 @@ fn cookie_name(port: u16) -> String {
     format!("plotkeeper-{port}")
 }
 
+/// One event as the stream sends it, in pieces: every subscriber's queue holds the same ones.
+type Frame = Arc<[Bytes]>;
+
 /// The event stream's subscribers, and what the page last said of its focus.
 #[derive(Default)]
 struct Bus {
-    subscribers: Mutex<Vec<mpsc::Sender<String>>>,
+    subscribers: Mutex<Vec<mpsc::Sender<Frame>>>,
     published: Notify,
     focused: AtomicBool,
 }
 
 impl Bus {
-    fn publish(&self, frame: String) {
+    fn publish(&self, frame: Frame) {
         let mut subscribers = self.subscribers.lock().unwrap();
         subscribers.retain(|s| s.send(frame.clone()).is_ok());
         drop(subscribers);
         self.published.notify_waiters();
     }
 
-    fn subscribe(&self) -> mpsc::Receiver<String> {
+    fn subscribe(&self) -> mpsc::Receiver<Frame> {
         let (sender, receiver) = mpsc::channel();
         self.subscribers.lock().unwrap().push(sender);
         receiver
@@ -94,8 +97,19 @@ struct WebSink(Arc<Bus>);
 
 impl Sink for WebSink {
     fn emit(&self, name: &str, payload: Value) {
-        self.0
-            .publish(format!("event: {name}\ndata: {payload}\n\n"));
+        let frame = format!("event: {name}\ndata: {payload}\n\n");
+        self.0.publish([frame.into()].into());
+    }
+    fn emit_rows(&self, name: &str, rows: &[Bytes]) {
+        let mut frame = vec![format!("event: {name}\ndata: [").into()];
+        for (at, row) in rows.iter().enumerate() {
+            if at > 0 {
+                frame.push(Bytes::from_static(b","));
+            }
+            frame.push(row.clone());
+        }
+        frame.push(Bytes::from_static(b"]\n\n"));
+        self.0.publish(frame.into());
     }
     fn focused(&self) -> bool {
         self.0.focused.load(Ordering::Acquire) && !self.0.subscribers.lock().unwrap().is_empty()
@@ -414,18 +428,23 @@ fn events(bus: Arc<Bus>) -> Response {
     let receiver = bus.subscribe();
     let (mut out, body) = Channel::<Bytes>::new(1);
     tokio::spawn(async move {
-        let mut frame = Bytes::from_static(b": open\n\n");
-        while out.send_data(frame).await.is_ok() {
+        let mut frame: Frame = [Bytes::from_static(b": open\n\n")].into();
+        'open: loop {
+            for piece in frame.iter() {
+                if out.send_data(piece.clone()).await.is_err() {
+                    break 'open;
+                }
+            }
             frame = loop {
                 // Register before checking the queue so a publish between try_recv and await wakes us.
                 let published = bus.published.notified();
                 match receiver.try_recv() {
-                    Ok(event) => break Bytes::from(event),
+                    Ok(event) => break event,
                     Err(mpsc::TryRecvError::Disconnected) => return,
                     Err(mpsc::TryRecvError::Empty) => {}
                 }
                 if time::timeout(KEEPALIVE, published).await.is_err() {
-                    break Bytes::from_static(b": keepalive\n\n");
+                    break [Bytes::from_static(b": keepalive\n\n")].into();
                 }
             };
         }
