@@ -641,7 +641,7 @@ fn past_reason(
     if paths == [system_map::MAP_FILE] {
         return Ok(Some(PastReason::MapOnly));
     }
-    let Some(today) = crate::map::read_map(repo).source else {
+    let Some(today) = crate::map::read_team(repo).source else {
         return Ok(Some(PastReason::NoPart));
     };
     let map = system_map::parse_lenient(&today)?;
@@ -777,7 +777,7 @@ pub fn guard_draft(
         .and_then(|store| stored_for(repo, &store, number, open, landed.as_deref()))
         .filter(|brief| brief.guard.is_some())
         .ok_or("that brief offers no Guard with a law")?;
-    let map_text = crate::map::read_map(Path::new(&project))
+    let map_text = crate::map::read_team(Path::new(&project))
         .source
         .ok_or("this project has no map")?;
     crate::back_a_law::draft(chosen.writer.as_ref(), &chosen.model, &map_text, &brief)
@@ -859,7 +859,7 @@ pub(super) fn finish_chapter(
     let lit = lit_parts(&stored.brief);
     let at = studio_workbench::clock::now_ms() / 1000;
     if let Some(commit) = landed {
-        let source = crate::map::read_map(Path::new(project))
+        let source = crate::map::read_team(Path::new(project))
             .source
             .unwrap_or_default();
         crate::map::update_user(file, project, |user| {
@@ -913,7 +913,7 @@ fn write_claimed(
     let repo = Path::new(project);
     let landing = crate::history::landing(repo, commit)?;
     let base = crate::history::parent_of(repo, commit);
-    let today = crate::map::read_map(repo)
+    let today = crate::map::read_team(repo)
         .source
         .ok_or("this project has no map")?;
     let meta = PrMeta {

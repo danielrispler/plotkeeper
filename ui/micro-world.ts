@@ -7,7 +7,7 @@
 // dialog, the first layer Esc closes.
 
 import { availability, closeButton, element, failure, hint, invoke, pressable, promptBox, sayAction, text } from "./dom.js";
-import { onDraw, registerLayer, reloadMap, shownProject } from "./map.js";
+import { onDraw, registerLayer, reloadMap, shownProject, shownWhich } from "./map.js";
 import { copyOverturn, overturnReport } from "./ratify.js";
 import { logStop } from "./stop-rules.js";
 import { holdsFocus, overlayFocus } from "./overlay-focus.js";
@@ -181,7 +181,7 @@ function showNote(key: string, note: { line: string; manual: string | null }, ro
  * "Explore this" (or Rebuild, or Try again) on `subject` of `project`: a run starts, or the server gives the prompt to copy, shown in `row`.
  */
 export function exploreSubject(project: string, key: string, subject: { kind: "flow"; id: string } | { kind: "figure"; pr: number; chapter: number; step: number }, row: HTMLElement) {
-  invoke("micro_world_explore", { project, subject })
+  invoke("micro_world_explore", { project, subject, ...(subject.kind === "flow" ? { which: shownWhich() } : {}) })
     .then((explored) => {
       if (explored.started) return reloadMap();
       if (explored.prompt) return copyPrompt(key, explored.prompt, row);

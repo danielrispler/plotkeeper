@@ -584,7 +584,7 @@ pub fn read(repo: &Path) -> Ci {
 
 /// The ids of the parts that hold `laws` on the default branch's map, in the map's order; a law on a link marks no part.
 fn parts_of(repo: &Path, laws: &[String]) -> Vec<String> {
-    let Some(source) = crate::map::read_map(repo).source else {
+    let Some(source) = crate::map::read_team(repo).source else {
         return Vec::new();
     };
     let Ok(map) = serde_json::from_str::<serde_json::Value>(&source) else {
@@ -843,7 +843,7 @@ fn failed_step(tail: &str, suite: &str) -> String {
 
 /// The words for a failed check's output tail, read on the project's own map (the default branch's). Off the studio's lock.
 pub fn failed_check_name(tail: String, suite: String, worktree: String) -> String {
-    let map = crate::map::read_map(Path::new(&worktree)).source;
+    let map = crate::map::read_team(Path::new(&worktree)).source;
     name_failed_check(&tail, &suite, map.as_deref())
 }
 

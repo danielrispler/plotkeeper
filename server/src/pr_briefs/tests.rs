@@ -3446,6 +3446,183 @@ fn a_past_story_supplies_landed_decisions_but_no_number_based_offer() {
     );
 }
 
+/// A Personal map of one part, `mine`, which owns every file, in `repo`'s Git folder.
+fn personal_map(repo: &Path) {
+    let map = r#"{ "version": 2,
+      "parts": [{ "id": "mine", "name": "Mine", "caption": "c", "purpose": "p", "holds": [], "tier": "core", "paths": ["alpha/", "beta/", "docs/"] }],
+      "actors": [], "links": [], "ignored": [], "laws": [], "flows": [] }"#;
+    put(repo, ".git/plotkeeper/system-map.json", map);
+    let shown = crate::map::read_map(repo).source;
+    assert_eq!(shown.as_deref(), Some(map), "the Personal map is on screen");
+}
+
+/// The files the code of `alpha`'s step in PR 7's brief holds.
+fn alphas_code(project: &str, head: &str, landed: bool) -> Vec<String> {
+    let found = crate::map::pr_diff(crate::map::PrDiffArgs {
+        landed: landed.then(|| head.into()),
+        project: project.into(),
+        number: 7,
+        head: head.into(),
+        title: "Alpha".into(),
+        parts: Some(names(&["alpha"])),
+        paths: None,
+        base: None,
+    });
+    let files = found.unwrap().files;
+    files.into_iter().map(|file| file.path).collect()
+}
+
+#[test]
+fn a_personal_map_beside_a_teams_changes_no_answer_about_a_pr() {
+    use crate::personal_map::{Which, map_show};
+    use crate::ratify::{self, ChangesCache, Project};
+    crate::isolated_home::set();
+    // The team's map committed: a landed PR's brief, code, Map diff and Ratify.
+    let (dir, project) = studio_test_support::repo();
+    let repo = dir.path();
+    let data = tempfile::tempdir().unwrap();
+    let store = BriefStore::open(data.path()).unwrap();
+    let commit = land_pair(repo, &store, false)[0].commit.clone();
+    let file = data.path().join("map-state.json");
+    crate::map::update_user(&file, &project, |u| {
+        let paths = [("alpha/work.rs".into(), 1)].into();
+        let entry = crate::fog::FileEntry { pr: None, paths };
+        u.fog.files.insert(commit.clone(), entry);
+    })
+    .unwrap();
+    let cache = ChangesCache::default();
+    let rows = |store: &BriefStore| {
+        let landing = Some((commit.as_str(), file.as_path()));
+        ratify::pr_rows(
+            &cache,
+            &project,
+            Project::default(),
+            7,
+            None,
+            landing,
+            Some(store),
+        )
+        .unwrap()
+    };
+    let asked = || {
+        let writer = std::sync::Arc::new(StoryWriter::default());
+        let briefs = PrBriefs::new(Some(writer.clone()));
+        let fresh = tempfile::tempdir().unwrap();
+        let store = BriefStore::open(fresh.path()).unwrap();
+        let story = briefs.write_past(&project, &commit, None, &store, None);
+        assert_eq!(story.unwrap().shape.required, ["alpha"]);
+        let prompts = writer.0.lock().unwrap().clone();
+        let diff = crate::map_diff::of(repo, 7, None, Some(&commit)).expect("a Map diff");
+        let rows = rows(&store).expect("something to ratify");
+        (
+            prompts,
+            alphas_code(&project, &commit, true),
+            serde_json::to_value(diff).unwrap(),
+            serde_json::to_value(rows).unwrap(),
+        )
+    };
+    let before = asked();
+    assert_eq!(before.1, ["alpha/work.rs"]);
+    personal_map(repo);
+    assert_eq!(asked(), before);
+    // Read to its end, the brief leaves nothing to ratify, as without the Personal map.
+    let briefs = PrBriefs::new(Some(std::sync::Arc::new(StoryWriter::default())));
+    let story = briefs.write_past(&project, &commit, None, &store, None);
+    finish_chapter(&file, &project, &story.unwrap(), 0, Some(commit.clone())).unwrap();
+    assert!(rows(&store).is_none());
+
+    // Ratify asks while either map shows the landing's mist, so it never says "read" of a landing the map on screen still marks: here
+    // a file no part of the team's map owns, which the brief is not about.
+    crate::map::update_user(&file, &project, |u| {
+        let paths = [("docs/a.md".into(), 1)].into();
+        let entry = crate::fog::FileEntry { pr: None, paths };
+        u.fog.files.insert(commit.clone(), entry);
+    })
+    .unwrap();
+    for (which, asks) in [(Which::Mine, true), (Which::Team, false)] {
+        map_show(&project, which).unwrap();
+        let shown = crate::map::read_map(repo).source.unwrap();
+        let user = crate::map::read_user(&file, &project);
+        let misted = !crate::fog::unread_parts(&user, &shown, &commit).is_empty();
+        assert_eq!((misted, rows(&store).is_some()), (asks, asks), "{which:?}");
+    }
+    map_show(&project, Which::Mine).unwrap();
+    crate::fog::clear_commits(
+        &file,
+        &project,
+        None,
+        &[commit.clone()].into(),
+        &["mine".into()].into(),
+    )
+    .unwrap();
+    assert!(rows(&store).is_none());
+
+    // The team's map in the checkout alone, added and not committed: an open PR's brief and its code.
+    let repo = Repo::uncommitted();
+    repo.git(&["add", "-f", "system-map.json"]);
+    let asked = || {
+        let meta = PrMeta {
+            number: 7,
+            head: repo.head(),
+            ..PrMeta::default()
+        };
+        let source = commands::gathered(&repo.path, meta, true).unwrap();
+        (
+            source.map_text,
+            alphas_code(&repo.path, &repo.head(), false),
+        )
+    };
+    let before = asked();
+    assert_eq!(before.1, ["alpha/a.rs"]);
+    personal_map(repo.dir.path());
+    assert_eq!(asked(), before);
+}
+
+#[test]
+fn explore_this_reads_the_teams_map_for_a_briefs_figure_and_the_one_on_screen_for_a_flow() {
+    use crate::personal_map::{Which, map_show};
+    use serde_json::json;
+    use studio_understanding::pr_brief::{Chapter, Step};
+    let app = story_app();
+    let (dir, project) = studio_test_support::repo();
+    let store = commands::store_of(&project).unwrap();
+    land_pair(dir.path(), &store, false);
+    let mut brief = StoredBrief {
+        pr: 7,
+        head: "h".into(),
+        written_at: u64::MAX,
+        ..StoredBrief::default()
+    };
+    brief.brief.chapters = vec![Chapter {
+        steps: vec![Step {
+            on: names(&["alpha"]),
+            ..Step::default()
+        }],
+        ..Chapter::default()
+    }];
+    store.put(&brief).unwrap();
+    let mine = r#"{ "version": 2,
+      "parts": [{ "id": "alpha", "name": "My part", "caption": "c", "purpose": "p", "holds": [], "tier": "core", "paths": ["docs/"] },
+        { "id": "other", "name": "My other", "caption": "c", "purpose": "p", "holds": [], "tier": "core", "paths": ["alpha/"] }],
+      "actors": [], "links": [{ "id": "l", "from": "alpha", "to": "other", "kind": "import" }], "ignored": [], "laws": [],
+      "flows": [{ "id": "mine", "name": "My flow", "hops": [{ "link": "l", "text": "It runs." }] }] }"#;
+    put(dir.path(), ".git/plotkeeper/system-map.json", mine);
+    let explored = |subject: serde_json::Value| {
+        let subject = serde_json::from_value(subject).unwrap();
+        crate::micro_worlds::micro_world_explore(&app, project.clone(), subject)
+            .map(|found| found.prompt.unwrap())
+    };
+    for which in [Which::Mine, Which::Team] {
+        map_show(&project, which).unwrap();
+        let figure = json!({ "kind": "figure", "pr": 7, "chapter": 0, "step": 0 });
+        let figure = explored(figure).unwrap_or_else(|why| panic!("{which:?}: {why}"));
+        assert!(figure.contains("alpha/"), "{which:?}: {figure}");
+        assert!(!figure.contains("My part"), "{which:?}: {figure}");
+        let flow = explored(json!({ "kind": "flow", "id": "mine" }));
+        assert_eq!(flow.is_ok(), which == Which::Mine, "{which:?}: {flow:?}");
+    }
+}
+
 // @law: old-stored-files-load
 // Uses only the readers and fields available at the merge base so this test can run there too.
 #[test]

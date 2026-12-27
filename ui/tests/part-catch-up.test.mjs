@@ -95,19 +95,20 @@ test("a catch-up rewritten for a new fog list starts at its first step, while th
   const { catchUpIds } = await import("../../dist/map-catch-up.js");
   const id = catchUpIds();
   const player = briefPlayer({ scrubbed: () => false, backToNow: () => {} });
-  const old = id("/p", "a", ["c1"]);
+  const old = id("/p", "team", "a", ["c1"]);
   assert.ok(old < 0, "no PR has its number");
   player.open("/p", old, 0);
   player.go(1, 4);
   player.go(1, 4);
   player.go(1, 4);
   player.close();
-  player.open("/p", id("/p", "a", ["c1"]), 0);
+  player.open("/p", id("/p", "team", "a", ["c1"]), 0);
   assert.equal(player.current().step, 3, "the same catch-up reopens at the step left");
   player.close();
-  player.open("/p", id("/p", "a", ["c1", "c2"]), 0);
+  player.open("/p", id("/p", "team", "a", ["c1", "c2"]), 0);
   assert.equal(player.current().step, 0, "the rewritten one starts over");
-  assert.notEqual(id("/p", "b", ["c1"]), old, "another part's has its own");
+  assert.notEqual(id("/p", "team", "b", ["c1"]), old, "another part's has its own");
+  assert.notEqual(id("/p", "mine", "a", ["c1"]), old, "the part of that id on the person's own map has its own");
 });
 
 // Read while it is written (#1229): words he has read change only when he asks, and only a settled story's end counts.

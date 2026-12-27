@@ -139,6 +139,20 @@ pub fn gather(
     gather_on(repo, base, head, meta, map_text, map_diff, map_note)
 }
 
+/// [`gather`] with no PR, on `map` whatever map the commits hold.
+pub fn gather_on_map(repo: &Path, base: &str, head: &str, map: &str) -> Result<PrSource, String> {
+    let (text, note) = (map.to_string(), "none: the map is in no commit".to_string());
+    gather_on(
+        repo,
+        base,
+        head,
+        PrMeta::default(),
+        text,
+        String::new(),
+        Some(note),
+    )
+}
+
 /// The landed diff and its own map changes, placed on today's map even when the commit holds a map.
 pub fn gather_past(
     repo: &Path,

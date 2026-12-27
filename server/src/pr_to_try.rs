@@ -29,7 +29,7 @@ pub fn pr_to_try(app: &App, project: String) -> Result<Option<PrToTry>, String> 
     if !app.briefs.writes() || store.has_story() {
         return Ok(None);
     }
-    let Some(today) = crate::map::read_map(repo).source else {
+    let Some(today) = crate::map::read_team(repo).source else {
         return Ok(None);
     };
     let map = system_map::parse_lenient(&today)?;

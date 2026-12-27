@@ -25,13 +25,14 @@ fn run(args: Vec<String>, commands: &[&str]) -> Result<ExitCode, String> {
     let command = args.next();
     if !command.as_deref().is_some_and(|c| commands.contains(&c)) {
         return Err(
-            "usage: system-map check [--json] [--root <dir>] [--commit <rev>] [--base <rev>] | system-map touched [--json] [--root <dir>] [path...] | system-map imports [--json] [--root <dir>]"
+            "usage: system-map check [--json] [--root <dir>] [--map <file>] [--commit <rev>] [--base <rev>] | system-map touched [--json] [--root <dir>] [path...] | system-map imports [--json] [--root <dir>]"
                 .into(),
         );
     }
     let touched = command.as_deref() == Some("touched");
     let mut json = false;
     let mut root = None;
+    let mut map = None;
     let mut commit = None;
     let mut base = None;
     let mut paths = Vec::new();
@@ -39,6 +40,10 @@ fn run(args: Vec<String>, commands: &[&str]) -> Result<ExitCode, String> {
         match arg.as_str() {
             "--json" => json = true,
             "--root" => root = Some(PathBuf::from(args.next().ok_or("--root needs a folder")?)),
+            // A map kept outside the checkout (#1744): the checker reads it, where `--commit` and `--base` read commits.
+            "--map" if command.as_deref() == Some("check") => {
+                map = Some(PathBuf::from(args.next().ok_or("--map needs a file")?));
+            }
             "--commit" if command.as_deref() == Some("check") => {
                 commit = Some(args.next().ok_or("--commit needs a commit")?);
             }
@@ -53,6 +58,12 @@ fn run(args: Vec<String>, commands: &[&str]) -> Result<ExitCode, String> {
         Some(root) => root,
         None => git_top_level()?,
     };
+    if map.is_some() && (commit.is_some() || base.is_some()) {
+        return Err(
+            "--map cannot be used with --commit or --base: those read a commit's map, not a file"
+                .into(),
+        );
+    }
     if touched {
         return run_touched(&root, paths, json);
     }
@@ -62,15 +73,24 @@ fn run(args: Vec<String>, commands: &[&str]) -> Result<ExitCode, String> {
     if command.as_deref() == Some("imports") {
         return run_imports(&root, json);
     }
-    let mut report = match &commit {
+    let mut report = match (&commit, &map) {
         // The command is run by hand in your own repository, so its commit is trusted.
-        Some(commit) => crate::check_at(&root, commit, true),
-        None => crate::check(&root),
+        (Some(commit), _) => crate::check_at(&root, commit, true),
+        (None, Some(file)) => {
+            let text = std::fs::read_to_string(file)
+                .map_err(|e| format!("{}: cannot read it ({e})", file.display()))?;
+            crate::check_map_text(&root, &text)
+        }
+        (None, None) => crate::check(&root),
     };
-    match base
-        .map(Ok)
-        .or_else(|| actions_base(&root, commit.as_deref()))
-    {
+    // Loosenings compare commits, so a map given as a file has none.
+    let base = match (&map, base) {
+        (Some(_), _) => None,
+        (None, base) => base
+            .map(Ok)
+            .or_else(|| actions_base(&root, commit.as_deref())),
+    };
+    match base {
         Some(Ok(base)) => match crate::loosenings(&root, &base, commit.as_deref(), true) {
             Ok(found) => report.loosenings = found,
             Err(_) => report.loosenings_unchecked = Some(UNCHECKED.into()),

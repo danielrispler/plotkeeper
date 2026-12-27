@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft, MapScan, Runs } from "./types.js";
+import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft, MapScan, Runs, WhichMap } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -338,16 +338,25 @@ export function escapeMap(layers: Partial<Record<LayerName, Layer>>): LayerName 
 }
 
 // What a copied prompt says of the check: the installed command first, since `npx` needs the network, which a sandbox may refuse (#1671).
-const runCheck =
-  "run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes. " +
+const checkWith = (command: string) =>
+  `run \`plotkeeper ${command}\`, or \`npx -y --fetch-retries=0 plotkeeper ${command}\` if plotkeeper is not installed, and fix what it reports until it passes. ` +
   "If neither can run in your sandbox, say so and ask the user to run it.";
 
-/** The first prompt of "Draft a map", for a project with no `system-map.json` on its default branch. */
-export const draftPrompt =
-  "Draft system-map.json at this repository's root, in plain words: its parts, each with the files it owns, a purpose of one or two sentences " +
+/** Where the user's own agent writes its map, from the main checkout's root (`server/src/map_import.rs`), and the check of that file. */
+export const agentMapFile = ".plotkeeper/system-map.json";
+export const checkAgentMap = checkWith(`map check --map ${agentMapFile}`);
+
+// The file is in the main checkout alone, so a prompt gives its path: an agent can be at work in a linked worktree.
+const agentPlace = (main: string) =>
+  `\`${agentMapFile}\` in this repository's main checkout, \`${main}\`. Work in that folder, also when your session is in a linked worktree: every path here starts there.`;
+export const takenIn = "plotkeeper takes the map in by itself once your turn ends.";
+
+/** The first prompt of "Draft a map", for a project with no `system-map.json` on its default branch, whose main checkout is `main`. */
+export const draftPrompt = (main: string) =>
+  `Draft ${agentPlace(main)} Write it in plain words: its parts, each with the files it owns, a purpose of one or two sentences ` +
   "and the named things it holds (each with one sentence and its key files), the outside actors, the links between them, " +
   "and the files that belong to no part on purpose. " +
-  `Then ${runCheck} Add the extractors its \`note:\` lines suggest to \`extractors\`.`;
+  `Then ${checkAgentMap} Add the extractors its \`note:\` lines suggest to \`extractors\`. ${takenIn}`;
 
 // The scan screen (#753, "The free scan"; ticket #760): its words, worked out from the scan the server sends (`MapScan`).
 
@@ -439,18 +448,24 @@ export function ignoredFolders(scan: { map: string; ignore_candidates: { path: s
  * The copy-prompt for the user's own agent (#753, story 13): the skeleton, the file to write and the check to pass, so the agent fills the
  * words; a skeleton with zones (Split, spec #855) asks for each zone's caption and purpose too, written from its parts.
  */
-export function scanPrompt(skeleton: string): string {
+export function scanPrompt(skeleton: string, main: string): string {
   const file = JSON.parse(skeleton) as { zones?: unknown };
   const zoned = Array.isArray(file.zones) && file.zones.length > 0;
   return (
-    "Write system-map.json at the root of this repository's main checkout, starting from the skeleton below, which plotkeeper's free scan " +
+    `Write ${agentPlace(main)} Start from the skeleton below, which plotkeeper's free scan ` +
     `proposed from the folders and build manifests. Keep its parts, ${zoned ? "zones, " : ""}paths and import links unless the check asks otherwise. For each part, ` +
     "read its files and write a name, a caption of a few words and a purpose of one or two sentences, saying only what the code shows. " +
     (zoned ? "For each zone, write a caption of a few words and a purpose of one or two sentences from its parts' names and purposes, once theirs are written. " : "") +
-    `Then ${runCheck}\n\n` +
+    `Then ${checkAgentMap} ${takenIn}\n\n` +
     JSON.stringify(file, null, 2)
   );
 }
+
+/**
+ * Whether the map on screen gets thin mist only, so its Interface-only parts show none: a Personal map, and a team's map beside one, since
+ * the reads behind the thicker mist are the Personal map's (#1747).
+ */
+export const thinOnly = (state: Pick<MapState, "personal" | "other_map">): boolean => state.personal || state.other_map === "mine";
 
 // The part sheet (ticket #310) as data: what `map-sheet.ts` draws for one part.
 const tierLabel: Record<Tier, string> = { core: "Core", interface: "Interface-only", "black-box": "Black box" };
@@ -587,6 +602,9 @@ export function ciLine(ci: Ci | null): string {
     default: return "CI on main has not been read";
   }
 }
+
+/** Which of a project's maps `state` holds, as a command about the map on screen names it. */
+export const whichMap = (state: Pick<MapState, "personal"> | null): WhichMap => (state?.personal ? "mine" : "team");
 
 /** The parts a broken law marks: only when the run failed in a test that backs a law. */
 export const brokenParts = (ci: Ci | null): Set<string> => new Set(ci?.status === "broken" ? ci.parts : []);

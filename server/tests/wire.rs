@@ -18,7 +18,9 @@ use studio_server::{
         LandedCheck, Layout, MapState, Mark, MarkWhy, PendingPr, ReadFrom, Status, UserState, View,
     },
     map_edits::PendingEdits,
+    map_import::{Import, ImportState},
     micro_worlds::{Phase, View as WorldView, WorldsState},
+    personal_map::{RootMap, Which},
     pr_briefs::BriefInfo,
     prs::Ready,
     ratify::Pending,
@@ -312,10 +314,16 @@ fn misted() -> MapState {
 fn empty(status: Status) -> MapState {
     MapState {
         project: "/repo".into(),
+        main: "/repo".into(),
         status,
         source: None,
         from: None,
+        file: None,
         personal: false,
+        other_map: None,
+        moved: false,
+        root_map: None,
+        import: None,
         ignored_by: None,
         backup: None,
         pending: None,
@@ -657,6 +665,49 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
                     pr_muted,
                 }),
                 ..empty(Status::Loaded)
+            }),
+        ));
+    }
+    // A Personal map beside the team's, then the team's beside it.
+    for (personal, other) in [(true, Which::Team), (false, Which::Mine)] {
+        samples.push((
+            "MapState",
+            json(MapState {
+                source: Some("{ \"parts\": [] }".into()),
+                from: Some(ReadFrom::Checkout),
+                personal,
+                other_map: Some(other),
+                ..empty(Status::Loaded)
+            }),
+        ));
+    }
+    // An earlier version's map moved, beside another one at the root; then a map found there alone.
+    for (moved, root_map) in [(true, RootMap::Differs), (false, RootMap::Found)] {
+        samples.push((
+            "MapState",
+            json(MapState {
+                source: Some("{ \"parts\": [] }".into()),
+                from: Some(ReadFrom::Checkout),
+                personal: moved,
+                moved,
+                root_map: Some(root_map),
+                ..empty(Status::Loaded)
+            }),
+        ));
+    }
+    // The map the user's own agent writes: awaited, then one that does not pass the check.
+    for (state, problems) in [
+        (ImportState::Waiting, vec![]),
+        (
+            ImportState::Problems,
+            vec!["part app: paths: \"gone/\" matches no tracked file".into()],
+        ),
+    ] {
+        samples.push((
+            "MapState",
+            json(MapState {
+                import: Some(Import { state, problems }),
+                ..empty(Status::None)
             }),
         ));
     }
@@ -1936,6 +1987,7 @@ fn law_draft() -> studio_server::law_draft::View {
             },
             flag: Some("overreach".into()),
             why: Some("It can retry.".into()),
+            drafted: None,
         }],
         fills: [
             State::Running,
@@ -1961,6 +2013,7 @@ fn law_draft() -> studio_server::law_draft::View {
         all_failed: false,
         muted: Some("Claude Code was not found.".into()),
         muted_parts: BTreeMap::from([("new".into(), "Open the pending edits’ PR first.".into())]),
+        opens_pr: true,
         estimate: figure("$0.25", false),
     }
 }
