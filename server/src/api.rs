@@ -651,7 +651,7 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             &arg::<String>(a, "path")?,
             arg(a, "line")?,
         )),
-        "brief_writers" => out(app.briefs.writers()),
+        "brief_writers" => out(crate::pr_briefs::brief_writers(app)),
         "set_brief_writer" => res(crate::settings::save_brief_writer(
             arg(a, "expected")?,
             arg(a, "writer")?,
@@ -662,6 +662,9 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             &arg::<String>(a, "project")?,
             arg(a, "expected")?,
             arg(a, "on")?,
+            // A page from before a yes named anyone meant Claude Code, as a press of it does.
+            &arg::<Option<Vec<WriterKind>>>(a, "named")?
+                .unwrap_or_else(|| vec![named_writer(None)]),
         )),
         "set_open_files_in" => res(crate::settings::save_open_files_in(
             arg(a, "expected")?,

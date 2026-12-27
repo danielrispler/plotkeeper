@@ -211,7 +211,13 @@ impl Bench {
 
     /// The project's own answer to automatic briefs, as `settings.json` holds it.
     fn auto(&self, value: serde_json::Value) {
-        let text = serde_json::json!({ "prBriefs": { "projects": { self.project(): value } } });
+        self.auto_beside("claude", value);
+    }
+
+    /// [`auto`](Self::auto) while `writer` writes the explanations.
+    fn auto_beside(&self, writer: &str, value: serde_json::Value) {
+        let projects = serde_json::json!({ self.project(): value });
+        let text = serde_json::json!({ "prBriefs": { "writer": writer, "projects": projects } });
         fs::write(settings_file(), text.to_string()).unwrap();
     }
 
@@ -824,6 +830,12 @@ fn without_an_on_a_stored_brief_starts_no_review_but_review_map_text_runs() {
         serde_json::json!({ "prBriefs": { "auto": true, "projects": { bench.project(): false } } })
             .to_string(),
         r#"{ "prBriefs": { "projects": { "/somewhere/else": true } } }"#.into(),
+        // A yes for Codex alone, which reviews nothing.
+        serde_json::json!({ "prBriefs": { "projects": { bench.project(): ["codex"] } } }).to_string(),
+        serde_json::json!({ "prBriefs": { "writer": "codex", "projects": { bench.project(): ["codex"] } } }).to_string(),
+        // Codex writes now, and the project was not asked since.
+        serde_json::json!({ "prBriefs": { "writer": "codex", "projects": { bench.project(): true } } })
+            .to_string(),
     ] {
         fs::write(settings_file(), &settings).unwrap();
         bench.reviews.brief_stored(&bench.project(), 7, &head);
@@ -918,22 +930,39 @@ fn a_review_that_never_reached_the_queue_fails_at_a_start_only_when_it_would_hav
 #[test]
 fn a_queued_review_nobody_asked_for_is_dropped_at_its_turn_unless_the_project_is_on() {
     use serde_json::json;
-    // A case: whether "Review map text" started it, whether it was pressed once it was queued, the project's own answer by its
+    // A case: whether "Review map text" started it, whether it was pressed once it was queued, who writes explanations and the project's own answer by its
     // turn, whether that turn comes at a restart or on Resume, and whether it runs.
     let cases = [
-        (false, false, json!(false), false, false),
-        (false, false, json!(false), true, false),
+        (false, false, "claude", json!(false), false, false),
+        (false, false, "claude", json!(false), true, false),
         // A hand edit.
-        (false, false, json!("yes"), false, false),
-        (false, false, json!(true), false, true),
-        (false, false, json!(true), true, true),
-        (true, false, json!(false), false, true),
-        (true, false, json!(false), true, true),
-        (false, true, json!(false), false, true),
-        (false, true, json!(false), true, true),
+        (false, false, "claude", json!("yes"), false, false),
+        (false, false, "claude", json!(true), false, true),
+        (false, false, "claude", json!(true), true, true),
+        (true, false, "claude", json!(false), false, true),
+        (true, false, "claude", json!(false), true, true),
+        (false, true, "claude", json!(false), false, true),
+        (false, true, "claude", json!(false), true, true),
+        // A yes that names who reviews, and one that does not.
+        (false, false, "claude", json!(["claude"]), true, true),
+        (false, false, "claude", json!(["codex"]), false, false),
+        (false, false, "codex", json!(["codex"]), false, false),
+        // Another writer was picked meanwhile: a yes from before it waits to be given again, and one that names both holds.
+        (false, false, "codex", json!(true), false, false),
+        (false, false, "codex", json!(true), true, false),
+        (
+            false,
+            false,
+            "codex",
+            json!(["codex", "claude"]),
+            true,
+            true,
+        ),
+        (false, true, "codex", json!(true), true, true),
     ];
-    for (asked, pressed, answer, restart, runs) in cases {
-        let case = format!("asked {asked}, pressed {pressed}, {answer}, restart {restart}");
+    for (asked, pressed, writer, answer, restart, runs) in cases {
+        let case =
+            format!("asked {asked}, pressed {pressed}, {writer} {answer}, restart {restart}");
         let mut bench = bench();
         bench.author("daniel");
         let head = bench.first_head();
@@ -954,7 +983,7 @@ fn a_queued_review_nobody_asked_for_is_dropped_at_its_turn_unless_the_project_is
             asked || pressed,
             "{case}: {stored}"
         );
-        bench.auto(answer);
+        bench.auto_beside(writer, answer);
         if restart {
             bench.restart();
         } else {
