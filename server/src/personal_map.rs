@@ -182,6 +182,18 @@ pub fn on_screen(folder: &Path) -> bool {
     held(folder).is_some() && (is_chosen() || crate::map::read_map(folder).personal)
 }
 
+/// What a command says when it was pressed for the map that no longer shows.
+pub(crate) const SWITCHED: &str =
+    "This project shows another map now, so nothing was changed. Look at that map and try again.";
+
+/// Refuses a command that a page sent about the map `which` of `project`, once the project shows the other one: another page changed maps.
+pub(crate) fn still_shows(project: &str, which: Which) -> Result<(), String> {
+    if on_screen(Path::new(project)) == (which == Which::Mine) {
+        return Ok(());
+    }
+    Err(SWITCHED.into())
+}
+
 /// `map_show`: shows `project`'s Personal map or its team's from now on, whenever it has both.
 pub fn map_show(project: &str, which: Which) -> Result<(), String> {
     let main = studio_workbench::main_checkout(Path::new(project))?;

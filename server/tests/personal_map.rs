@@ -30,6 +30,22 @@ impl Effects for NoEffects {
     fn log(&self, _: String) {}
 }
 
+/// How often the page was told to read the map again.
+#[derive(Default)]
+struct Told(Mutex<usize>);
+
+impl studio_server::Sink for Told {
+    fn emit(&self, name: &str, _: Value) {
+        if name == "map-landed" {
+            *self.0.lock().unwrap() += 1;
+        }
+    }
+    fn focused(&self) -> bool {
+        false
+    }
+    fn replayed(&self) {}
+}
+
 struct NoPage;
 
 impl api::Page for NoPage {
@@ -1204,4 +1220,110 @@ fn a_map_reached_through_a_linked_folder_is_no_personal_map() {
     std::os::unix::fs::symlink(b.data.join("elsewhere"), root.join(".git/plotkeeper")).unwrap();
     let state = studio_server::map::read_shown(root);
     assert_eq!((state.source, state.personal), (None, false));
+}
+
+/// Every file under `folder`, with what it holds.
+fn files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            let holds = fs::read(&path).unwrap();
+            found.push((path, holds));
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn a_command_of_a_page_that_shows_the_other_map_is_refused_and_every_page_hears_of_a_switch() {
+    let b = ready();
+    b.drafts.pick_up();
+    let root = Path::new(&b.main);
+    fs::write(root.join("system-map.json"), named("Theirs")).unwrap();
+    git(root, &["add", "system-map.json"]);
+    git(root, &["commit", "-qm", "team map"]);
+    let data = tempfile::tempdir().unwrap();
+    let app = open_app(data.path());
+    let told = Arc::new(Told::default());
+    app.events.set(told.clone());
+    let call = |name: &str, args: &Value, which: &str| {
+        let mut args = args.clone();
+        args["project"] = b.main.clone().into();
+        args["which"] = which.into();
+        api::call(&app, &NoPage, name, args)
+    };
+    let edit = json!({ "kind": "rename", "part": "app", "name": "New" });
+    for (shown, page) in [("mine", "team"), ("team", "mine")] {
+        let before = *told.0.lock().unwrap();
+        call("map_show", &json!({}), shown).unwrap();
+        assert_eq!(*told.0.lock().unwrap(), before + 1, "{shown}");
+        let held = || (files(root), files(data.path()), files(&b.data));
+        let before = held();
+        for (name, args) in [
+            ("map_edit", json!({ "edit": edit })),
+            ("map_edits_undo", json!({})),
+            ("map_edits_discard", json!({})),
+            ("map_edits_write", json!({})),
+            ("map_edits_pr", json!({})),
+            ("map_keep_text", json!({ "part": "app" })),
+            ("map_update_start", json!({})),
+            ("law_draft_start", json!({ "part": "app" })),
+            ("law_draft_keep_all", json!({})),
+            ("back_a_law", json!({ "law": "app-l" })),
+            ("pre_flight_predict", json!({ "text": "Change the app" })),
+            ("part_catch_up", json!({ "part": "app" })),
+            (
+                "micro_world_explore",
+                json!({ "subject": { "kind": "flow", "id": "f" } }),
+            ),
+        ] {
+            let refused = call(name, &args, page);
+            assert!(
+                matches!(&refused, Err(api::Failure::Failed(why)) if why == "This project shows another map now, so nothing was changed. Look at that map and try again."),
+                "{name} on {page}: {refused:?}"
+            );
+        }
+        assert_eq!(held(), before, "{shown}");
+    }
+    // The page that shows the map on screen is heard.
+    call("map_edit", &json!({ "edit": edit }), "team").unwrap();
+    call("map_edits_undo", &json!({}), "team").unwrap();
+}
+
+#[test]
+fn a_first_map_after_start_over_carries_no_flag_of_the_map_before_it() {
+    let b = ready();
+    let draft = fs::read_to_string(&b.file).unwrap();
+    b.drafts.pick_up();
+    let root = Path::new(&b.main);
+    studio_server::map_drift::keep_flag(
+        &b.main,
+        "part:app/purpose",
+        "a text",
+        "It is not so.",
+        None,
+        1,
+    )
+    .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let app = open_app(data.path());
+    let flags = || map_state(&app, root)["drift_flags"].clone();
+    assert_eq!(flags().as_array().map(Vec::len), Some(1));
+    let shown = studio_server::map::read_shown(root).source.unwrap();
+    b.drafts.start_over(&b.main, &shown).unwrap();
+    // The new one's own doubt stays.
+    let mut draft: Value = serde_json::from_str(&draft).unwrap();
+    draft["groups"][0]["text"] = json!({ "app": { "purpose": "Runs it." } });
+    fs::write(&b.file, draft.to_string()).unwrap();
+    b.drafts.pick_up();
+    assert!(place(root).exists());
+    assert_eq!(flags(), Value::Null);
+    assert_eq!(
+        map_state(&app, root)["not_verified"],
+        json!({ "app": "Its check did not finish" })
+    );
 }

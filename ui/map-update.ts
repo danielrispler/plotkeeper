@@ -9,14 +9,15 @@
 import { confirmed, failure, hint, invoke, isUnavailable, availability, messageOf, patch, pressable, text } from "./dom.js";
 import { agentPrompt } from "./map-waits.js";
 import { barOf, forgetBar, meterOf, paintMeter } from "./map-draft.js";
-import { counted, flagLine, parseMap } from "./map-model.js";
+import { lawMap } from "./law-draft.js";
+import { counted, flagLine, parseMap, whichMap } from "./map-model.js";
 import { progressRun, stepsRun } from "./map-progress.js";
 import { updateUsage, withHover } from "./run-cost.js";
 import type { MapDraft, MapPartText, MapRewrite, MapState, MapUpdateScope } from "./types.js";
 
-// One project's Update map: whether its panel is open as the estimate, the scope read for it, the run the server holds (an update's Map draft),
+// One project's Update map: the map its estimate is of (`lawMap`), whether its panel is open as the estimate, the scope read for it, the run the server holds (an update's Map draft),
 // whether a press is on its way, and why the last one did not go through.
-type Update = { project: string; fromSheet?: boolean; open: boolean; scope: MapUpdateScope | null; run: MapDraft | null; busy: "scope" | "start" | `part ${string}` | "stop" | "leftover" | null; note: string | null };
+type Update = { project: string; map: string | null; fromSheet?: boolean; open: boolean; scope: MapUpdateScope | null; run: MapDraft | null; busy: "scope" | "start" | `part ${string}` | "stop" | "leftover" | null; note: string | null };
 let update: Update | null = null;
 let last: { chip: HTMLElement; panel: HTMLElement; state: MapState | null; now: boolean; reload: (project: string) => void } | null = null;
 let tick: ReturnType<typeof setInterval> | null = null;
@@ -30,7 +31,7 @@ const onShown = (act: (project: string) => void) => () => {
   if (project) act(project);
 };
 const mine = (project: string): Update => {
-  if (update?.project !== project) update = { project, open: false, scope: null, run: null, busy: null, note: null };
+  if (update?.project !== project) update = { project, map: null, open: false, scope: null, run: null, busy: null, note: null };
   return update;
 };
 const stopTick = () => {
@@ -103,6 +104,9 @@ export function drawUpdate(chip: HTMLElement, panel: HTMLElement, state: MapStat
     return;
   }
   const own = mine(loaded.project);
+  // An estimate is of one map. A run goes on whichever shows, since it keeps the map it writes.
+  const map = lawMap(loaded);
+  if (own.map !== map && !own.busy) Object.assign(own, { map, open: false, scope: null, note: null });
   // The server may hold a run the page has not asked about yet (a reload mid-run): asked once per project.
   if (own.run === null && !asked.has(loaded.project)) {
     asked.add(loaded.project);
@@ -313,11 +317,12 @@ async function discardLeftover(project: string) {
 // Start: the one press that spends; the server's answer is the run.
 function start(project: string) {
   const now = mine(project);
-  if (now.busy) return;
+  const state = last?.state;
+  if (now.busy || !state) return;
   now.busy = "start";
   now.note = null;
   redraw();
-  invoke("map_update_start", { project }).then(
+  invoke("map_update_start", { project, which: whichMap(state) }).then(
     (run) => {
       showRun(now, run);
       forgetBar(`update ${project}`);

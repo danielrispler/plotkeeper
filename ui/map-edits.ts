@@ -7,11 +7,13 @@
 // `map.ts`: what draws the map again is given to each.
 
 import { availability, confirmed, failure, hint, invoke, isUnavailable, messageOf, patch, pressable, text } from "./dom.js";
-import { counted } from "./map-model.js";
+import { counted, whichMap } from "./map-model.js";
 import { hideEditToast, showEditToast, unsaved } from "./toast.js";
-import type { MapEdit, MapState, PendingEdits } from "./types.js";
+import type { MapEdit, MapState, PendingEdits, WhichMap } from "./types.js";
 
 type Named = { id: string; name: string };
+// The map an edit is made on.
+type OnScreen = Pick<MapState, "project" | "personal">;
 
 /** What an edit did, in the names the person sees: the edit toast's words. */
 export function editedWords(edit: MapEdit, parts: Named[]): string {
@@ -80,11 +82,13 @@ function renameButton(part: Named, apply: (name: string) => void): HTMLElement {
 
 // The draft and the live sheet share the same write and Undo. A failed
 // refresh after a successful write must never offer to send it again.
-export async function applyMapEdit(project: string, edit: MapEdit, parts: Named[], done: () => Promise<unknown>) {
-  const result = await invoke("map_edit", { project, edit });
+export async function applyMapEdit(state: OnScreen, edit: MapEdit, parts: Named[], done: () => Promise<unknown>) {
+  const { project } = state;
+  const which = whichMap(state);
+  const result = await invoke("map_edit", { project, which, edit });
   const undo = async () => {
     try {
-      await invoke("map_edits_undo", { project });
+      await invoke("map_edits_undo", { project, which });
       hideEditToast();
     } catch (why) {
       unsaved("map_edits_undo", `Undo did not apply: ${messageOf(why)}`)(why);
@@ -102,12 +106,12 @@ export const setMapTier = (project: string, part: string, tier: string) => invok
  * The card's row of light edits for `part`: it applies at once, shows the Undo toast, and runs `done` to draw the map again. A refused edit
  * says why in the error toast and changes nothing.
  */
-export function partEditActions(project: string, part: Named, parts: Named[], done: () => Promise<unknown>): HTMLElement {
+export function partEditActions(state: OnScreen, part: Named, parts: Named[], done: () => Promise<unknown>): HTMLElement {
   const row = text("div", "", "sheet-edits");
   row.setAttribute("role", "group");
   row.setAttribute("aria-label", `Edit ${part.name}`);
   row.dataset.key = `edits ${part.id}`;
-  const run = (edit: MapEdit) => applyMapEdit(project, edit, parts, done).catch((why: unknown) => {
+  const run = (edit: MapEdit) => applyMapEdit(state, edit, parts, done).catch((why: unknown) => {
     unsaved("map_edit", `That edit did not apply: ${messageOf(why)}`)(why);
   });
   const rename = renameButton(part, (name) => void run({ kind: "rename", part: part.id, name }));
@@ -169,13 +173,13 @@ function redrawBar(box: HTMLElement) {
 
 // A press of the bar in `box`, which showed `shown` when pressed: `run` on its project, one press at a time; the map is read again once it
 // is over.
-function pressBar(box: HTMLElement, shown: Shown | undefined, which: NonNullable<Press["busy"]>, run: (project: string) => Promise<unknown>) {
+function pressBar(box: HTMLElement, shown: Shown | undefined, which: NonNullable<Press["busy"]>, run: (on: { project: string; which: WhichMap }) => Promise<unknown>) {
   if (press?.busy || !shown) return;
   const { project } = shown.state;
   const now: Press = { project, busy: which, note: null };
   press = now;
   redrawBar(box);
-  run(project)
+  run({ project, which: whichMap(shown.state) })
     .catch((why: unknown) => {
       failure(which === "commit" ? "map_git_commit" : `map_edits_${which}`)(why);
       now.note = messageOf(why);
@@ -206,26 +210,26 @@ export function drawEdits(box: HTMLElement, state: MapState | null, done: (proje
   box.hidden = false;
   box.setAttribute("aria-busy", String(busy !== null));
   const waiting = busy ? "Wait until the press on its way is done" : null;
-  const go = (which: NonNullable<Press["busy"]>, run: (project: string) => Promise<unknown>) => pressBar(box, shownBars.get(box), which, run);
+  const go = (which: NonNullable<Press["busy"]>, run: Parameters<typeof pressBar>[3]) => pressBar(box, shownBars.get(box), which, run);
   // Written to the checkout and not committed, the file's Commit map leads; written, Write to checkout has nothing left to do. With no edit
   // left, only Discard of the notes is.
   const uncommitted = Boolean(edits.written && !edits.committed);
   const pr = pressable(text("button", busy === "pr" ? "Opening the PR…" : "Open a PR", uncommitted ? "btn small" : "btn small primary"), null, () => {
-    if (!isUnavailable(pr)) go("pr", (project) => invoke("map_edits_pr", { project }));
+    if (!isUnavailable(pr)) go("pr", (on) => invoke("map_edits_pr", on));
   });
   pr.dataset.key = "edits pr";
   availability(pr, "Open a draft PR with the map these edits make, on a new branch, writing nothing to your checkout", waiting);
   const write = pressable(text("button", busy === "write" ? "Writing…" : "Write to checkout", "btn small"), null, () => {
-    if (!isUnavailable(write)) go("write", (project) => invoke("map_edits_write", { project }));
+    if (!isUnavailable(write)) go("write", (on) => invoke("map_edits_write", on));
   });
   write.dataset.key = "edits write";
   availability(write, "Write system-map.json into your checkout, uncommitted; these edits stay shown here until the default branch holds them", waiting);
-  const commit = commitButton(busy === "commit", waiting, () => go("commit", (project) => invoke("map_git_commit", { project })));
+  const commit = commitButton(busy === "commit", waiting, () => go("commit", ({ project }) => invoke("map_git_commit", { project })));
   const discard = pressable(text("button", "Discard", "btn small"), null, async () => {
     // What the bar shows at the press, before the ask: it may show another project once the ask is answered.
     const pressed = shownBars.get(box);
     if (isUnavailable(discard) || !pressed) return;
-    if (await confirmed(discardAsk(pressed.edits))) pressBar(box, pressed, "discard", (project) => invoke("map_edits_discard", { project }));
+    if (await confirmed(discardAsk(pressed.edits))) pressBar(box, pressed, "discard", (on) => invoke("map_edits_discard", on));
   });
   discard.dataset.key = "edits discard";
   availability(discard, edits.count ? "Delete these edits; the map goes back to the default branch's" : "Clear these notes", waiting);

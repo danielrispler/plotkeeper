@@ -198,7 +198,7 @@ pub struct App {
     pub prs: prs::Prs,
     pub briefs: pr_briefs::PrBriefs,
     /// The part catch-ups being written and the ones that failed (`part_catch_ups.rs`).
-    pub catch_ups: part_catch_ups::CatchUps,
+    pub catch_ups: part_catch_ups::BothCatchUps,
     /// The saved project list (`projects.rs`), beside the log.
     pub projects: projects::Projects,
     /// The deletion of the saved diffs, and the answers to its question (`saved_diffs.rs`), beside the log.
@@ -419,7 +419,7 @@ impl App {
         laws.on_change(map_landed());
         // A part catch-up is read as it is written (#1229), and a write that moves on to its next call draws its stage on the
         // waiting card (#450).
-        let catch_ups = part_catch_ups::CatchUps::emitting(events.clone());
+        let catch_ups = part_catch_ups::BothCatchUps::emitting(events.clone());
         let store_notice = moved_notice(cards.lock().unwrap().moved_aside());
         let projects = projects::Projects::beside(log);
         // A list an earlier build saved holds the folders its sessions started in (#659); a failed write leaves it as it was.

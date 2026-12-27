@@ -35,7 +35,7 @@ import { hasWords } from "./map-progress.js";
 import { logStop, markMap } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, type CanvasArea, firstCamera, fitCamera, offsetManualView, panTo, revealPan, zoomAt, zoomBand } from "./map-camera.js";
-import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, plateSize, put, putAll, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
+import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, plateSize, put, putAll, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones, whichMap } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
 import { agentPrompt, drawWaits } from "./map-waits.js";
 import { drawShare, startShare } from "./map-keep.js";
@@ -207,6 +207,8 @@ const latestDraft = newest();
 export const mapShown = () => document.body?.classList.contains("map-open") === true;
 /** The project whose map shows; null before the saved list arrives, and on a fresh install. */
 export const shownProject = () => project;
+/** Which of the project's maps the page shows, for a command about it. */
+export const shownWhich = () => whichMap(loaded);
 export const currentMap = (): MapView | null => view;
 /** Whether a first map's scan or build screen shows, or the wait for the scan; null while the project, or its map, is still being read. */
 export const firstMapShows = (): boolean | null => {
@@ -2439,7 +2441,7 @@ function drawShown() {
   const laws = element("map-law-draft");
   if ((loaded?.from === "checkout" || loaded?.from === "default-branch") && doc?.ok && !past && !shown && !timeline) {
     const map = lawMap(loaded);
-    if (lawDraftPanel?.project !== loaded.project || lawDraftPanel.map !== map) lawDraftPanel = mapLawDraft(laws, loaded.project, map, doc);
+    if (lawDraftPanel?.project !== loaded.project || lawDraftPanel.map !== map) lawDraftPanel = mapLawDraft(laws, loaded, doc);
     lawDraftPanel.show(doc);
   } else if (lawDraftPanel) {
     lawDraftPanel = null;

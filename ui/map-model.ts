@@ -4,7 +4,7 @@
 
 import { messageOf } from "./dom.js";
 import { isObject } from "./settings.js";
-import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft, MapScan, Runs } from "./types.js";
+import type { Ci, CommitFiles, DriftFlag, Fog, UnreadCommit, HistoricalMap, HistoryEntry, MapDiff, MapTag, MapState, MapWeek, Proof, MapDraft, MapScan, Runs, WhichMap } from "./types.js";
 
 export type Tier = "core" | "interface" | "black-box";
 export type Point = { x: number; y: number };
@@ -602,6 +602,9 @@ export function ciLine(ci: Ci | null): string {
     default: return "CI on main has not been read";
   }
 }
+
+/** Which of a project's maps `state` holds, as a command about the map on screen names it. */
+export const whichMap = (state: Pick<MapState, "personal"> | null): WhichMap => (state?.personal ? "mine" : "team");
 
 /** The parts a broken law marks: only when the run failed in a test that backs a law. */
 export const brokenParts = (ci: Ci | null): Set<string> => new Set(ci?.status === "broken" ? ci.parts : []);

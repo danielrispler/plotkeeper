@@ -1594,12 +1594,22 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     let measured = state.measured().map(str::to_string);
     if let Some(source) = &measured {
         measure_fog(&mut state, &file, &project, source);
-        let born = crate::staleness::births(&app.births, repo, refs.commit(), source);
+        // The default branch's history says when a part of the team's map came, not one of the Personal map.
+        let born = if state.personal {
+            BTreeMap::new()
+        } else {
+            crate::staleness::births(&app.births, repo, refs.commit(), source)
+        };
         let now = crate::ratify::now();
         state.stale = crate::staleness::bands(&state.user, source, &born, now);
         state.stale_why = crate::staleness::lines(&state.user, source, &born, now);
     }
     state.ci = cache.get(&project);
+    // CI runs the team's laws, so what failed there marks no part of a Personal map.
+    if let Some(ci) = state.ci.as_mut().filter(|_| state.personal) {
+        ci.parts.clear();
+        ci.laws.clear();
+    }
     state.ready = app.prs.ready(&project);
     state.pr_consent = crate::settings::pr_consent(&project);
     app.briefs.annotate(&project, &mut state.ready);
@@ -1608,8 +1618,9 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     // The record of runs and the plan, read once for every cost figure the state carries.
     let costs = app.runner.costs();
     state.runs = app.runner.runs_with(&project, &costs);
+    let catch_ups = app.catch_ups.of(state.personal);
     state.catch_ups =
-        crate::part_catch_ups::offers(&app.catch_ups, app.briefs.writes(), &project, &state.unread);
+        crate::part_catch_ups::offers(catch_ups, app.briefs.writes(), &project, &state.unread);
     state.pre_flight = crate::pre_flight::current(&project);
     state.micro_worlds = app.worlds.state(&project, state.commit.as_deref(), &costs);
     state.law_patches = app.laws.patches(&project, &costs);

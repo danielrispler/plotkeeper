@@ -37,7 +37,7 @@ import { type Fold, fold, partDetails, partFolds } from "./map-sheet-folds.js";
 import { fillRuled } from "./map-ruled-out.js";
 import { drawMapRow, hideMapRow, unreadList, weekList } from "./map-week.js";
 import { pathLink } from "./editor-link.js";
-import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone, thinOnly } from "./map-model.js";
+import { counted, ciDrawer, ciWord, effectiveTier, flagLine, type FoldKey, foldOrder, type PanelContent, type Part, own, proofDrawer, type Sheet, sheetCi, sheetGlances, sheetOf, talksTo, type Tier, type Zone, thinOnly, whichMap } from "./map-model.js";
 import { openCatchUpOf } from "./map-brief.js";
 import { lawAction, lawActionNodes, patchActs } from "./patch-review.js";
 import { explainedChoice, explainedLinks, explanationsOn, explainToggle, onExplanations, SHEET } from "./explanations.js";
@@ -231,7 +231,7 @@ function appendLawDraft(card: HTMLElement, view: MapView, part: Part, focused: E
       if (draft.project === view.project && draft.map === map && draft.part === part.id) lawDraft = draft;
       if (draft === lawDraft || !draft.busy()) pressingLaws.delete(draft);
     }
-    lawDraft ??= partLawDraft(view.project, map, part.id);
+    lawDraft ??= partLawDraft(view.state, part.id);
     void lawDraft.refresh();
   }
   const targets = view.state.from === "checkout" || view.state.from === "default-branch"
@@ -307,7 +307,7 @@ export function sheetCard(view: MapView, part: Part): { card: HTMLElement; extra
   content.append(
     ...statusRow(view, part, sheet, passing ? chip : null, explain),
     // Light edits (#1103) are of now, on a map that can be edited.
-    ...(showsNow(view) && editable(view.state) ? [partEditActions(view.project, part, view.doc.parts, reloadMap)] : []),
+    ...(showsNow(view) && editable(view.state) ? [partEditActions(view.state, part, view.doc.parts, reloadMap)] : []),
     ...(source ? [source] : []),
   );
   const description = sheet.purpose ? Object.assign(prose("p", sheet.purpose), { className: "sheet-purpose whole" })
@@ -367,7 +367,7 @@ function verificationNotes(view: MapView, part: string): HTMLElement[] {
     keep.setAttribute("aria-disabled", "true");
     status.textContent = "Keeping…";
     try {
-      await invoke("map_keep_text", { project: view.project, part });
+      await invoke("map_keep_text", { project: view.project, which: whichMap(view.state), part });
       await reloadMap();
     } catch (why) {
       keep.removeAttribute("aria-disabled");

@@ -82,6 +82,13 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
     let a = &args;
     let arc = app;
     let app = &**app;
+    // A command about the map on screen names the one its page shows.
+    if name != "map_show"
+        && let Some(which) = arg(a, "which")?
+    {
+        let project = arg::<String>(a, "project")?;
+        crate::personal_map::still_shows(&project, which).map_err(Failure::Failed)?;
+    }
     match name {
         "sessions" => Ok(crate::sessions(app)),
         "history" => out(crate::session_history(
@@ -321,10 +328,9 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
             .drafts
             .start_over(&arg::<String>(a, "project")?, &arg::<String>(a, "source")?)),
         "map_restore" => res(app.drafts.restore_map(&arg::<String>(a, "project")?)),
-        "map_show" => res(crate::personal_map::map_show(
-            &arg::<String>(a, "project")?,
-            arg(a, "which")?,
-        )),
+        "map_show" => res(app
+            .drafts
+            .show(&arg::<String>(a, "project")?, arg(a, "which")?)),
         "map_moved_seen" => res(crate::personal_map::map_moved_seen(arg(a, "project")?)),
         "map_share" => res(app.drafts.share(
             &arg::<String>(a, "project")?,

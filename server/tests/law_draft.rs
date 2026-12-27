@@ -821,6 +821,36 @@ fn a_draft_laws_pressed_during_a_share_is_the_shared_maps() {
     b.wait(|v| ids(v) == ["db-skips"]);
 }
 
+#[test]
+fn a_switch_of_maps_while_draft_laws_asks_gh_drafts_for_neither() {
+    let mut b = Bench::new();
+    b.pr_flow();
+    b.personal();
+    b.commit_map();
+    studio_server::personal_map::map_show(&b.main, Which::Team).unwrap();
+    let held = b.dir.path().join("held");
+    fs::write(&held, "").unwrap();
+    let asks = Behaviour {
+        record: true,
+        hold_while: Some(held.clone()),
+        ..Default::default()
+    };
+    let gh = fake(b.dir.path(), "gh", &asks);
+    std::thread::scope(|threads| {
+        let started = threads.spawn(|| b.drafts.start(&b.main, "app"));
+        let end = Instant::now() + Duration::from_secs(40);
+        while calls(&gh).is_empty() {
+            assert!(Instant::now() < end, "gh was not asked");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        studio_server::personal_map::map_show(&b.main, Which::Mine).unwrap();
+        fs::remove_file(&held).unwrap();
+        let refused = started.join().unwrap();
+        assert!(refused.is_err(), "{refused:?}");
+    });
+    assert_eq!(b.view()["fills"], json!([]));
+}
+
 /// Rewrites the stored draft as version 0.13.0 does: without what it doesn't know.
 fn rewritten_by_an_older_build(b: &Bench) {
     let file = b.stored();

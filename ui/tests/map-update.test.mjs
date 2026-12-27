@@ -57,6 +57,40 @@ test("the chip and the run's Stop or Done act on the project and the run they sh
   assert.deepEqual(calls.at(-1), ["map_draft_discard", { project: "/w/three" }]);
 });
 
+test("the estimate of one of a project's maps closes when the other shows, and Start names the map it is for", async () => {
+  held = null;
+  const before = { ...scope };
+  Object.assign(scope, { run_unavailable: null });
+  const chip = /** @type {any} */ (document.createElement("div"));
+  const panel = /** @type {any} */ (document.createElement("div"));
+  const draw = (personal) => drawUpdate(chip, panel, { ...stateOf("/w/both", ["a"]), personal }, true, () => {});
+  draw(true);
+  await settled();
+  button(chip, "Update map").click();
+  await settled();
+  assert.equal(panel.hidden, false);
+  // A read of the same map leaves it open.
+  draw(true);
+  assert.equal(panel.hidden, false);
+  draw(false);
+  assert.equal(panel.hidden, true);
+  for (const [personal, which] of [[false, "team"], [true, "mine"]]) {
+    draw(personal);
+    button(chip, "Update map").click();
+    await settled();
+    button(panel, "Start Update map").click();
+    assert.deepEqual(calls.at(-1), ["map_update_start", { project: "/w/both", which }]);
+    await settled();
+  }
+  // A run shows whichever map does: it keeps the map it writes.
+  held = runOf("checking");
+  updateLanded("/w/both");
+  await settled();
+  draw(false);
+  assert.ok(button(panel, "Stop the run"));
+  Object.assign(scope, before);
+});
+
 // The panel with the estimate open for `project`, by the chip's press.
 const opened = async (project) => {
   const chip = /** @type {any} */ (document.createElement("div"));

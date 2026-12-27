@@ -399,11 +399,16 @@ impl LawDrafts {
         self.runner.require_sandbox(Kind::LawDraft)?;
         let main = studio_workbench::main_checkout(Path::new(project))?;
         // Asked before the lock, since `gh` can take its time.
-        self.open_source(&main, map::read_map(Path::new(&main)))?;
-        // The map can change places until then.
+        let read = map::read_map(Path::new(&main));
+        let asked = which(&read);
+        self.open_source(&main, read)?;
+        // The map can change places until then. Beside another one, it was the user who changed maps.
         let guard = self.lock();
         let read = map::read_map(Path::new(&main));
         let on = which(&read);
+        if on != asked && read.other_map.is_some() {
+            return Err(personal_map::SWITCHED.into());
+        }
         let mark = personal_map::mark(Path::new(&main), &read);
         let Source {
             text: source,

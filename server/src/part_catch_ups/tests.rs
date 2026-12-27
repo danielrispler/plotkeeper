@@ -62,7 +62,7 @@ impl Rig {
     /// The part's unread commits after a walk, as its catch-up covers them.
     fn fog(&self, part: &str) -> Vec<UnreadCommit> {
         refresh(Path::new(&self.main), &self.file(), &self.main, false).unwrap();
-        fog_of(&self.file(), &self.main, part)
+        fog_of(&self.file(), &self.main, part, false)
     }
     fn offer(&self, part: &str, lit_of: &dyn Fn(u64) -> Option<Vec<Vec<String>>>) -> Offer {
         offer(Path::new(&self.main), &self.fog(part), part, lit_of)
@@ -450,6 +450,8 @@ const FIVE: &str = r#"{"version":1,
 #[derive(Default)]
 struct Fake {
     wrote: Mutex<Vec<String>>,
+    /// What each catch-up was asked for with.
+    prompts: Mutex<Vec<String>>,
     gate: (Mutex<bool>, std::sync::Condvar),
     /// Past its gate, the writer panics instead of writing.
     panics: bool,
@@ -492,6 +494,7 @@ impl BriefWriter for Fake {
             }
             drop(shut);
             assert!(!self.panics, "the writer broke");
+            self.prompts.lock().unwrap().push(prompt.into());
             let part = prompt
                 .split("steps about part ")
                 .nth(1)
@@ -1091,10 +1094,10 @@ fn a_catch_up_written_over_a_part_s_unread_commits_on_diverged_history_is_offere
     write(&o.seed, &[("b/x", "s")], true);
     run(&o.main, &["fetch", "-q"]);
     refresh(&o.main, &file, &project, false).unwrap();
-    let fog = commits(&fog_of(&file, &project, "a"));
+    let fog = commits(&fog_of(&file, &project, "a", false));
     assert_eq!(fog.len(), 2, "a holds a commit of each side");
     put_catch_up(
-        &store_of(&project).unwrap(),
+        &store_of(&project, false).unwrap(),
         &fog.iter().map(String::as_str).collect::<Vec<_>>(),
         "The story",
     );
@@ -1104,4 +1107,89 @@ fn a_catch_up_written_over_a_part_s_unread_commits_on_diverged_history_is_offere
         matches!(offered.get("a"), Some(Offer::CatchUp { ready: true, .. })),
         "{offered:?}"
     );
+}
+
+#[test]
+fn a_part_of_the_personal_map_is_caught_up_on_by_that_map_alone() {
+    use crate::personal_map::{Which, map_show};
+    use studio_understanding::pr_brief::{BriefStore, Chapter, Step, StoredBrief};
+    let mut app = crate::pr_briefs::tests::story_app();
+    let writer = Arc::new(Fake::default());
+    app.briefs = crate::pr_briefs::PrBriefs::new(Some(writer.clone()));
+    let app = Arc::new(app);
+    let rig = Rig::new();
+    let file = crate::map::state_file().unwrap();
+    let repo = Path::new(&rig.main);
+    refresh(repo, &file, &rig.main, true).unwrap();
+    // Each id names the other folder's part.
+    let mine = MAP
+        .replace("a/", "c/")
+        .replace("b/", "a/")
+        .replace("c/", "b/")
+        .replace(r#""description":"d""#, r#""description":"Of my own.""#);
+    let place = rig.dir.path().join(".git/plotkeeper/system-map.json");
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    std::fs::write(place, &mine).unwrap();
+    let changed = MAP.replace(r#""description":"d""#, r#""description":"Of the team.""#);
+    rig.commit(
+        "Thing (#7)",
+        &[("a/x", "2"), ("b/x", "2"), ("system-map.json", &changed)],
+    );
+    refresh(repo, &file, &rig.main, false).unwrap();
+    let commit = run(repo, &["rev-parse", "HEAD"]);
+    let offered = |which: Which| {
+        map_show(&rig.main, which).unwrap();
+        let state = crate::map::map_state(rig.main.clone(), false, &app).unwrap();
+        state.catch_ups["a"].clone()
+    };
+    let ready = |offer: &Offer| matches!(offer, Offer::CatchUp { ready: true, .. });
+
+    // The team's: its stored catch-up of part `a`, then a brief of the PR with a chapter on it.
+    let folder = crate::pr_briefs::project_path("pr-briefs-by-project", &rig.main).unwrap();
+    put_catch_up(
+        &CatchUpStore::open(&folder).unwrap(),
+        &[&commit],
+        "The team's",
+    );
+    let team = offered(Which::Team);
+    assert!(ready(&team), "{team:?}");
+    assert_eq!(offered(Which::Mine), CATCH_UP);
+    let mut brief = StoredBrief {
+        pr: 7,
+        head: commit.clone(),
+        ..StoredBrief::default()
+    };
+    brief.brief.chapters = vec![Chapter {
+        steps: vec![Step {
+            h: "The team's own story".into(),
+            on: vec!["a".into()],
+            ..Step::default()
+        }],
+        ..Chapter::default()
+    }];
+    BriefStore::open(&folder).unwrap().put(&brief).unwrap();
+    let team = offered(Which::Team);
+    assert!(matches!(team, Offer::Chapter { pr: 7, .. }), "{team:?}");
+    assert_eq!(offered(Which::Mine), CATCH_UP);
+
+    // Written from the Personal map: its part and that part's files, and nothing of the team's map.
+    part_catch_up(&app, rig.main.clone(), "a".into(), false).unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !ready(&offered(Which::Mine)) {
+        assert!(std::time::Instant::now() < end, "no catch-up was stored");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let prompts = writer.prompts.lock().unwrap().clone();
+    assert_eq!(prompts.len(), 1);
+    for (words, held) in [
+        ("Of my own.", true),
+        ("- b/x +1/-1", true),
+        ("- a/x +1/-1", false),
+        ("Of the team.", false),
+        ("The team's own story", false),
+    ] {
+        assert_eq!(prompts[0].contains(words), held, "{words}: {}", prompts[0]);
+    }
+    let stored = CatchUpStore::open(&folder).unwrap().get("a").unwrap();
+    assert_eq!(stored.brief.title, "The team's");
 }

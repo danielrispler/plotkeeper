@@ -101,24 +101,48 @@ fn personal_map(repo: &Path, map: &str) -> std::path::PathBuf {
 
 #[test]
 fn a_personal_map_beside_a_teams_places_every_commit_on_its_own_parts() {
+    use crate::personal_map::{Which, map_show};
+    crate::isolated_home::set();
     let rig = Rig::new();
     let repo = rig.dir.path();
     rig.commit("The map", &[("system-map.json", MAP)]);
     let touched = rig.commit("Touch a", &[("a/x", "1")]);
     rig.commit("Touch b", &[("b/x", "1")]);
-    let mine = MAP.replace(r#""id":"a""#, r#""id":"mine""#);
+    let renamed = MAP.replace(r#""name":"A""#, r#""name":"Renamed""#);
+    rig.commit(
+        "The map and a",
+        &[("system-map.json", &renamed), ("a/x", "2")],
+    );
+    // Each id names the other folder's part.
+    let mine = MAP
+        .replace("a/", "c/")
+        .replace("b/", "a/")
+        .replace("c/", "b/");
     let file = personal_map(repo, &mine);
-    assert_eq!(rig.labels("mine"), ["Touch a"]);
-    assert!(rig.labels("a").is_empty());
-    let effect = serde_json::to_value(at(repo, &touched).unwrap()).unwrap();
-    assert_eq!(effect["source"], system_map::convert(&mine).unwrap());
-    assert_eq!(effect["parts"], serde_json::json!(["mine"]));
-    assert_eq!(effect["placement"], "today");
-    // Without it, the team's own map of each commit again.
-    std::fs::remove_file(file).unwrap();
-    let effect = serde_json::to_value(at(repo, &touched).unwrap()).unwrap();
-    assert_eq!(effect["parts"], serde_json::json!(["a"]));
-    assert_eq!(effect["placement"], "own");
+    let is_on_my_parts = |case: &str| {
+        assert_eq!(rig.labels("b"), ["The map and a", "Touch a"], "{case}");
+        assert_eq!(rig.labels("a"), ["Touch b"], "{case}");
+        let effect = serde_json::to_value(at(repo, &touched).unwrap()).unwrap();
+        assert_eq!(effect["source"], system_map::convert(&mine).unwrap());
+        assert_eq!(effect["parts"], serde_json::json!(["b"]), "{case}");
+        assert_eq!(effect["placement"], "today", "{case}");
+    };
+    is_on_my_parts("no choice made");
+    // The team's own map of each commit, chosen or the only one.
+    for case in ["chosen", "the only one"] {
+        if case == "chosen" {
+            map_show(&rig.main, Which::Team).unwrap();
+        } else {
+            std::fs::remove_file(&file).unwrap();
+        }
+        let effect = serde_json::to_value(at(repo, &touched).unwrap()).unwrap();
+        assert_eq!(effect["parts"], serde_json::json!(["a"]), "{case}");
+        assert_eq!(effect["placement"], "own", "{case}");
+    }
+    personal_map(repo, &mine);
+    run(repo, &["rm", "-q", "system-map.json"]);
+    run(repo, &["commit", "-q", "-m", "No map"]);
+    is_on_my_parts("the team's was chosen and is gone");
 }
 
 #[test]

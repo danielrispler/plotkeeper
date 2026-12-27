@@ -140,6 +140,13 @@ impl MapDrafts {
         Ok(found)
     }
 
+    /// [`map_show`](personal_map::map_show), which every page hears of.
+    pub fn show(&self, project: &str, which: personal_map::Which) -> Result<(), String> {
+        personal_map::map_show(project, which)?;
+        self.tell(&studio_workbench::main_checkout(Path::new(project))?);
+        Ok(())
+    }
+
     /// `map_share`: writes the map and what was `ticked` into the main checkout of `project`, for its user to commit.
     pub fn share(&self, project: &str, ticked: Ticked) -> Result<(), String> {
         let main = studio_workbench::main_checkout(Path::new(project))?;

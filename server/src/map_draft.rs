@@ -2025,8 +2025,9 @@ impl MapDrafts {
             }
         }
         crate::personal_map::backup(&crate::personal_map::backup_file(&self.file(main)), &map)?;
+        // What an earlier map left goes, as for one taken in.
+        crate::map_drift::start_new(main, &map)?;
         crate::map_drift::record_build(main, build_marks(draft, &view))?;
-        crate::map_drift::record_new_map(main, &map)?;
         // Ready may finish with no page open. Publish both levels together,
         // only after the checkout is verified and before retiring the draft.
         if let Some(layout) = &draft.layout {

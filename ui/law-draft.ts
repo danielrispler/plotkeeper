@@ -1,6 +1,6 @@
 import { availability, failure, held, hint, invoke, isUnavailable, keyed, messageOf, newest, patch, pressable, text } from "./dom.js";
 import { openingWords } from "./map-draft.js";
-import { counted, type MapDoc } from "./map-model.js";
+import { counted, whichMap, type MapDoc } from "./map-model.js";
 import { showOpenedPr } from "./toast.js";
 import { estimateLine } from "./run-cost.js";
 import type { DraftedLaw, LawDraft, LawFill, MapState } from "./types.js";
@@ -21,6 +21,8 @@ const keepWords = (opensPr: boolean): Record<"one" | "all" | "keeping", [label: 
 
 /** Which map a page's Law draft is of: another one has laws of its own, and keeping one there can do something else. */
 export const lawMap = ({ from, personal }: Pick<MapState, "from" | "personal">) => `${from} ${personal}`;
+
+type OnScreen = Pick<MapState, "project" | "from" | "personal">;
 
 function liveNote(tag: "p" | "span" | "div", className: string) {
   const note = text(tag, "", className);
@@ -67,7 +69,9 @@ function updateRows(
   return rows.values();
 }
 
-export function partLawDraft(project: string, map: string, part: string) {
+export function partLawDraft(state: OnScreen, part: string) {
+  const { project } = state;
+  const [map, which] = [lawMap(state), whichMap(state)];
   const node = text("div", "", "sheet-law-draft");
   const actions = text("div", "", "law-draft-actions");
   const [unchecked, laws] = lawList("drafted-laws");
@@ -85,7 +89,7 @@ export function partLawDraft(project: string, map: string, part: string) {
     busy = true;
     refusalNote.replaceChildren();
     draw();
-    void invoke("law_draft_start", { project, part }).then(refresh, (error) => {
+    void invoke("law_draft_start", { project, which, part }).then(refresh, (error) => {
       refusalNote.textContent = messageOf(error);
     }).finally(() => {
       busy = false;
@@ -189,7 +193,9 @@ function paintKeepAll(button: HTMLElement, opensPr: boolean, keeping: boolean) {
   availability(button, all[1], keeping ? during[1] : null);
 }
 
-export function mapLawDraft(panel: HTMLElement, project: string, map: string, doc: LoadedDoc) {
+export function mapLawDraft(panel: HTMLElement, state: OnScreen, doc: LoadedDoc) {
+  const { project } = state;
+  const [map, which] = [lawMap(state), whichMap(state)];
   const title = text("h2", "Law draft", "map-update-title");
   title.id = "map-law-draft-title";
   const progress = text("progress", "", "law-draft-progress");
@@ -203,7 +209,7 @@ export function mapLawDraft(panel: HTMLElement, project: string, map: string, do
     keeping = true;
     note.replaceChildren();
     draw();
-    void invoke("law_draft_keep_all", { project }).then(showOpenedPr).then(refresh, (error) => {
+    void invoke("law_draft_keep_all", { project, which }).then(showOpenedPr).then(refresh, (error) => {
       note.textContent = messageOf(error);
     }).finally(() => {
       keeping = false;

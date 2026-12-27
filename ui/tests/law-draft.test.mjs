@@ -265,7 +265,7 @@ test("the Law draft comes, fills and goes while a sheet edit keeps its words and
   assert.equal(sheet.querySelectorAll(".drafted-law").length, 1);
 
   panel.querySelectorAll("button").find((b) => b.textContent === "Keep all").listeners.click();
-  assert.deepEqual(calls.at(-1), ["law_draft_keep_all", { project: "/p" }]);
+  assert.deepEqual(calls.at(-1), ["law_draft_keep_all", { project: "/p", which: "mine" }]);
   draft.laws = [];
   await landed();
   assert.equal(panel.hidden, true);
