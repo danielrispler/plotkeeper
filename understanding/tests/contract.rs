@@ -7,10 +7,10 @@ use std::{
     process::{Command, ExitStatus},
     time::Duration,
 };
-use studio_test_support::{Behaviour, calls, fake};
+use studio_test_support::{Behaviour, calls, fake, fake_codex};
 use studio_understanding::{
-    CardWriter, ClaudeWriter, FailureKind, SummarySetup, Usage, WriterKind, WriterRequest,
-    read_reply,
+    CardWriter, ClaudeWriter, CodexLocks, FailureKind, SummarySetup, Usage, WriterKind,
+    WriterRequest, read_reply,
 };
 
 /// The command of `request` once cleared.
@@ -160,17 +160,24 @@ fn the_agy_command_takes_the_schema_runs_in_its_own_folder_and_is_marked_interna
     );
 }
 
-// No one flag turns Codex's tools off, so each that reads, runs or reaches out goes by its own switch: the shell, web
-// search, hooks, subagents, images from disk, the ChatGPT account's apps and image generation (#1674). What is left runs
-// in the read-only sandbox, without the user's config (and so without their MCP servers) or their rules, in an empty
-// folder.
+/// `codex exec` as the writer builds it once the Codex in `folder` confirmed its locks.
+fn codex_command(folder: &Path, request: &WriterRequest) -> (Command, String) {
+    let codex = fake_codex(folder, "codex", &Behaviour::default());
+    let locks = CodexLocks::default()
+        .confirm(&codex, folder, false)
+        .unwrap();
+    let request = request.clear().unwrap();
+    studio_understanding::codex_command(Path::new("/bin/codex"), folder, &request, &locks)
+}
+
+// No one flag turns Codex's tools off, so each goes by its own switch (#1674), which Codex confirmed first (`codex_locks.rs` has what
+// it is asked). What is left runs in the read-only sandbox, without the user's config (and so without their MCP servers) or their
+// rules, in an empty folder.
 // @law: writer-has-no-tools
 #[test]
 fn the_codex_command_turns_its_tools_off_takes_the_schema_from_a_file_and_is_marked_internal() {
     let folder = tempfile::tempdir().unwrap();
-    let (command, stdin) = build_command(
-        WriterKind::Codex,
-        Path::new("/bin/codex"),
+    let (command, stdin) = codex_command(
         folder.path(),
         &WriterRequest {
             model: Some("gpt-5.6-luna".into()),
@@ -180,39 +187,12 @@ fn the_codex_command_turns_its_tools_off_takes_the_schema_from_a_file_and_is_mar
     assert_eq!(command.get_program(), "/bin/codex");
     let all = args(&command);
     let schema = all[all.iter().position(|a| *a == "--output-schema").unwrap() + 1];
+    let common = "exec --skip-git-repo-check -s read-only --ephemeral --ignore-user-config --ignore-rules --json";
+    let off = "--web-search disabled --no-subagents --disable shell_tool --disable hooks --disable view_image --disable apps \
+        --disable image_generation --disable goals --disable sleep_tool --disable multi_agent_v2 --disable code_mode_host";
     assert_eq!(
-        all,
-        [
-            "exec",
-            "--skip-git-repo-check",
-            "-s",
-            "read-only",
-            "--ephemeral",
-            "--ignore-user-config",
-            "--ignore-rules",
-            "--json",
-            "--model",
-            "gpt-5.6-luna",
-            "-c",
-            r#"model_reasoning_effort="low""#,
-            "--output-schema",
-            schema,
-            "-c",
-            "features.shell_tool=false",
-            "-c",
-            r#"web_search="disabled""#,
-            "-c",
-            "features.hooks=false",
-            "-c",
-            "features.view_image=false",
-            "-c",
-            "features.apps=false",
-            "-c",
-            "features.image_generation=false",
-            "-c",
-            "agents.enabled=false",
-            "-",
-        ]
+        all.join(" "),
+        format!("{common} --model gpt-5.6-luna --effort low --output-schema {schema} {off} -")
     );
     // The schema is a file in the neutral folder, and the prompt comes on standard input (`-`).
     assert!(Path::new(schema).starts_with(folder.path()), "{schema}");
@@ -229,10 +209,8 @@ fn the_codex_command_turns_its_tools_off_takes_the_schema_from_a_file_and_is_mar
     assert_eq!(command.get_current_dir(), Some(folder.path()));
 
     // Without a schema there is no schema file; a model it does not list (the default `haiku`) is its first.
-    let (command, _) = build_command(
-        WriterKind::Codex,
-        Path::new("/bin/codex"),
-        Path::new("/w/card-writer-codex"),
+    let (command, _) = codex_command(
+        folder.path(),
         &WriterRequest {
             schema: None,
             model: Some("haiku".into()),
@@ -240,14 +218,9 @@ fn the_codex_command_turns_its_tools_off_takes_the_schema_from_a_file_and_is_mar
             ..request()
         },
     );
-    let args = args(&command);
-    assert!(
-        !args.contains(&"--output-schema")
-            && !args.iter().any(|a| a.starts_with("model_reasoning_effort")),
-        "{args:?}"
-    );
-    let at = args.iter().position(|a| *a == "--model").unwrap();
-    assert_eq!(args[at + 1], WriterKind::Codex.models()[0]);
+    let args = args(&command).join(" ");
+    let first = WriterKind::Codex.models()[0];
+    assert_eq!(args, format!("{common} --model {first} {off} -"));
 }
 
 // Copilot's tools are turned off by an allow-list naming no tool, with its built-in MCP servers off (an empty list left
@@ -553,6 +526,11 @@ fn codexs_failures_are_told_apart() {
     let silent = r#"{"type":"turn.started"}
 {"type":"turn.completed","usage":{"input_tokens":3,"output_tokens":0}}"#;
     assert_eq!(kind(silent, 0), FailureKind::Empty);
+    // A tool used comes before any other failure, and before a reply.
+    let used = r#"{"type":"item.completed","item":{"type":"web_search","query":"x"}}"#;
+    for end in [limit, CODEX_OK] {
+        assert_eq!(kind(&format!("{used}\n{end}"), 0), FailureKind::Locks);
+    }
     // What it said reaches the log line, not the page.
     let error = read_reply(WriterKind::Codex, true, &exit(1), limit).unwrap_err();
     assert!(error.to_string().contains("usage limit"), "{error}");
@@ -917,7 +895,7 @@ fn the_writers_found_are_the_ones_command_v_finds_in_their_order() {
 #[test]
 fn a_test_of_codex_passes_or_fails_with_a_typed_outcome() {
     let dir = tempfile::tempdir().unwrap();
-    let codex = fake(
+    let codex = fake_codex(
         dir.path(),
         "codex",
         &Behaviour {
@@ -928,7 +906,7 @@ fn a_test_of_codex_passes_or_fails_with_a_typed_outcome() {
     let writer = ClaudeWriter::new(dir.path().join("no-claude"), dir.path().into())
         .with_codex(codex, dir.path().into());
     assert_eq!(writer.test(WriterKind::Codex, "gpt-6-luna", "low"), Ok(()));
-    fake(
+    fake_codex(
         dir.path(),
         "codex",
         &Behaviour {

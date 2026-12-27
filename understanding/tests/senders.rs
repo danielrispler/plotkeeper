@@ -405,7 +405,7 @@ fn a_brief_whose_retry_the_check_stops_is_not_stored_and_asks_no_more() {
     let store = brief::BriefStore::open(dir.path()).unwrap();
     let source = pull_request("Alpha keeps order.");
     let written = brief::write_pr_brief(&writer, "opus", &source, &store, |_| {});
-    assert!(written.unwrap_err().not_sent());
+    assert_eq!(written, Err(CallError::NotSent(CheckFailed)));
     assert_eq!(calls(&claude).len(), 2);
     assert_eq!(store.latest(source.meta.number), None);
 }

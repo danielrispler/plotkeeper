@@ -29,10 +29,10 @@ pub struct BriefInfo {
     pub quiet: bool,
     /// The last write at this head failed (told to the log); opening it tries again.
     pub failed: bool,
-    /// The secret check stopped the last write at this head, of the brief (`failed` too) or of its "Since you read" story alone:
-    /// nothing was sent.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub not_sent: bool,
+    /// Why plotkeeper stopped the last write at this head, of the brief (`failed` too) or of its "Since you read" story alone, as the
+    /// page says it (`CallError::refused`): the secret check, or a writer whose tools are not surely off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
     /// Why the brief at this head is what it is after a push (spec #477, part B): the read carried over, or it was rewritten.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -121,9 +121,9 @@ pub enum PastState {
     Ready,
     Stored,
     Failed {
-        /// The secret check stopped the write: nothing was sent.
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        not_sent: bool,
+        /// Why plotkeeper stopped the write, as the page says it (`CallError::refused`); none when the writer failed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        refused: Option<String>,
     },
     Writing {
         stage: studio_understanding::pr_brief_check::Stage,

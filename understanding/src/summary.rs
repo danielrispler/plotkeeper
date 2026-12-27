@@ -291,7 +291,7 @@ pub fn write_summary(
     let first = summary();
     let retry = |first: &Result<(TurnSummary, Option<String>, Vec<Removed>), CallError>| match first
     {
-        Err(error) => !error.not_sent(),
+        Err(error) => error.refused().is_none(),
         Ok((_, problem, _)) => problem.is_some(),
     };
     match crate::once_more(first, retry, summary, Result::or) {

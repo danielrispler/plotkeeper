@@ -7,12 +7,12 @@
 //! the chapters' gists (#397) and the decisions; the flags of a chapter or of the brief as a whole are not items a retry
 //! can rewrite and are left as `check_brief` set them.
 
+use crate::CallError;
 use crate::outgoing::add_up;
 use crate::pr_brief::{
     Brief, BriefRecord, BriefWriter, CallKind, CallUsage, CheckContext, Decision, Facts, Step,
     check_brief, facts_block, prompt, put_plan_first, timed_write_facts,
 };
-use crate::{CallError, CheckFailed};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -316,7 +316,7 @@ pub(crate) fn check_claims(
 
 /// Runs the claim check on `brief` (already code-checked), then the one retry, and fills the record's claim
 /// fields and calls. A call that fails or a reply that does not read is recorded and logged and leaves the
-/// brief as it was; a failed secret check ends the write. `stage` hears each call as it starts.
+/// brief as it was; one plotkeeper stopped (`CallError::refused`) ends the write. `stage` hears each call as it starts.
 #[allow(
     clippy::too_many_arguments,
     reason = "no type groups these inputs, and one made only for this call would be a new abstraction (#555)"
@@ -330,12 +330,13 @@ pub fn claim_check_and_retry(
     record: &mut BriefRecord,
     log: &mut impl FnMut(String),
     stage: &mut impl FnMut(Stage),
-) -> Result<(), CheckFailed> {
+) -> Result<(), CallError> {
     stage(Stage::Checking);
     let claims = match check_claims(writer, model, facts, brief, record) {
         Ok(claims) => claims,
-        Err(CallError::NotSent(failed)) => return Err(failed),
-        Err(CallError::Failed(e)) => {
+        Err(error) if error.refused().is_some() => return Err(error),
+        Err(e) => {
+            let e = e.to_string();
             log(format!("claim check of #{}: {e}", record.pr));
             record.claim_error = Some(e);
             vec![]
@@ -363,7 +364,7 @@ pub(crate) fn retry_flagged(
     record: &mut BriefRecord,
     log: &mut impl FnMut(String),
     stage: &mut impl FnMut(Stage),
-) -> Result<(), CheckFailed> {
+) -> Result<(), CallError> {
     let Some(request) = retry_prompt(facts, writer.asks_coverage(), brief) else {
         return Ok(());
     };
@@ -380,8 +381,8 @@ pub(crate) fn retry_flagged(
         &facts_block(facts),
         &request,
     ) {
-        Err(CallError::NotSent(failed)) => return Err(failed),
-        Err(CallError::Failed(e)) => record.retry_error = Some(e),
+        Err(error) if error.refused().is_some() => return Err(error),
+        Err(e) => record.retry_error = Some(e.to_string()),
         Ok(reply) => {
             add_up(&mut record.removed, &reply.removed);
             record.calls.push(with_role(reply.usage, "retry"));

@@ -289,9 +289,9 @@ function playRow({ key, title, note, playing, play, words, mark, read = false }:
 }
 
 function whatsNewNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
-  if (!sections.whatsNew.length && !sections.sinceNotSent) return [];
+  if (!sections.whatsNew.length && !sections.sinceRefused) return [];
   const box = section("new", "What's new since you read", PR_PANEL.whatsNew);
-  if (sections.sinceNotSent) box.append(keyed(text("p", sections.sinceNotSent, "pr-line"), "since-not-sent"));
+  if (sections.sinceRefused) box.append(keyed(text("p", sections.sinceRefused, "pr-line"), "since-refused"));
   if (!sections.whatsNew.length) return [box];
   const list = listOf();
   const of = sections.whatsNew.length;

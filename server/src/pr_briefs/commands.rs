@@ -522,7 +522,7 @@ pub fn write_past_story(
         );
         if let Err(error) = result {
             log::warn!("past PR at {landed}: {error}");
-            claim.failed(error.not_sent());
+            claim.failed(error.refused());
         } else {
             drop(claim);
         }

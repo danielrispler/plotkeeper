@@ -137,6 +137,51 @@ pub fn fake_by_args(
     place_fake(dir, name, default_spec)
 }
 
+/// What a fake Codex answers when it is asked whether its tools are off: the end of the call's arguments, and the answer.
+pub type CodexAnswers = Vec<(&'static [&'static str], Behaviour)>;
+
+/// The answers of a Codex that has a switch for every lock, and says that each tool is off: 0.180.0's, cut short.
+pub fn codex_answers() -> CodexAnswers {
+    let says = |stdout: &str| Behaviour {
+        stdout: stdout.into(),
+        ..Behaviour::default()
+    };
+    vec![
+        (&["--version"], says("codex-cli 0.180.0\n")),
+        (
+            &["exec", "--help"],
+            says(
+                "Run Codex non-interactively\n\nOptions:\n  -c, --config <key=value>\n          Override a key.\n\n      \
+                 --web-search <MODE>\n          Select the web search mode\n\n          [possible values: disabled, cached, live]\n\n      \
+                 --disable <FEATURE>\n          Disable a feature\n\n      --no-subagents\n          Disable subagent tools\n\n      \
+                 --effort <LEVEL>\n          Reasoning effort\n",
+            ),
+        ),
+        (
+            &["features", "list"],
+            says(
+                "apps              stable             false\ncode_mode_host    stable             false\n\
+                 goals             stable             false\nhooks             stable             false\n\
+                 image_generation  stable             false\nmulti_agent       deprecated         true\n\
+                 multi_agent_v2    under development  false\nshell_tool        stable             false\n\
+                 sleep_tool        stable             false\nview_image        stable             false\n",
+            ),
+        ),
+    ]
+}
+
+/// The fake `name` as a Codex that confirms its locks, and behaves as `behaviour` for every other call.
+pub fn fake_codex(dir: &Path, name: &str, behaviour: &Behaviour) -> PathBuf {
+    fake_by_args(dir, name, behaviour, &codex_answers())
+}
+
+/// The recorded calls of a fake Codex that were given a prompt, on standard input: not those that asked for its locks.
+pub fn codex_calls(fake: &Path) -> Vec<Call> {
+    let mut calls = calls(fake);
+    calls.retain(|call| call.args.last().is_some_and(|arg| arg == "-"));
+    calls
+}
+
 /// [`fake`], which also writes `text` to `file`, a path relative to the folder it runs in, before printing: a harness that
 /// writes what a run would, with no shell.
 pub fn fake_writing(

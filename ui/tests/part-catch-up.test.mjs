@@ -26,7 +26,7 @@ test("a catch-up being written says the call that runs now on the card, and a fa
   assert.equal(fogActions("thin", catchUp({ writing: true, stage: { kind: "checking" } })).main.note, "Checking claims…");
   assert.equal(fogActions("thin", catchUp({ writing: true, stage: { kind: "fixing", claims: 2 } })).main.label, "Catch up");
   assert.equal(fogActions("thin", catchUp({ failed: true })).main.note, "The last write failed; press to try again");
-  assert.equal(fogActions("thin", catchUp({ failed: true, not_sent: true })).main.note, "Not sent: the secret check failed. Press to try again");
+  assert.equal(fogActions("thin", catchUp({ failed: true, refused: "Not sent: the secret check failed." })).main.note, "Not sent: the secret check failed. Press to try again");
 });
 
 test("a catch-up that cannot be written says why in place of its note, and \"Mark as caught up\" stays", () => {

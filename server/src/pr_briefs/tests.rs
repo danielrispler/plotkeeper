@@ -824,10 +824,10 @@ fn the_tray_says_when_the_write_at_the_head_failed() {
     let failed = |pr: u64, head: &str| {
         let mut tray = [ready_pr(pr, head)];
         briefs.annotate_with("/p", &store, None, &mut tray);
-        tray[0].brief.as_ref().map(|b| (b.failed, b.not_sent))
+        tray[0].brief.clone().map(|b| (b.failed, b.refused))
     };
     on_lookup(&with, &seen, 7, "aaa", || Err("no gh".into()), |_| {});
-    let (broken, not_sent) = (Some((true, false)), Some((true, true)));
+    let (broken, fine) = (Some((true, None)), Some((false, None)));
     assert_eq!(failed(7, "aaa"), broken, "a PR with no brief");
     assert_eq!(failed(7, "bbb"), None, "another head is not known to fail");
     // A stored brief whose rewrite failed.
@@ -836,31 +836,37 @@ fn the_tray_says_when_the_write_at_the_head_failed() {
     on_lookup(&with, &seen, 8, "aaa", || Ok(eight), |_| {});
     assert!(on_open(&with, &seen, 8, "bbb", || Err("no gh".into()), |_| {}).is_err());
     assert_eq!(failed(8, "bbb"), broken);
-    assert_eq!(failed(8, "aaa"), Some((false, false)));
-    // One the secret check stopped, written once the check works.
-    let stopping = Stopping(Cell::new(true));
+    assert_eq!(failed(8, "aaa"), fine);
+    // One plotkeeper stopped says why, until it is written.
+    let stopping = Stopping(RefCell::new(None));
     let stopped = Writing {
         writer: Some(&stopping),
         ..with
     };
     let mut nine = source("aaa");
     nine.meta.number = 9;
+    let locks = "Codex 0.180.0 can't confirm that its tools are off, so nothing was sent.";
+    stopping.0.replace(Some(CallError::Locks(locks.into())));
     on_lookup(&stopped, &seen, 9, "aaa", || Ok(nine.clone()), |_| {});
-    assert_eq!(failed(9, "aaa"), not_sent);
+    assert_eq!(failed(9, "aaa"), Some((true, Some(locks.into()))));
+    stopping.0.replace(Some(CallError::NotSent(CheckFailed)));
     assert!(on_open(&stopped, &seen, 9, "aaa", || Ok(nine.clone()), |_| {}).is_err());
-    assert_eq!(failed(9, "aaa"), not_sent);
-    stopping.0.set(false);
+    assert_eq!(failed(9, "aaa"), Some((true, Some(NOT_SENT.into()))));
+    stopping.0.take();
     on_open(&stopped, &seen, 9, "aaa", || Ok(nine), |_| {}).unwrap();
-    assert_eq!(failed(9, "aaa"), Some((false, false)));
+    assert_eq!(failed(9, "aaa"), fine);
 }
 
-/// `Fake`, while the secret check stops each of its calls.
-struct Stopping(Cell<bool>);
+/// What the page says of a write the secret check stopped.
+const NOT_SENT: &str = "Not sent: the secret check failed.";
+
+/// `Fake`, while plotkeeper stops each of its calls for this.
+struct Stopping(RefCell<Option<CallError>>);
 
 impl BriefWriter for Stopping {
     fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError> {
-        if self.0.get() {
-            return Err(CallError::NotSent(CheckFailed));
+        if let Some(why) = self.0.borrow().clone() {
+            return Err(why);
         }
         Fake::new().write(model, prompt)
     }
@@ -1898,7 +1904,7 @@ fn the_tray_says_a_since_story_was_not_sent_until_one_is_written_though_the_full
     let store = BriefStore::open(rig.store_dir.path()).unwrap();
     let briefs = PrBriefs::new(None);
     let seen = briefs.seen_of("/p");
-    let writer = Stopping(Cell::new(false));
+    let writer = Stopping(RefCell::new(None));
     let reading = rig.reading();
     let with = Writing {
         writer: Some(&writer),
@@ -1910,7 +1916,7 @@ fn the_tray_says_a_since_story_was_not_sent_until_one_is_written_though_the_full
         let mut tray = [ready_pr(7, head)];
         briefs.annotate_with("/p", &store, Some(&rig.user()), &mut tray);
         let info = tray[0].brief.clone().unwrap();
-        (info.failed, info.not_sent, info.since.is_some())
+        (info.failed, info.refused, info.since.is_some())
     };
     let h1 = rig.repo.head();
     on_open(&with, &seen, 7, &h1, || Ok(source(&h1)), |_| {}).unwrap();
@@ -1918,14 +1924,20 @@ fn the_tray_says_a_since_story_was_not_sent_until_one_is_written_though_the_full
     crate::fog::mark_read(&reading.file, &rig.repo.path, 7, 0, &h1, lit, 1).unwrap();
     let h2 = rig.repo.commit(&[("alpha/a.rs", "3")]);
     let story = || on_open_since(&with, &seen, 7, &h2, || Ok(source(&h2)), || false, |_| {});
-    writer.0.set(true);
-    assert!(story().unwrap().unwrap_err().not_sent());
-    assert_eq!(said(&h2), (false, true, false));
-    writer.0.set(false);
+    let not_sent = CallError::NotSent(CheckFailed);
+    writer.0.replace(Some(not_sent.clone()));
+    assert_eq!(story().unwrap().unwrap_err(), not_sent);
+    let why = || Some(NOT_SENT.to_string());
+    assert_eq!(said(&h2), (false, why(), false));
+    writer.0.take();
     on_open(&with, &seen, 7, &h2, || Ok(source(&h2)), |_| {}).unwrap();
-    assert_eq!(said(&h2), (false, true, false), "the full brief is written");
+    assert_eq!(
+        said(&h2),
+        (false, why(), false),
+        "the full brief is written"
+    );
     story().unwrap().unwrap();
-    assert_eq!(said(&h2), (false, false, true));
+    assert_eq!(said(&h2), (false, None, true));
 }
 
 /// A repository whose `main` holds a black-box part alpha, and a PR branch whose head `map` makes the map, with `files`: its folder,
@@ -3458,7 +3470,7 @@ pub(crate) fn story_app() -> crate::App {
 /// Who writes is the settings' choice at the start of each write: a missing program is named, and the installed one never steps in.
 #[test]
 fn the_chosen_writer_writes_and_a_missing_one_is_named_and_never_replaced() {
-    use studio_test_support::{Behaviour, calls, fake};
+    use studio_test_support::{Behaviour, calls, fake, fake_codex};
     use studio_understanding::{ClaudeWriter, pr_brief::CallKind};
     crate::isolated_home::set();
     let [settings, _] = crate::settings::paths().unwrap();
@@ -3471,7 +3483,7 @@ fn the_chosen_writer_writes_and_a_missing_one_is_named_and_never_replaced() {
     let missing = |name: &str| Some(format!("{name}, which was not found. {}", install(name)));
     let codex = r#""writer": "codex""#;
     // (claude found, codex found, the settings, the model that writes, what writing needs)
-    let (low, medium) = ("--effort low", "model_reasoning_effort=\"medium\"");
+    let (low, medium) = ("--effort low", "--effort medium");
     for (claude, has_codex, briefs, model, needs) in [
         (true, false, "", Some("opus"), None),
         (true, true, "", Some("opus"), None),
@@ -3508,7 +3520,9 @@ fn the_chosen_writer_writes_and_a_missing_one_is_named_and_never_replaced() {
                 record: true,
                 ..Default::default()
             };
-            if found {
+            if found && name == "codex" {
+                fake_codex(dir.path(), name, &says)
+            } else if found {
                 fake(dir.path(), name, &says)
             } else {
                 name.into()
@@ -3533,7 +3547,7 @@ fn the_chosen_writer_writes_and_a_missing_one_is_named_and_never_replaced() {
                 .writer
                 .write_with_facts(&chosen.model, CallKind::Write, "facts", "prompt")
                 .unwrap();
-            let args = calls(ran)[0].args.join(" ");
+            let args = calls(ran).pop().unwrap().args.join(" ");
             assert!(args.contains(effort) && args.contains(&chosen.model), "{row}: {args}");
             assert!(!idle.is_absolute() || calls(idle).is_empty(), "{row}");
             assert_eq!(queue.chosen_as(named).unwrap().kind, named, "{row}");
@@ -3944,7 +3958,7 @@ fn past_story_command_reports_progress_failure_retry_and_storage() {
     let until = |state: &str| until_on(7, &commit, state);
     assert_eq!(press()["kind"], "started");
     let failed = until("failed");
-    assert!(failed["brief_head"].is_null() && failed["past"]["not_sent"].is_null());
+    assert!(failed["brief_head"].is_null() && failed["past"]["refused"].is_null());
     configure("signed out");
     assert_eq!(press()["kind"], "started");
     writing.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -3978,7 +3992,7 @@ fn past_story_command_reports_progress_failure_retry_and_storage() {
     }
     // The secret check stops one, and that is not said to be a broken writer.
     assert_eq!(press_on(10, &unsent)["kind"], "started");
-    assert_eq!(until_on(10, &unsent, "failed")["past"]["not_sent"], true);
+    assert_eq!(until_on(10, &unsent, "failed")["past"]["refused"], NOT_SENT);
 }
 
 /// The map [`OpenPrs`]' `main` holds: a core part, and a law a test tags.

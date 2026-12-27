@@ -28,7 +28,7 @@ impl Writing<'_> {
 }
 
 /// Writes the "Since you read" story of the push from `from` to `full`'s head (#497), stored apart (`BriefStore::since`); its
-/// failure is told to `log` and returned, and `seen` keeps whether the secret check stopped it.
+/// failure is told to `log` and returned, and `seen` keeps why plotkeeper stopped it, when it did.
 fn write_since(
     with: &Writing,
     seen: &Mutex<Seen>,
@@ -44,12 +44,12 @@ fn write_since(
     if let Err(why) = &written {
         log(format!("write the since story: {why}"));
     }
-    let not_sent = written.as_ref().is_err_and(CallError::not_sent);
+    let refused = written.as_ref().err().and_then(CallError::refused);
     let mut seen = seen.lock().unwrap();
-    if not_sent {
-        (seen.since_not_sent).insert(full.meta.number, full.meta.head.clone());
+    if let Some(why) = refused {
+        (seen.since_refused).insert(full.meta.number, (full.meta.head.clone(), why));
     } else {
-        seen.since_not_sent.remove(&full.meta.number);
+        seen.since_refused.remove(&full.meta.number);
     }
     drop(seen);
     written

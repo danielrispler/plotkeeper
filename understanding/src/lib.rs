@@ -20,6 +20,7 @@ use studio_core::{CardRequest, RoundRequest, Session, SummaryRequest, Transcript
 use studio_workbench::run::{RunError, run_until_heard, run_until_with_input};
 
 mod brief;
+mod codex_locks;
 mod drift;
 mod fingerprint;
 mod grounding;
@@ -42,6 +43,7 @@ mod writer;
 pub use brief::{
     DesignLine, OpenItem, OpenKind, design_lines, design_sources, open_items, write_design,
 };
+pub use codex_locks::{CodexLocks, Confirmed};
 pub use drift::{AGY_FIXTURE_VERSION, AgyVersions, Drift, Versions, drift, dropped_events};
 pub use fingerprint::{Fingerprints, fingerprint_changes, live_roots, worktree_root};
 pub use outgoing::{CheckFailed, Cleared, Clearing, Fault, Removed, add_up, fail_check_on};
@@ -71,8 +73,8 @@ pub use turn_trees::{
 pub use turn_writing::{Core, Effects, TurnWriting, Writer};
 pub use writer::{
     AGY_LOGIN_WAIT, BriefModel, CallError, ClearedRequest, FailureKind, FoundWriter, Usage,
-    WriterError, WriterKind, WriterReply, WriterRequest, Written, build_command, found_writers,
-    login_or_quota, read_reply,
+    WriterError, WriterKind, WriterReply, WriterRequest, Written, build_command, codex_command,
+    found_writers, login_or_quota, read_reply,
 };
 
 /// Lines `from` to `to`, counted from 1 and both included, of a file in a card's end tree, as a card stored before
@@ -555,6 +557,8 @@ pub struct ClaudeWriter {
     /// The same for `codex` (#364).
     codex_program: PathBuf,
     codex_folder: PathBuf,
+    /// Whether it confirmed that its tools are off, which every call to it asks first (#1779).
+    codex_locks: CodexLocks,
     /// And for `copilot` and Cursor's `agent` (#365).
     copilot_program: PathBuf,
     copilot_folder: PathBuf,
@@ -578,6 +582,17 @@ pub struct ClaudeWriter {
     openai_url: Mutex<Option<String>>,
     /// The launcher's Windows policy. Tests can construct a writer over injected programs or an HTTP stand-in.
     native_windows: bool,
+}
+
+/// What a call is for.
+#[derive(Clone, Copy, PartialEq)]
+enum For {
+    /// The writer that writes now: its failure or success changes the notice, which speaks of summaries.
+    Summary,
+    /// An explanation or a catch-up.
+    Brief,
+    /// Settings' Test.
+    Test,
 }
 
 /// The Test's one tiny call.
@@ -657,6 +672,7 @@ impl ClaudeWriter {
             agy_folder: folder.with_file_name(WriterKind::Agy.folder()),
             codex_program: WriterKind::Codex.program().into(),
             codex_folder: folder.with_file_name(WriterKind::Codex.folder()),
+            codex_locks: CodexLocks::default(),
             copilot_program: WriterKind::Copilot.program().into(),
             copilot_folder: folder.with_file_name(WriterKind::Copilot.folder()),
             cursor_program: WriterKind::Cursor.program().into(),
@@ -929,15 +945,15 @@ impl ClaudeWriter {
         }
     }
 
-    /// The command that makes `request` with the program that writes now (`build_command`). An HTTP writer runs none, so
-    /// the command is `claude`'s, which no call of it runs.
+    /// The command that makes `request` with the program that writes now (`build_command`). An HTTP writer runs none, and
+    /// Codex's waits for its locks (`codex_reply`), so for both the command is `claude`'s, which no call of theirs runs.
     pub fn build(&self, request: &ClearedRequest) -> (Command, String) {
         self.build_for(self.kind(), request)
     }
 
-    /// The command that makes `request` with writer `kind`'s program; an HTTP writer's is `claude`'s.
+    /// The command that makes `request` with writer `kind`'s program; an HTTP writer's and Codex's is `claude`'s.
     fn build_for(&self, kind: WriterKind, request: &ClearedRequest) -> (Command, String) {
-        let kind = if kind.http() {
+        let kind = if kind.http() || kind == WriterKind::Codex {
             WriterKind::Claude
         } else {
             kind
@@ -1119,7 +1135,7 @@ impl ClaudeWriter {
             timeout: self.timeout.unwrap_or(WriterKind::Claude.timeout()),
             ..WriterRequest::default()
         };
-        Ok(self.reply(kind, request.clear()?, false)?)
+        Ok(self.reply(kind, request.clear()?, For::Brief)?)
     }
 
     /// The contract's one call: `request` made and its reply read, or why not.
@@ -1140,7 +1156,7 @@ impl ClaudeWriter {
             self.availability.failed(&error);
             error
         })?;
-        self.reply(kind, request, true)
+        self.reply(kind, request, For::Summary)
     }
 
     /// Stops a refused writer before a call can start (`WriterKind::refusal`), and on native Windows Claude without
@@ -1160,17 +1176,20 @@ impl ClaudeWriter {
         Ok(())
     }
 
-    /// `request` made by writer `kind`, on its path, and its reply read, or why not; `tell`: its failure or success
-    /// changes the notice. The two paths share the reading of the reply and its failure kinds (`writer::finish`).
+    /// `request` made by writer `kind`, on its path, and its reply read, or why not. The two paths share the reading of the
+    /// reply and its failure kinds (`writer::finish`).
     fn reply(
         &self,
         kind: WriterKind,
         request: ClearedRequest,
-        tell: bool,
+        whose: For,
     ) -> Result<WriterReply, WriterError> {
         log_removed(request.removed());
+        let tell = whose == For::Summary;
         let reply = if kind.http() {
             self.http_reply(kind, &request, tell)
+        } else if kind == WriterKind::Codex {
+            self.codex_reply(&request, whose)
         } else {
             let run = self.build_for(kind, &request);
             let schema = request.schema().is_some();
@@ -1180,6 +1199,47 @@ impl ClaudeWriter {
             removed: request.removed().to_vec(),
             ..reply
         })
+    }
+
+    /// What Codex replied to `request`: the one place that starts it with a prompt, after it confirmed its locks. A reply that
+    /// shows a tool, or a run stopped after it used one, ends the calls to it.
+    fn codex_reply(
+        &self,
+        request: &ClearedRequest,
+        whose: For,
+    ) -> Result<WriterReply, WriterError> {
+        let kind = WriterKind::Codex;
+        let tell = whose == For::Summary;
+        let (program, folder) = self.program_of(kind);
+        let locks = (self.codex_locks)
+            .confirm(&program, folder, whose == For::Test)
+            .inspect_err(|error| {
+                if tell {
+                    self.availability.failed(error);
+                }
+            })?;
+        let run = codex_command(&program, folder, request, &locks);
+        let schema = request.schema().is_some();
+        let mut heard = Vec::new();
+        let reply = self.call_running(
+            kind,
+            request.timeout(),
+            run,
+            schema,
+            tell,
+            |command, input, limit| {
+                run_until_heard(command, input, limit, &mut |piece| heard.extend(piece))
+            },
+        );
+        if !writer::codex_used_a_tool(&heard) {
+            return reply;
+        }
+        self.codex_locks.tool_was_used();
+        let error = codex_locks::used_a_tool();
+        if tell {
+            self.availability.failed(&error);
+        }
+        Err(error)
     }
 
     fn http_reply(
@@ -1267,7 +1327,7 @@ impl ClaudeWriter {
         self.call_running(kind, timeout, run, schema, tell, run_until_with_input)
     }
 
-    /// `call_as`, with the command run by `run`, a second time when an older Codex refused a switch at its start.
+    /// `call_as`, with the command run by `run`.
     fn call_running(
         &self,
         kind: WriterKind,
@@ -1296,23 +1356,11 @@ impl ClaudeWriter {
             }
             error
         };
-        let mut ran = run(&mut command, prompt.as_bytes(), timeout);
-        if let Err(RunError::Failed(output)) = &ran
-            && let Some(mut again) = writer::without_refused_switch(kind, &command, output)
-        {
-            ran = run(&mut again, prompt.as_bytes(), timeout);
-        }
-        let output = match ran {
+        let output = match run(&mut command, prompt.as_bytes(), timeout) {
             Ok(output) | Err(RunError::Failed(output)) => output,
             Err(RunError::TimedOut(_)) => return Err(timed_out()),
             Err(RunError::Start(e)) => {
-                let not_found = e.kind() == std::io::ErrorKind::NotFound;
-                let kind_of = if not_found {
-                    FailureKind::NotInstalled
-                } else {
-                    FailureKind::Other
-                };
-                let error = WriterError::new(kind_of, kind, format!("({e})"));
+                let error = WriterError::not_started(kind, &e);
                 tell_failed(&error);
                 return Err(error);
             }
@@ -1323,7 +1371,8 @@ impl ClaudeWriter {
         let err = if kind.fails_on_stderr() {
             output.stderr
         } else {
-            std::io::stderr().write_all(&output.stderr).ok();
+            let told = writer::told_on_stderr(kind, &output.stderr);
+            std::io::stderr().write_all(&told).ok();
             Vec::new()
         };
         let reply = writer::read_reply_and_stderr(
@@ -1372,7 +1421,12 @@ impl CardWriter for ClaudeWriter {
             ..WriterRequest::default()
         };
         let request = (request.clear()).map_err(|failed| WriterError::not_sent(kind, failed))?;
-        self.reply(kind, request, false).map(|_| ())
+        let used = self.codex_locks.used();
+        self.reply(kind, request, For::Test)?;
+        if kind == WriterKind::Codex {
+            self.codex_locks.passed(used);
+        }
+        Ok(())
     }
 
     fn goal(&self, prompts: &[&str]) -> Result<Written, CallError> {
@@ -1590,18 +1644,17 @@ mod call_tests {
         use super::{CardWriter, ClaudeWriter};
         use studio_test_support::{Behaviour, fake};
         let dir = tempfile::tempdir().unwrap();
-        let codex = fake(
+        let copilot = fake(
             dir.path(),
-            "codex",
+            "copilot",
             &Behaviour {
-                stdout: r#"{"type":"item.completed","item":{"type":"agent_message","text":"plain words"}}"#
-                    .into(),
+                stdout: r#"{"type":"assistant.message","data":{"content":"plain words"}}"#.into(),
                 ..Default::default()
             },
         );
         let writer = ClaudeWriter::new(dir.path().join("claude"), dir.path().into())
-            .with_codex(codex, dir.path().into())
-            .with_kind(WriterKind::Codex);
+            .with_copilot(copilot, dir.path().into())
+            .with_kind(WriterKind::Copilot);
 
         let run = writer.goal_command(&["a prompt"]).unwrap();
         writer.use_writer(WriterKind::Claude);
@@ -1617,7 +1670,7 @@ mod call_tests {
     fn writers_that_cannot_run_here_are_refused() {
         use super::{CardWriter, ClaudeWriter, FailureKind, WriterRequest};
         use std::sync::{Arc, Mutex};
-        use studio_test_support::{Behaviour, fake};
+        use studio_test_support::{Behaviour, fake, fake_codex};
         let dir = tempfile::tempdir().unwrap();
         // SAFETY: nextest runs each test in its own process, so no other thread reads the environment. The scratch PATH
         // hides a `claude.exe` the machine has.
@@ -1665,7 +1718,7 @@ mod call_tests {
                 .into(),
             ..Default::default()
         };
-        let codex = fake(dir.path(), "codex", &codex);
+        let codex = fake_codex(dir.path(), "codex", &codex);
         let copilot = Behaviour {
             stdout: r#"{"type":"assistant.message","data":{"content":"ok"}}"#.into(),
             ..Default::default()
@@ -1684,7 +1737,7 @@ mod call_tests {
     /// restart.
     #[test]
     fn native_windows_finds_a_writer_installed_after_the_start() {
-        use super::{CardWriter, ClaudeWriter, FailureKind, WriterRequest};
+        use super::{CardWriter, ClaudeWriter, FailureKind};
         let dir = tempfile::tempdir().unwrap();
         // SAFETY: nextest runs each test in its own process, so no other thread reads the environment.
         unsafe {
@@ -1705,9 +1758,7 @@ mod call_tests {
             let installed = dir.path().join(file);
             std::fs::write(&installed, "").unwrap();
 
-            let (command, _) = writer.build_for(kind, &WriterRequest::default().clear().unwrap());
-            assert_eq!(command.get_program(), installed, "{kind:?}");
-            assert_eq!(writer.built_for(&command), kind, "{kind:?}");
+            assert_eq!(writer.program_of(kind).0, installed, "{kind:?}");
             // The empty file cannot answer, so the call still fails, but as a program that is there.
             assert_ne!(test().kind, FailureKind::NotInstalled, "{kind:?} after");
         }

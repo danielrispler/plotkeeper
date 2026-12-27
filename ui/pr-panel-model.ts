@@ -8,7 +8,7 @@
 import { canWrite, needsLine, sendsLine } from "./brief-writer-model.js";
 import { type AlsoRow, alsoRows, commitOnlyLine, RATIFY_ALONE } from "./map-brief-model.js";
 import { counted } from "./map-model.js";
-import { NOT_SENT, removedLine } from "./words.js";
+import { removedLine } from "./words.js";
 import { briefRatify, type LawsInUse, statusWords, stillTrueRows } from "./ratify.js";
 import type { BriefInfo, BriefView, BriefWriters, Figure, MapReview, MapState, PastGh, PastReason, PrPanel, RatifyRow, ReadyPr } from "./types.js";
 
@@ -70,7 +70,7 @@ function storyOf({ panel, brief, asking, gh = null, who }: PrPanelInput): PrStor
   if (asking) return { kind: "writing", line: "Writing the story…" };
   const why = past.reason === "no-writer" ? (needsLine(who, "Stories") ?? "Stories need another writer") : past.reason && WHY[past.reason];
   const price = why ? { cost: null, sent: null } : { cost: { figure: past.estimate, ms: past.median_ms }, sent: sendsLine(who, gh === "missing" || gh === "installed" ? COMMIT_TEXT : PR_TEXT) };
-  if (past.state === "failed") return { kind: "failed", line: past.not_sent ? NOT_SENT : "The story could not be written.", why, ...price };
+  if (past.state === "failed") return { kind: "failed", line: past.refused ?? "The story could not be written.", why, ...price };
   if (past.state === "stored") return past.rewrite_with_gh && gh === "account" ? { kind: "button", label: "Write it again with the PR's description", why, note: null, again: true, ...price } : null;
   // A short brief, which code wrote while the PR was open, stays to be read beside the button.
   if (brief && !brief.brief.short) return null;
@@ -92,8 +92,8 @@ export type PrPanelView = {
   story: PrStory;
   whatsNew: NewRow[];
   chapters: ChapterRow[];
-  // The "Since you read" story was not sent, while the brief itself is as it says (`not_sent` with no `failed`).
-  sinceNotSent: string | null;
+  // Why plotkeeper stopped the "Since you read" story, while the brief itself is as it says (`refused` with no `failed`).
+  sinceRefused: string | null;
   // What the secret check took out of the stored brief's requests.
   removed: string | null;
   // "N of M read", null with no stored brief.
@@ -146,8 +146,8 @@ function askOf(input: PrPanelInput): PrAsk {
   if (isWriting(input) || !untold(info, canWrite(who), brief)) return null;
   const stale = !!brief && !!info?.stale;
   const failed = !!info?.failed;
-  const why = info?.not_sent
-    ? [NOT_SENT, ...(stale ? ["The brief below is of an older push."] : [])].join(" ")
+  const why = info?.refused
+    ? [info.refused, ...(stale ? ["The brief below is of an older push."] : [])].join(" ")
     : stale ? "The brief could not be written for the newest push; the one below is of an older push." : "The brief could not be written.";
   const lead = failed ? why : stale ? "This brief is of an older push." : null;
   const cost = panel.usage ? { figure: panel.usage.estimate, ms: panel.usage.median_ms } : null;
@@ -204,7 +204,7 @@ export function prPanelView(input: PrPanelInput): PrPanelView {
     story,
     whatsNew,
     chapters,
-    sinceNotSent: !panel.merged && input.info?.not_sent && !input.info.failed ? NOT_SENT : null,
+    sinceRefused: (!panel.merged && !input.info?.failed && input.info?.refused) || null,
     removed: removedLine(brief?.brief.removed),
     read: brief ? `${chapters.filter((chapter) => chapter.read).length} of ${chapters.length} read` : null,
     next,
