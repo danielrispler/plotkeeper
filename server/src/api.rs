@@ -345,6 +345,9 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "map_root_answer" => res(app
             .drafts
             .root_answer(&arg::<String>(a, "project")?, arg(a, "answer")?)),
+        "map_import_start" => res(app
+            .drafts
+            .import_start(&arg::<String>(a, "project")?, arg(a, "update")?)),
         "map_setup_agents" => res(app.drafts.setup_agents(
             &arg::<String>(a, "project")?,
             crate::map_setup::Ticked {

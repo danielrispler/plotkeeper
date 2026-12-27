@@ -18,6 +18,7 @@ use studio_server::{
         LandedCheck, Layout, MapState, Mark, MarkWhy, PendingPr, ReadFrom, Status, UserState, View,
     },
     map_edits::PendingEdits,
+    map_import::{Import, ImportState},
     micro_worlds::{Phase, View as WorldView, WorldsState},
     personal_map::{RootMap, Which},
     pr_briefs::BriefInfo,
@@ -321,6 +322,7 @@ fn empty(status: Status) -> MapState {
         other_map: None,
         moved: false,
         root_map: None,
+        import: None,
         ignored_by: None,
         backup: None,
         pending: None,
@@ -687,6 +689,22 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
                 moved,
                 root_map: Some(root_map),
                 ..empty(Status::Loaded)
+            }),
+        ));
+    }
+    // The map the user's own agent writes: awaited, then one that does not pass the check.
+    for (state, problems) in [
+        (ImportState::Waiting, vec![]),
+        (
+            ImportState::Problems,
+            vec!["part app: paths: \"gone/\" matches no tracked file".into()],
+        ),
+    ] {
+        samples.push((
+            "MapState",
+            json(MapState {
+                import: Some(Import { state, problems }),
+                ..empty(Status::None)
             }),
         ));
     }

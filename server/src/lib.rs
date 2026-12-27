@@ -50,6 +50,7 @@ pub mod map_diff;
 pub mod map_draft;
 pub mod map_drift;
 pub mod map_edits;
+pub mod map_import;
 pub mod map_review;
 pub mod map_scan;
 pub mod map_setup;

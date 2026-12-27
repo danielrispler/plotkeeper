@@ -1284,7 +1284,7 @@ impl MapDrafts {
         let costs = runner.costs();
         let estimate = (n > 0).then(|| costs.update_estimate(n, false)).flatten();
         Ok(UpdateScope {
-            prompt: update_prompt(&scope),
+            prompt: update_prompt(&main, &scope),
             parts: scope.parts,
             estimate,
             plan: costs.plan,
@@ -2523,8 +2523,12 @@ fn scope_of(root: &Path, main: &str) -> Result<Scope, String> {
     })
 }
 
-/// Update map's copy-prompt for the person's own agent, scoped to `scope`'s parts.
-fn update_prompt(scope: &Scope) -> String {
+/// Update map's copy-prompt for the person's own agent, scoped to `scope`'s parts of the map of the main checkout `main`. A Personal
+/// map's names the copy an agent may write (`map_import.rs`). That copy is in the main checkout alone, so the prompt gives its path: an
+/// agent can be at work in a linked worktree.
+fn update_prompt(main: &str, scope: &Scope) -> String {
+    let copy = crate::map_import::FILE;
+    let personal = scope.mark == Some(Which::Mine);
     let named = |include: fn(&ScopedPart) -> bool| {
         (scope.parts.iter())
             .filter(|part| include(part))
@@ -2535,8 +2539,14 @@ fn update_prompt(scope: &Scope) -> String {
     let new = named(|part| part.new);
     let unverified = named(|part| part.not_verified);
     let drifted = named(|part| !part.new && !part.not_verified);
-    let mut prompt =
-        "Update system-map.json, this repository's system map, in its main checkout. ".to_string();
+    let mut prompt = if personal {
+        format!(
+            "Update `{copy}`, the copy of this repository's system map that plotkeeper put in its main checkout, `{main}`. Work in that folder, \
+also when your session is in a linked worktree: every path here starts there. "
+        )
+    } else {
+        "Update system-map.json, this repository's system map, in its main checkout. ".to_string()
+    };
     if !new.is_empty() {
         // Writing to a `String` cannot fail.
         write!(
@@ -2557,9 +2567,21 @@ check that its name, caption, purpose and held items are still true; rewrite onl
         )
         .ok();
     }
-    prompt += "Change no other part, and keep every id, path, zone, link and law. Then run `plotkeeper map check`, or \
-`npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, and fix what it reports until it passes. If neither can run in your \
-sandbox, say so and ask the user to run it. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.";
+    let (map, instead) = if personal {
+        (format!(" --map {copy}"), "to the user")
+    } else {
+        (String::new(), "in the PR")
+    };
+    write!(
+        prompt,
+        "Change no other part, and keep every id, path, zone, link and law. Then run `plotkeeper map check{map}`, or \
+`npx -y --fetch-retries=0 plotkeeper map check{map}` if plotkeeper is not installed, and fix what it reports until it passes. If neither can run in your \
+sandbox, say so and ask the user to run it. Never remove or loosen a law, or add a link, only to make it pass: say so {instead} instead."
+    )
+    .ok();
+    if personal {
+        prompt += " plotkeeper takes the map in by itself once your turn ends, and removes the folder it is in.";
+    }
     prompt
 }
 
