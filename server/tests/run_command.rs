@@ -74,6 +74,7 @@ fn each_kind_gets_the_contract_its_tools_need_on_this_os() {
             model: None,
             checks: &checks,
             data,
+            checkouts: &[],
         };
         let command = claude_command(Path::new("claude"), &plan);
         let args = &command.args;
@@ -101,7 +102,7 @@ fn each_kind_gets_the_contract_its_tools_need_on_this_os() {
         let sandboxed = shell || !cfg!(windows);
         let mut expected = serde_json::json!({ "disableAllHooks": true });
         if sandboxed {
-            expected["sandbox"] = sandbox_settings(data, &folder);
+            expected["sandbox"] = sandbox_settings(data, &folder, &[]);
         }
         assert_eq!(settings, expected, "{kind:?}");
         if !sandboxed {
@@ -198,7 +199,7 @@ fn without_the_os_sandbox_only_the_gates_switch_lets_the_file_tool_kinds_start()
                             kind,
                             project: "/p/app".into(),
                             folder,
-                            prompt: "Do the run".into(),
+                            prompt: studio_understanding::Cleared::check("Do the run").unwrap(),
                             limits: Limits::of(kind),
                             model: None,
                             units: None,

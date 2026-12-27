@@ -6,12 +6,19 @@ use crate::samples::{Sample, json, write};
 use studio_core::{Answered, FactFile, Facts, Studio, SummaryRequest, TurnFile};
 use studio_understanding::{
     Arm, CardStore, Choice, DesignLine, Line, LineKind, OpenItem, OpenKind, PromptFrom, Quiz,
-    QuizTap, ReplyPrompt, RiskLevel, RiskView, Row, SessionCards, StoredSummary, Surface, Tap,
-    TurnSummary, hunk_view,
+    QuizTap, Removed, ReplyPrompt, RiskLevel, RiskView, Row, SessionCards, StoredSummary, Surface,
+    Tap, TurnSummary, hunk_view,
 };
 
 const SESSION: &str = "5b9e3d71-0c2a-4f8e-b6d4-8a1c3e5f7092";
 const AT: u64 = 1_761_743_990_000;
+
+fn removed() -> Vec<Removed> {
+    vec![Removed {
+        kind: "GitHub token".into(),
+        count: 2,
+    }]
+}
 
 fn quiz() -> Quiz {
     let choice = |text: &str| Choice {
@@ -68,6 +75,7 @@ fn summaries(checks: &Studio) -> [StoredSummary; 2] {
         from: Some("src/old.rs".into()),
         added: Some(3),
         removed: None,
+        not_kept: true,
         agent: Some("a1b2c3".into()),
     };
     let request = SummaryRequest {
@@ -128,6 +136,7 @@ fn summaries(checks: &Studio) -> [StoredSummary; 2] {
         added_at: AT,
         taps: taps(),
         arm: Some(Arm::BodyOnly),
+        removed: removed(),
     };
     let old = StoredSummary {
         request: SummaryRequest::default(),
@@ -143,6 +152,7 @@ fn summaries(checks: &Studio) -> [StoredSummary; 2] {
         added_at: AT,
         taps: Vec::new(),
         arm: None,
+        removed: Vec::new(),
     };
     [full, old]
 }
@@ -242,7 +252,7 @@ fn the_wire_samples_of_the_understanding_layer_are_written_for_tsc() {
         samples.push(("TurnSummary", json(summary)));
     }
 
-    // A file's hunk, as `turn_file_hunk` sends it, and a binary one's.
+    // A file's hunk, as `turn_file_hunk` sends it, a binary one's and one's whose contents are not kept.
     let diff = "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -3 +3 @@\n-old\n+new\n";
     samples.push(("Hunk", json(hunk_view(diff, false))));
     samples.push((
@@ -252,6 +262,7 @@ fn the_wire_samples_of_the_understanding_layer_are_written_for_tsc() {
             false,
         )),
     ));
+    samples.push(("Hunk", json(hunk_view("Contents not kept: .env\n", false))));
 
     // Why it didn't touch a name, as `ask_why_not` sends it: with the writer's reasons, and with nothing recorded.
     let facts = studio_core::AskFacts {
@@ -268,6 +279,7 @@ fn the_wire_samples_of_the_understanding_layer_are_written_for_tsc() {
         json(studio_understanding::WhyNot {
             facts,
             reasons: Some("It read the file but the plan did not name it.".into()),
+            removed: removed(),
         }),
     ));
     samples.push((
@@ -275,6 +287,7 @@ fn the_wire_samples_of_the_understanding_layer_are_written_for_tsc() {
         json(studio_understanding::WhyNot {
             facts: studio_core::AskFacts::default(),
             reasons: None,
+            removed: Vec::new(),
         }),
     ));
 

@@ -484,7 +484,7 @@ export const mapPanelPatched = (): Fixture => {
       log("panel ok");`, {
     sessions,
     select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
-    ask_anchor: "It changed core/lib.rs.",
+    ask_anchor: { text: "It changed core/lib.rs." },
     realPointer: true,
   });
 };
@@ -525,7 +525,7 @@ export const mapPanelAskStays = (): Fixture => {
       log("panel ok");`, {
     sessions,
     select: { __by: "id", values: Object.fromEntries(sessions.map((s) => [s.id, { session: s, agent: null }])) },
-    ask_anchor: "It changed core/lib.rs.",
+    ask_anchor: { text: "It changed core/lib.rs." },
     realPointer: true,
   });
 };
@@ -2462,6 +2462,14 @@ export const panelTurnCard = (): Fixture =>
     turn_summary: { __by: "id", values: { pt5: cardSummary } }, contrast: true,
   });
 
+/** The turn card of a turn whose summary request had secrets taken out of it says so under the summary. */
+export const panelTurnCardRemoved = (): Fixture =>
+  sessionPanel(turnCardSession(), turnCardRead + `
+      const removed = card.querySelector(".removed-line");
+      if (removed?.textContent !== "2 secrets removed before sending: GitHub token, private key" || !removed.checkVisibility()) log("snap:fail the removed line says " + removed?.textContent);`, {
+    turn_summary: { __by: "id", values: { pt5: { ...cardSummary, removed: [{ kind: "GitHub token", count: 1 }, { kind: "private key", count: 1 }] } } }, contrast: true,
+  });
+
 export const panelTurnCardOpen = (): Fixture =>
   sessionPanel(turnCardSession(), turnCardRead + `
       const checkOpen = () => {
@@ -2707,7 +2715,28 @@ function permissionEdit(long: boolean): Fixture {
   });
 }
 
+// A call on a file whose contents are not kept: the paths, where to see the rest, and the same two answers.
+function permissionNotShown(): Fixture {
+  const s = panelSession({ name: "Change the local settings", state: "needs_you", turns: [] });
+  return mapPanel(`
+      await press(row("p1"));
+      await wait(500);
+      const card = document.getElementById("dock").querySelector(".decision");
+      if (card?.querySelector("code")?.textContent !== "/w/plotkeeper/.env") log("snap:fail the path is missing");
+      if (card.querySelector(".not-shown")?.textContent !== "Contents not shown. See your terminal.") log("snap:fail the line is missing");
+      if (card.querySelector(".permission-diff") || card.textContent.includes("studio_not_kept")) log("snap:fail the input shows");
+      const buttons = [...card.querySelectorAll(".answer-buttons button")];
+      if (buttons.map((button) => button.textContent).join("/") !== "Allow/Deny") log("snap:fail the answers are missing");
+      log("panel ok");`, {
+    sessions: [s],
+    select: { __by: "id", values: { p1: { session: s, agent: null } } },
+    watch: [{ nonce: "env", hook_event_name: "PermissionRequest", tool_name: "Edit", agent_id: null, asked_ms: Date.now(),
+      tool_input: { file_path: "/w/plotkeeper/.env", studio_not_kept: 64 } }],
+  });
+}
+
 export const permissionEditFixtures = {
+  mapPermissionNotShown: () => permissionNotShown(),
   mapPermissionEditShort1280: () => permissionEdit(false),
   mapPermissionEditShort1440: () => permissionEdit(false),
   mapPermissionEditLong1280: () => permissionEdit(true),
@@ -2736,7 +2765,7 @@ export const panelWhy = (): Fixture =>
       if (!box.querySelector(".why-answer")?.textContent.includes("so the worker moved how a check finds its target")) log("snap:fail the answer: " + box.querySelector(".why-answer")?.textContent);
       if ([...box.querySelectorAll(".panel-files li")].map((li) => li.textContent).join() !== "shell/run.rs") log("snap:fail the files: " + texts(".part-files .panel-files li"));
       if (box.querySelector(".why-earlier")) log("snap:fail a fresh answer says it is earlier");`, {
-    ask_anchor: "Turn 5's `cargo test` failed in a worktree that had no build of its own, so the worker moved how a check finds its target into the shell's runner.\n\n```\ncargo test --manifest-path /w/plotkeeper/.claude/worktrees/issue-1147-a-long-step/Cargo.toml --package studio-server\n```",
+    ask_anchor: { text: "Turn 5's `cargo test` failed in a worktree that had no build of its own, so the worker moved how a check finds its target into the shell's runner.\n\n```\ncargo test --manifest-path /w/plotkeeper/.claude/worktrees/issue-1147-a-long-step/Cargo.toml --package studio-server\n```" },
   });
 
 /** A session's first open (#1019, D2): no read point, so its last 5 turns are Recent, counted in rows as Details folds them, with no ◆: nothing is unseen. */

@@ -70,7 +70,7 @@ fn store(dir: &std::path::Path) -> CardStore {
         did: None,
         prompts: None,
     };
-    store.add_summary(request, summary).unwrap();
+    store.add_summary(request, summary, Vec::new()).unwrap();
     store
 }
 

@@ -1250,6 +1250,63 @@ fn polled(what: &str, done: impl Fn() -> bool) {
     }
 }
 
+/// The words of a secret check that failed on a text.
+const NOT_SENT: &str = "Not sent: the secret check failed";
+
+#[test]
+fn a_review_whose_prompt_or_answer_the_check_fails_on_says_so() {
+    studio_understanding::fail_check_on("review-unchecked", studio_understanding::Fault::Error);
+    let bench = bench();
+    let head = bench.first_head();
+    bench.answer_raw("{\"items\": [], \"note\": \"review-unchecked\"}");
+    bench.reviews.request(&bench.project(), 7, &head);
+    let view = bench.settled(&head);
+    assert_eq!(view.state, ReviewState::Failed);
+    assert_eq!(view.line.as_deref(), Some(NOT_SENT));
+    assert_eq!(bench.commands().len(), 1);
+
+    let map = PR_MAP.replace(r#""id":"cache""#, r#""id":"review-unchecked""#);
+    let map = map.replace(r#""on":"cache""#, r#""on":"review-unchecked""#);
+    let head = bench.push(
+        None,
+        &[
+            ("system-map.json", &map),
+            ("cache/lib.rs", "pub fn get() {}\n"),
+        ],
+    );
+    bench.reviews.request(&bench.project(), 7, &head);
+    let view = bench.settled(&head);
+    assert_eq!(view.state, ReviewState::Failed);
+    assert_eq!(view.line.as_deref(), Some(NOT_SENT));
+    assert_eq!(bench.commands().len(), 1, "no second run");
+}
+
+#[test]
+fn a_review_queued_before_the_check_shows_why_it_did_not_start_and_a_new_press_works() {
+    let bench = bench();
+    let head = bench.first_head();
+    bench.all_supported();
+    let runs = bench.root().join("runs");
+    studio_test_support::pause_runs(&runs);
+    bench.runner.pick_up();
+    bench.reviews.request(&bench.project(), 7, &head);
+    until(&bench, "the review never queued", || {
+        !bench.runner.runs(&bench.project()).runs.is_empty()
+    });
+    assert_eq!(studio_test_support::queue_before_the_check(&runs), 1);
+    bench.runner.pick_up();
+    bench.reviews.pick_up();
+    let view = bench.settled(&head);
+    assert_eq!(view.state, ReviewState::Failed);
+    assert_eq!(
+        view.line.as_deref(),
+        Some("Not started: asked for before the update. Press again.")
+    );
+    bench.runner.resume();
+    bench.reviews.request(&bench.project(), 7, &head);
+    assert_eq!(bench.settled(&head).state, ReviewState::Done);
+}
+
 /// Waits, on the reviews' own change notices, until `done` holds.
 fn until(bench: &Bench, what: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);

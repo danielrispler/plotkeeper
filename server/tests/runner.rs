@@ -18,8 +18,13 @@ use studio_server::runner::{
     SANDBOX_DOWN, allowed_tools, bwrap_check, claude_command, private_tmp, sandbox_settings,
 };
 use studio_test_support::LauncherGuard;
+use studio_understanding::Cleared;
 
 const PROJECT: &str = "/p/app";
+
+fn cleared(prompt: &str) -> Cleared {
+    Cleared::check(prompt).unwrap()
+}
 
 /// The fake harness: `sh -c <the run's prompt>`, with the checks the plan holds in `CHECKS`.
 struct Script;
@@ -142,7 +147,7 @@ impl Bench {
             kind: Kind::BackLaw,
             project: project.into(),
             folder: self.runner.new_folder().unwrap(),
-            prompt: script.into(),
+            prompt: cleared(script),
             limits: Limits::of(Kind::BackLaw),
             model: None,
             units: None,
@@ -231,6 +236,7 @@ fn plan<'a>(kind: Kind, checks: &'a [String]) -> Plan<'a> {
         model: Some("sonnet"),
         checks,
         data: Path::new("/home/d/Library/Application Support/plotkeeper"),
+        checkouts: &[],
     }
 }
 
@@ -240,6 +246,37 @@ fn after<'a>(args: &'a [String], flag: &str) -> &'a str {
         .position(|a| a == flag)
         .unwrap_or_else(|| panic!("no {flag}"));
     &args[at + 1]
+}
+
+/// The project's checkouts join the denied folders. One that holds the run's own folder, a project in the home folder, leaves
+/// that folder and the toolchains readable, as on Linux.
+#[test]
+fn the_sandbox_block_denies_the_projects_checkouts() {
+    let back = plan(Kind::BackLaw, &[]);
+    let without = sandbox_settings(back.data, back.folder, &[]);
+    for (checkouts, reads_back) in [
+        (["/p/app", "/p/app-wt"], cfg!(target_os = "linux")),
+        (["/p/app", "/runs"], true),
+    ] {
+        let command = claude_command(
+            Path::new("/bin/claude"),
+            &Plan {
+                checkouts: &checkouts.map(PathBuf::from),
+                ..plan(Kind::BackLaw, &[])
+            },
+        );
+        let settings: serde_json::Value =
+            serde_json::from_str(after(&command.args, "--settings")).unwrap();
+        let filesystem = &settings["sandbox"]["filesystem"];
+        let mut denied = without["filesystem"]["denyRead"].clone();
+        denied
+            .as_array_mut()
+            .unwrap()
+            .extend(checkouts.map(Into::into));
+        assert_eq!(filesystem["denyRead"], denied);
+        assert_eq!(filesystem["allowRead"][0] == "/runs/r1/work", reads_back);
+        assert_eq!(filesystem["allowRead"][1] == "~/.rustup", reads_back);
+    }
 }
 
 #[test]
@@ -302,7 +339,10 @@ fn the_claude_command_holds_the_flags_the_tools_and_the_sandbox_block() {
     }
     assert_eq!(block, expected);
     let back = plan(Kind::BackLaw, &checks);
-    assert_eq!(block["sandbox"], sandbox_settings(back.data, back.folder));
+    assert_eq!(
+        block["sandbox"],
+        sandbox_settings(back.data, back.folder, &[])
+    );
 
     // As the writer runs: the login, never an API key, and the hook records nothing.
     assert_eq!(command.program, Path::new("/bin/claude"));
@@ -1061,7 +1101,7 @@ fn a_run_that_cannot_start_is_refused_with_the_prompt_to_copy() {
                 kind: Kind::BackLaw,
                 project: PROJECT.into(),
                 folder: folder.clone(),
-                prompt: "Back the law".into(),
+                prompt: cleared("Back the law"),
                 limits: Limits::of(Kind::BackLaw),
                 model: None,
                 units: None,
@@ -1086,7 +1126,7 @@ fn a_run_that_cannot_start_is_refused_with_the_prompt_to_copy() {
             kind: Kind::BackLaw,
             project: PROJECT.into(),
             folder: runner.new_folder().unwrap(),
-            prompt: "Back the law".into(),
+            prompt: cleared("Back the law"),
             limits: Limits::of(Kind::BackLaw),
             model: None,
             units: None,
@@ -1586,7 +1626,7 @@ fn a_restart_mid_batch_finds_every_run_of_it_and_leaves_no_slot_held() {
         kind: Kind::BackLaw,
         project: PROJECT.into(),
         folder: runner.new_folder().unwrap(),
-        prompt: script.into(),
+        prompt: cleared(script),
         limits: Limits::of(Kind::BackLaw),
         model: None,
         units: None,
@@ -1648,7 +1688,7 @@ fn request_in(runner: &Runner, script: &str) -> Request {
         kind: Kind::BackLaw,
         project: PROJECT.into(),
         folder: runner.new_folder().unwrap(),
-        prompt: script.into(),
+        prompt: cleared(script),
         limits: Limits::of(Kind::BackLaw),
         model: None,
         units: None,
@@ -1734,7 +1774,7 @@ fn a_run_survives_a_restart_and_is_picked_up() {
             kind: Kind::FirstMap,
             project: PROJECT.into(),
             folder: folder.clone(),
-            prompt: waits("picked up"),
+            prompt: cleared(&waits("picked up")),
             limits: Limits::of(Kind::FirstMap),
             model: None,
             units: None,
@@ -1747,7 +1787,7 @@ fn a_run_survives_a_restart_and_is_picked_up() {
             kind: Kind::FirstMap,
             project: PROJECT.into(),
             folder: runner.new_folder().unwrap(),
-            prompt: "echo queued ran".into(),
+            prompt: cleared("echo queued ran"),
             limits: Limits::of(Kind::FirstMap),
             model: None,
             units: None,
@@ -1787,6 +1827,155 @@ fn a_run_survives_a_restart_and_is_picked_up() {
     assert_eq!(fs::read_dir(dir.path().join("runs")).unwrap().count(), 0);
 }
 
+/// Keeps the checkouts of the last plan, and runs nothing long.
+#[derive(Default)]
+struct Checkouts(std::sync::Mutex<Option<Vec<PathBuf>>>);
+
+impl Harness for Checkouts {
+    fn command(&self, plan: &Plan) -> Result<HarnessCommand, String> {
+        *self.0.lock().unwrap() = Some(plan.checkouts.to_vec());
+        Script.command(plan)
+    }
+}
+
+#[test]
+fn a_run_with_a_shell_is_told_every_checkout_of_its_project() {
+    let harness = Arc::new(Checkouts::default());
+    let bench = bench_with(harness.clone());
+    let root = bench.dir.path().canonicalize().unwrap();
+    let main = studio_test_support::repo_in(&root, "main");
+    let apart = root.join("apart.git");
+    let git = |args: &[&str]| studio_test_support::git(&main, args);
+    git(&["worktree", "add", "-q", "--detach", "../linked"]);
+    // The history may live outside every checkout.
+    git(&["init", "-q", "--separate-git-dir", apart.to_str().unwrap()]);
+    let project = main.display().to_string();
+    let elsewhere = root.join("no-repository");
+    fs::create_dir(&elsewhere).unwrap();
+    let checks = serde_json::json!({ "checks": {
+        &project: ["cargo test"], elsewhere.display().to_string(): ["cargo test"],
+    } });
+    settings(bench.dir.path(), &checks.to_string());
+    let told = |kind, project: &str| {
+        let request = Request {
+            kind,
+            ..bench.request(project, "echo ran")
+        };
+        let submitted = bench.runner.submit(request).map_err(|e| e.line);
+        submitted.map(|_| harness.0.lock().unwrap().take().unwrap())
+    };
+    let mut all = told(Kind::BackLaw, &project).unwrap();
+    all.sort();
+    assert_eq!(all, [apart, root.join("linked"), main]);
+    assert_eq!(told(Kind::FirstMap, &project), Ok(vec![]));
+    // Refused when they can't be told, rather than run with the project open.
+    let refused = told(Kind::BackLaw, elsewhere.to_str().unwrap()).unwrap_err();
+    assert!(
+        refused.contains("checkouts couldn't be listed"),
+        "{refused}"
+    );
+}
+
+/// What a build from before the secret check requires of a `run.json`.
+#[derive(serde::Deserialize)]
+#[expect(dead_code, reason = "only whether it reads is asked")]
+struct OlderRun {
+    id: String,
+    kind: Kind,
+    project: String,
+    folder: PathBuf,
+    prompt: String,
+    created_ms: u64,
+    timeout_secs: u64,
+    command: HarnessCommand,
+}
+
+#[test]
+fn a_runs_folder_holds_its_prompt_as_the_check_gave_it() {
+    let bench = bench();
+    let token = studio_test_support::made_up_token();
+    let mut request = bench.request(PROJECT, "");
+    // A shell comment, so that the fake harness fails and the run shows its prompt.
+    request.prompt = cleared(&format!("exit 1 # {token} {token}"));
+    let id = bench.runner.submit(request).unwrap();
+    bench.until(ended(&id));
+    let run = fs::read(bench.folder(&id).join("run.json")).unwrap();
+    let kept: serde_json::Value = serde_json::from_slice(&run).unwrap();
+    assert_eq!(kept["checked"], true);
+    assert_eq!(
+        kept["removed"],
+        serde_json::json!([{ "kind": "GitHub token", "count": 2 }])
+    );
+    let view = bench.runner.runs(PROJECT).runs.remove(0);
+    assert_eq!(
+        serde_json::to_value(&view.removed).unwrap(),
+        kept["removed"]
+    );
+    let clean = "exit 1 # [secret removed] [secret removed]";
+    assert_eq!(view.prompt.as_deref(), Some(clean));
+    let runs = bench.dir.path().join("runs");
+    assert_eq!(
+        studio_test_support::holding(&runs, &token),
+        [] as [PathBuf; 0]
+    );
+    let older: OlderRun = serde_json::from_slice(&run).unwrap();
+    assert_eq!(older.prompt, clean);
+}
+
+#[test]
+fn a_run_queued_before_the_check_does_not_start_and_a_running_one_goes_on() {
+    let Bench {
+        dir,
+        // Before `runner`, so it drops after it and before `dir`.
+        guard: _guard,
+        runner,
+        changes,
+    } = bench();
+    let submit = |runner: &Runner, script: &str| {
+        let request = request_in(runner, script);
+        let folder = request.folder.clone();
+        (runner.submit(request).unwrap(), folder)
+    };
+    let (running, folder) = submit(&runner, &waits("went on"));
+    let (old, _) = submit(&runner, "echo old ran");
+    let (new, _) = submit(&runner, "echo new ran");
+    until(&runner, &changes, |r| {
+        state(r, &running) == Some(RunState::Running)
+    });
+    drop((runner, changes));
+    let run_dir = |id: &str| dir.path().join("runs").join(id);
+    for id in [&running, &old] {
+        let file = run_dir(id).join("run.json");
+        let mut run: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        run.as_object_mut().unwrap().remove("checked");
+        fs::write(&file, run.to_string()).unwrap();
+    }
+
+    let runner = Runner::new(config(dir.path(), Arc::new(Script)));
+    let (tell, changes) = mpsc::channel();
+    runner.on_change(move |project| drop(tell.send(project.to_string())));
+    let (tell, told) = mpsc::channel();
+    // Told while its folder is still there: a module may keep what it asked beside it.
+    runner.on_end(move |end| drop(tell.send((end.id, end.end, end.folder.exists()))));
+    runner.pick_up();
+    assert_eq!(told.try_recv(), Ok((old.clone(), End::Cancelled, true)));
+    assert_eq!(
+        runner.not_started(&old).as_deref(),
+        Some("Not started: asked for before the update. Press again.")
+    );
+    assert_eq!(runner.not_started(&new), None);
+    assert_eq!(state(&runner, &old), None);
+    assert!(!run_dir(&old).exists());
+    assert_eq!(state(&runner, &running), Some(RunState::Running));
+
+    fs::write(folder.join("go"), "").unwrap();
+    until(&runner, &changes, ended(&new));
+    assert_eq!(runner.outcome(&running).unwrap().result, "went on");
+    let (again, _) = submit(&runner, "echo pressed again");
+    until(&runner, &changes, ended(&again));
+    assert_eq!(runner.outcome(&again).unwrap().result, "pressed again");
+}
+
 /// [`Script`], on a Claude Code the sandbox gate has not passed on.
 struct Ungated;
 
@@ -1818,7 +2007,7 @@ fn a_run_on_an_ungated_claude_code_starts_and_warns_while_queued_running_ended_a
         kind: Kind::BackLaw,
         project: PROJECT.into(),
         folder,
-        prompt: prompt.into(),
+        prompt: cleared(prompt),
         limits: Limits::of(Kind::BackLaw),
         model: None,
         units: None,
@@ -2279,7 +2468,7 @@ fn a_check_or_setup_past_the_runs_limit_leaves_no_process_behind() {
         kind: Kind::BackLaw,
         project: PROJECT.into(),
         folder: runner.new_folder().unwrap(),
-        prompt: "touch ran".into(),
+        prompt: cleared("touch ran"),
         limits: Limits::of(Kind::BackLaw),
         model: None,
         units: None,
@@ -2436,7 +2625,7 @@ fn submitting_a_runs_folder_twice_is_refused_and_leaves_the_run_alone() {
         kind: Kind::BackLaw,
         project: PROJECT.into(),
         folder: folder.clone(),
-        prompt: "echo twice".into(),
+        prompt: cleared("echo twice"),
         limits: Limits::of(Kind::BackLaw),
         model: None,
         units: None,
@@ -2459,7 +2648,7 @@ fn submitting_a_runs_folder_twice_is_refused_and_leaves_the_run_alone() {
         kind: Kind::BackLaw,
         project: PROJECT.into(),
         folder: outside.clone(),
-        prompt: "echo stray".into(),
+        prompt: cleared("echo stray"),
         limits: Limits::of(Kind::BackLaw),
         model: None,
         units: None,
@@ -2493,7 +2682,7 @@ fn a_launcher_that_does_not_start_fails_the_run_once_and_frees_the_queue() {
                 kind: Kind::BackLaw,
                 project: PROJECT.into(),
                 folder: runner.new_folder().unwrap(),
-                prompt: script.into(),
+                prompt: cleared(script),
                 limits: Limits::of(Kind::BackLaw),
                 model: None,
                 units: None,
@@ -2538,7 +2727,7 @@ fn submit(runner: &Runner, project: &str, script: &str) -> String {
             kind: Kind::BackLaw,
             project: project.into(),
             folder: runner.new_folder().unwrap(),
-            prompt: script.into(),
+            prompt: cleared(script),
             limits: Limits::of(Kind::BackLaw),
             model: None,
             units: None,
@@ -2636,7 +2825,7 @@ fn a_refusal_never_removes_a_folder_that_is_not_a_new_runs() {
         kind: Kind::BackLaw,
         project: PROJECT.into(),
         folder: beside.clone(),
-        prompt: "echo no".into(),
+        prompt: cleared("echo no"),
         limits: Limits::of(Kind::BackLaw),
         model: None,
         units: None,
@@ -2795,7 +2984,7 @@ fn every_module_that_listens_is_told_a_runs_end_once_also_at_a_pick_up_and_past_
             kind: Kind::BackLaw,
             project: PROJECT.into(),
             folder: folder.clone(),
-            prompt: "echo done".into(),
+            prompt: cleared("echo done"),
             limits: Limits::of(Kind::BackLaw),
             model: None,
             units: None,
@@ -2823,7 +3012,7 @@ fn every_module_that_listens_is_told_a_runs_end_once_also_at_a_pick_up_and_past_
             kind: Kind::BackLaw,
             project: PROJECT.into(),
             folder: runner.new_folder().unwrap(),
-            prompt: "echo batch".into(),
+            prompt: cleared("echo batch"),
             limits: Limits::of(Kind::BackLaw),
             model: None,
             units: None,
@@ -2846,7 +3035,7 @@ fn every_module_that_listens_is_told_a_runs_end_once_also_at_a_pick_up_and_past_
             kind: Kind::BackLaw,
             project: PROJECT.into(),
             folder: waiting.clone(),
-            prompt: waits("later"),
+            prompt: cleared(&waits("later")),
             limits: Limits::of(Kind::BackLaw),
             model: None,
             units: None,

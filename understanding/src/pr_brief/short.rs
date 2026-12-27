@@ -3,6 +3,7 @@
 //! the page's Ratify step. Without a writer, a PR with loosenings also uses this brief, with a step listing those problems.
 
 use super::{Brief, Chapter, PrSource, STORED_VERSION, Step, StoredBrief};
+use crate::outgoing::as_sent;
 use serde::{Deserialize, Serialize};
 
 /// What a PR's Map diff marks, per kind, and the map changes it draws no mark for (a held item, a changed link or law, a flow), which
@@ -139,7 +140,7 @@ pub fn short_brief(source: &PrSource) -> Option<StoredBrief> {
             title: if meta.title.is_empty() {
                 format!("PR #{}", meta.number)
             } else {
-                meta.title.clone()
+                as_sent(&meta.title)
             },
             chapters: vec![Chapter {
                 behaviour: "story".into(),

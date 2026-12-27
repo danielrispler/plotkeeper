@@ -2,6 +2,7 @@
 //! The prompt asks for grounded lines; these checks are in code, so a reply that ignores the prompt
 //! is still held to what was recorded.
 
+use crate::outgoing::{CheckFailed, Clearing};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use studio_core::{Answered, CheckStatus, Facts, SummaryRequest};
@@ -20,10 +21,11 @@ const CLAIMS: [&str; 7] = [
     "fixed", "fixes", "passes", "passing", "passed", "verified", "verifies",
 ];
 
-/// The facts as the writer's input holds them: files with counts, checks, and the hunks up to a cap.
-pub(crate) fn facts_text(facts: &Facts) -> String {
+/// The facts as the writer's input holds them: files with counts, checks, and the hunks up to a cap, each checked whole
+/// before it is cut.
+pub(crate) fn facts_text(facts: &Facts, clearing: &mut Clearing) -> Result<String, CheckFailed> {
     if facts.files.is_empty() && facts.checks.is_empty() {
-        return "none recorded\n".into();
+        return Ok("none recorded\n".into());
     }
     let mut text = String::from("Files the agent changed:\n");
     for f in &facts.files {
@@ -50,7 +52,8 @@ pub(crate) fn facts_text(facts: &Facts) -> String {
     }
     let mut hunks = String::new();
     for f in &facts.files {
-        let lines: Vec<&str> = f.hunk.lines().collect();
+        let hunk = clearing.diff(&f.hunk)?;
+        let lines: Vec<&str> = hunk.lines().collect();
         let cut = lines.len().saturating_sub(HUNK_LINES);
         let mut hunk = lines[..lines.len() - cut].join("\n");
         if cut > 0 {
@@ -60,7 +63,7 @@ pub(crate) fn facts_text(facts: &Facts) -> String {
         writeln!(hunks, "{hunk}").ok();
     }
     let end = hunks.floor_char_boundary(HUNKS_MAX);
-    text + "Hunks:\n" + &hunks[..end]
+    Ok(text + "Hunks:\n" + &hunks[..end])
 }
 
 /// The turn's answered questions as the writer's input holds them, settled, with what it must never say of them (spec #1428);
@@ -95,8 +98,9 @@ pub(crate) fn material(request: &SummaryRequest, earlier: &str) -> String {
         request.intentions.join("\n")
     );
     let facts = &request.facts;
-    // Writing to a `String` cannot fail.
-    writeln!(text, "{}", facts_text(facts)).ok();
+    // Writing to a `String` cannot fail. When the check fails, there is no reply to hold to the material.
+    let sent = facts_text(facts, &mut Clearing::default()).unwrap_or_default();
+    writeln!(text, "{sent}").ok();
     writeln!(text, "{}", facts.files.len()).ok();
     for f in &facts.files {
         write!(text, "{}\n{}\n", f.file.path, f.hunk).ok();

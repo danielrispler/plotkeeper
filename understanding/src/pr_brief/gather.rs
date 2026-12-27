@@ -1,22 +1,27 @@
 //! Gathering: git and gh fill a `PrSource`.
 
 use super::{CommitOnly, PrMeta, PrSource, Spec, TaggedTest, ids};
+use crate::turn_trees::NOT_KEPT;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
     time::Duration,
 };
+use studio_hook::secrets::secret_named;
 use studio_workbench::run::{self as runner, RunError, run_until};
 /// The longest one `git` read or `gh` lookup of the gathering may take.
 const GATHER_LIMIT: Duration = Duration::from_secs(30);
 
 /// What `git` or `gh` (the `program`) prints for `args` in `dir`.
 fn run(program: &str, dir: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = match program {
-        "git" => runner::git(dir),
-        gh => runner::gh_at(gh, dir),
+    let mut command = if program == "git" {
+        runner::git_args(dir, args)
+    } else {
+        let mut gh = runner::gh_at(program, dir);
+        gh.args(args);
+        gh
     };
-    let out = run_until(command.args(args), GATHER_LIMIT).map_err(|e| match e {
+    let out = run_until(&mut command, GATHER_LIMIT).map_err(|e| match e {
         RunError::Start(e) => format!("{program} did not run: {e}"),
         RunError::Failed(out) => format!(
             "{program} {args:?} failed: {}",
@@ -27,14 +32,21 @@ fn run(program: &str, dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// The name of the test a `@law:` tag sits above, from `body`'s lines after line `n` (1-based).
-fn tagged_test_name(body: &str, n: usize) -> String {
-    let test = body
-        .lines()
+/// The line that names the test a `@law:` tag sits above, from `body`'s lines after line `n` (1-based).
+fn tagged_test_line(body: &str, n: usize) -> String {
+    body.lines()
         .skip(n)
         .find(|l| l.contains("fn ") || l.contains("test("))
         .map(|l| l.trim().to_string())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// The name of the test in `line`, a [`tagged_test_line`] or a name already.
+pub(crate) fn test_name(line: &str) -> String {
+    if line.starts_with(NOT_KEPT) {
+        return line.into();
+    }
+    let test = line.to_string();
     let quoted = test
         .split(['(', '"', '\''])
         .find(|w| w.trim().len() > 6 && !w.contains("fn ") && !w.contains("test"))
@@ -168,7 +180,8 @@ fn gather_on(
         .unwrap_or_default();
     // `git grep` exits 1 when nothing matches.
     let mut grep = runner::git(repo);
-    let grep = match run_until(grep.args(["grep", "-n", "@law:", head]), GATHER_LIMIT) {
+    grep.args(["grep", "-n", "--no-recurse-submodules", "@law:", head]);
+    let grep = match run_until(&mut grep, GATHER_LIMIT) {
         Ok(out) | Err(RunError::Failed(out)) => out,
         Err(RunError::Start(e)) => return Err(format!("git did not run: {e}")),
         Err(e) => return Err(format!("git grep {e}")),
@@ -198,7 +211,10 @@ fn gather_on(
         }
         tags.push((law, path, num.parse().unwrap_or(0)));
     }
-    let paths: BTreeSet<&str> = tags.iter().map(|(_, path, _)| *path).collect();
+    // A secret-named file is not read: its row says so.
+    let paths: BTreeSet<&str> = (tags.iter().map(|(_, path, _)| *path))
+        .filter(|path| secret_named(path).is_none())
+        .collect();
     let files: Vec<_> = paths.iter().map(|path| format!("{head}:{path}")).collect();
     let texts = runner::texts(repo, &files, GATHER_LIMIT);
     let mut bodies = BTreeMap::new();
@@ -212,7 +228,10 @@ fn gather_on(
         .map(|(law, path, line)| TaggedTest {
             law: law.to_string(),
             path: path.to_string(),
-            test: tagged_test_name(&bodies[path], line),
+            test: bodies.get(path).map_or_else(
+                || format!("{NOT_KEPT}{path}"),
+                |body| tagged_test_line(body, line),
+            ),
             changed: false,
         })
         .collect();

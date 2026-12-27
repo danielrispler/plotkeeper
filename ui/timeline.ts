@@ -19,7 +19,7 @@ import { cameBack } from "./session-panel-model.js";
 import type { PanelInput } from "./session-panel.js";
 import { AGAIN_MS, callsOf, cleanReply, commandLabel, entryTurn, ledgerAsk, pushed, relPath, stepMarks, stepsCount, stepsOf, stripOf, turnMarks, turnTitle, type LedgerRead, type Mark, type Push, type TurnStep } from "./timeline-model.js";
 import type { CheckOutput, Session, SessionCall } from "./types.js";
-import { endedOn, plural, shownState, withoutAgentSays } from "./words.js";
+import { endedOn, plural, shownState, withoutAgentSays, removedNodes } from "./words.js";
 
 // Where the mode is: its session, turn and step (null at the turn itself) with the step's key (`TurnStep.key`), which holds it when the
 // steps change under it, and whether reaching the last turn has sent `see_session`.
@@ -434,6 +434,7 @@ function card(given: PanelInput, index: number, calls: SessionCall[], marks: Mar
     list.append(...body.map((line) => text("li", withoutAgentSays(line.text))));
     node.append(list);
   }
+  node.append(...removedNodes(given.removed?.(index)));
   const asked = turn.prompt.trim();
   const said = cleanReply(replyOf(session, index) ?? "");
   const talk = [...(!turn.wake_up && asked && asked !== title ? [text("dt", "You"), text("dd", asked, "tl-you")] : []), ...(said ? [text("dt", "Agent"), reply(session.id, index, said)] : [])];

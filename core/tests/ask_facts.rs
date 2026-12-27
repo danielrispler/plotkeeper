@@ -102,7 +102,7 @@ fn a_files_facts_list_its_editing_steps_in_order_with_the_prompt_and_what_came_b
         path: "src/parse.rs".into(),
         from: None,
     };
-    let facts = studio.ask_facts(SESSION, &anchor, &log).unwrap();
+    let facts = (studio.ask_recorded(SESSION, &anchor).unwrap()).read(&log, |_| true);
     assert_eq!(
         labels(&facts),
         [
@@ -205,17 +205,21 @@ fn a_subagents_facts_are_its_prompt_steps_and_changed_files() {
 
 #[test]
 fn a_named_things_facts_list_its_reads_searches_and_mentions_and_an_unknown_name_has_none() {
-    let (studio, _log, _dir) = session();
-    let read = studio.ask_named(SESSION, 0, "other.rs").unwrap();
+    let (studio, log, _dir) = session();
+    let named = |name: &str| {
+        let recorded = studio.ask_named(SESSION, 0, name).unwrap();
+        recorded.read(&log, |_| true)
+    };
+    let read = named("other.rs");
     assert_eq!(labels(&read), ["Read it"]);
     assert_eq!(read.sections[0].facts[0].text, "Read /w/repo/src/other.rs");
-    let searched = studio.ask_named(SESSION, 0, "fn parse").unwrap();
+    let searched = named("fn parse");
     assert_eq!(labels(&searched), ["Searched for it"]);
-    let said = studio.ask_named(SESSION, 0, "the parser").unwrap();
+    let said = named("the parser");
     assert_eq!(labels(&said), ["Named in Daniel's prompt"]);
-    let changed = studio.ask_named(SESSION, 0, "parse.rs").unwrap();
+    let changed = named("parse.rs");
     assert_eq!(labels(&changed), ["Changed it"]);
-    let never = studio.ask_named(SESSION, 0, "lexer.rs").unwrap();
+    let never = named("lexer.rs");
     assert!(never.sections.is_empty());
     assert!(studio.ask_named(SESSION, 9, "x").is_none());
     assert!(

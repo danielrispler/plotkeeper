@@ -53,13 +53,14 @@ fn main() {
         println!("## {}\n", file.display());
         println!("**First prompt:** {}\n", short(first));
         let goal = writer.goal(&refs).and_then(|reply| {
+            let reply = reply.text;
             let start = reply.find('{').zip(reply.rfind('}'));
             let object = start.map_or("", |(s, e)| &reply[s..=e]);
             let value: serde_json::Value = serde_json::from_str(object).unwrap_or_default();
             value["goal"]
                 .as_str()
                 .map(str::to_owned)
-                .ok_or_else(|| format!("no goal in {reply:?}"))
+                .ok_or_else(|| format!("no goal in {reply:?}").into())
         });
         match goal {
             Ok(goal) => {

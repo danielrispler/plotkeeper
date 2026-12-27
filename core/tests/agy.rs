@@ -126,6 +126,7 @@ fn an_agy_turn_lists_the_files_it_changed_and_a_wake_ups_turn_only_its_own() {
                     from: None,
                     added: Some(*added),
                     removed: Some(*removed),
+                    not_kept: false,
                 }
             })
             .collect();

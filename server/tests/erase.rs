@@ -113,7 +113,9 @@ fn fill_stores(folder: &Folder, id: &str, agent: &str) {
         ..Default::default()
     };
     let summary = serde_json::from_value(json!({ "summary": "Done." })).unwrap();
-    cards.add_summary_at(request, summary, 1_000).unwrap();
+    cards
+        .add_summary_at(request, summary, Vec::new(), 1_000)
+        .unwrap();
     cards.put_round(round(id, &turn)).unwrap();
     let part = json!({ "part": "core", "line": "Keeps the line.", "turn": 0 });
     cards
@@ -465,7 +467,7 @@ const KEPT_FILES: [(&str, &[&str]); 8] = [
     ),
     (
         "folders of repositories, with no session",
-        &["projects.json", "roots.json"],
+        &["projects.json", "roots.json", "saved-diffs.json"],
     ),
     (
         "settings, and what the plan, the installed hooks and the running plotkeeper are",
@@ -514,12 +516,15 @@ const KEPT_FILES: [(&str, &[&str]); 8] = [
     ),
 ];
 
-/// Not in the data folder: files of the user's repositories, of the agents and of a background run's folder, and parts of names.
-const ELSEWHERE: [&str; 29] = [
+/// Not in the data folder: files of the user's repositories, of the agents and of a background run's folder, names
+/// that say a file holds a secret, and parts of names.
+const ELSEWHERE: [&str; 39] = [
     "agent-{agent}.jsonl",
     "back-a-law.json",
     "claude-code.json",
     "codex-hooks.json",
+    "credentials.json",
+    "credentials.txt",
     "cursor-hooks.json",
     "group-facts.txt",
     "harness.json",
@@ -532,7 +537,12 @@ const ELSEWHERE: [&str; 29] = [
     "packages.lock.json",
     "plugin.json",
     "qwen-extension.json",
+    "removed.json",
     "run.json",
+    "secret.json",
+    "secret.txt",
+    "secrets.json",
+    "secrets.txt",
     "server/src/answer.rs .answer.json",
     "server/src/answer.rs .json",
     "server/src/asks.rs .answer.json",
@@ -540,6 +550,9 @@ const ELSEWHERE: [&str; 29] = [
     "server/src/erase.rs .json",
     "server/src/run_fingerprint.rs {session}.jsonl",
     "server/src/runner.rs ~/.claude.json",
+    "service-account*.json",
+    "service_account*.json",
+    "source.json",
     "srt.json",
     "status.json",
     "system-map.json",

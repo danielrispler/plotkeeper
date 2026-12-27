@@ -7,7 +7,7 @@
 //! A request's headers carry the key, and an error body may quote it: neither is ever kept in an error, which goes to the
 //! log. An error says only the HTTP status.
 use crate::writer::{
-    FailureKind, UNREACHED, Usage, WriterError, WriterKind, WriterReply, WriterRequest, finish,
+    ClearedRequest, FailureKind, UNREACHED, Usage, WriterError, WriterKind, WriterReply, finish,
     usage_of,
 };
 use serde_json::{Value, json};
@@ -27,20 +27,20 @@ const MAX_TOKENS: u64 = 16_000;
 
 /// The request body that makes `request` for writer `kind`: a Messages call, its output held to the schema when the call
 /// has one (structured outputs), at the request's effort when it gives one.
-pub fn request_body(kind: WriterKind, request: &WriterRequest) -> Value {
-    let model = kind.model(request.model.as_deref().unwrap_or_default());
+pub fn request_body(kind: WriterKind, request: &ClearedRequest) -> Value {
+    let model = kind.model(request.model().unwrap_or_default());
     let mut body = json!({
         "model": model,
         "max_tokens": MAX_TOKENS,
-        "messages": [{ "role": "user", "content": request.user }],
+        "messages": [{ "role": "user", "content": request.user() }],
     });
-    if let Some(system) = &request.system {
+    if let Some(system) = request.system() {
         body["system"] = json!(system);
     }
-    if let Some(effort) = effort(request) {
+    if let Some(effort) = request.effort() {
         body["output_config"]["effort"] = json!(effort);
     }
-    if let Some(schema) = &request.schema {
+    if let Some(schema) = request.schema() {
         body["output_config"]["format"] = json!({ "type": "json_schema", "schema": schema });
     }
     body
@@ -49,29 +49,24 @@ pub fn request_body(kind: WriterKind, request: &WriterRequest) -> Value {
 /// The request body that makes `request` on an OpenAI-compatible chat API: one chat completion, the system prompt its first
 /// message, the effort as `reasoning_effort` when the request gives one, and, with `schema`, the output held to the
 /// request's schema (strict structured outputs). No token cap: OpenAI's and other endpoints' names for it differ.
-fn openai_body(request: &WriterRequest, schema: bool) -> Value {
-    let model = WriterKind::OpenAI.model(request.model.as_deref().unwrap_or_default());
+fn openai_body(request: &ClearedRequest, schema: bool) -> Value {
+    let model = WriterKind::OpenAI.model(request.model().unwrap_or_default());
     let mut messages = Vec::new();
-    if let Some(system) = &request.system {
+    if let Some(system) = request.system() {
         messages.push(json!({ "role": "system", "content": system }));
     }
-    messages.push(json!({ "role": "user", "content": request.user }));
+    messages.push(json!({ "role": "user", "content": request.user() }));
     let mut body = json!({ "model": model, "messages": messages });
-    if let Some(effort) = effort(request) {
+    if let Some(effort) = request.effort() {
         body["reasoning_effort"] = json!(effort);
     }
-    if let (true, Some(schema)) = (schema, &request.schema) {
+    if let (true, Some(schema)) = (schema, request.schema()) {
         body["response_format"] = json!({
             "type": "json_schema",
             "json_schema": { "name": "reply", "schema": schema, "strict": true },
         });
     }
     body
-}
-
-/// The request's effort, when it gives one.
-fn effort(request: &WriterRequest) -> Option<&str> {
-    request.effort.as_deref().filter(|e| !e.is_empty())
 }
 
 /// `request` made by writer `kind` against the API at `base` with `key`, and its reply read into the contract, or why
@@ -81,7 +76,7 @@ pub fn complete(
     kind: WriterKind,
     base: &str,
     key: Option<&str>,
-    request: &WriterRequest,
+    request: &ClearedRequest,
 ) -> Result<WriterReply, WriterError> {
     let base = base.trim_end_matches('/');
     if kind == WriterKind::OpenAI {
@@ -97,7 +92,7 @@ pub fn complete(
     let headers = [("x-api-key", key), ("anthropic-version", ANTHROPIC_VERSION)];
     let url = format!("{base}/v1/messages");
     match post(kind, &url, &headers, &request_body(kind, request), request) {
-        Ok(body) => read_body(kind, request.schema.is_some(), &body),
+        Ok(body) => read_body(kind, request.schema().is_some(), &body),
         Err(failed) => Err(failed.into_error(kind)),
     }
 }
@@ -107,7 +102,7 @@ pub fn complete(
 fn complete_openai(
     base: &str,
     key: Option<&str>,
-    request: &WriterRequest,
+    request: &ClearedRequest,
 ) -> Result<WriterReply, WriterError> {
     let kind = WriterKind::OpenAI;
     let bearer = key.map(|key| format!("Bearer {key}"));
@@ -116,7 +111,7 @@ fn complete_openai(
         .map(|b| ("authorization", b.as_str()))
         .collect();
     let url = format!("{base}/chat/completions");
-    let schema = request.schema.is_some();
+    let schema = request.schema().is_some();
     let mut sent = post(kind, &url, &headers, &openai_body(request, true), request);
     if schema && matches!(sent, Err(Failed::Status(400))) {
         sent = post(kind, &url, &headers, &openai_body(request, false), request);
@@ -150,20 +145,20 @@ fn post(
     url: &str,
     headers: &[(&str, &str)],
     body: &Value,
-    request: &WriterRequest,
+    request: &ClearedRequest,
 ) -> Result<String, Failed> {
     let fail = |kind_of, detail: &str| Failed::Error(WriterError::new(kind_of, kind, detail));
     let late = || {
         fail(
             FailureKind::Timeout,
-            &format!("(ran past {:?})", request.timeout),
+            &format!("(ran past {:?})", request.timeout()),
         )
     };
     let started = std::time::Instant::now();
     let unreached = || fail(FailureKind::Other, UNREACHED);
     // A followed redirect would take the key in `x-api-key` to whatever host it names.
     let agent = ureq::AgentBuilder::new()
-        .timeout(request.timeout)
+        .timeout(request.timeout())
         .redirects(0);
     // `ureq` never takes Windows' own TLS by itself: without this an `https` call there fails.
     #[cfg(windows)]
@@ -195,7 +190,7 @@ fn post(
                 .and_then(|e| e.downcast_ref::<io::Error>())
                 .is_some_and(timed_out);
             // Windows' TLS hides the I/O error of a handshake that timed out, so the clock tells it too.
-            let timeout = io_timeout || started.elapsed() >= request.timeout;
+            let timeout = io_timeout || started.elapsed() >= request.timeout();
             Err(if timeout { late() } else { unreached() })
         }
     }

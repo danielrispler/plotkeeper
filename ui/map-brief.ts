@@ -40,6 +40,7 @@ import { BRIEF, explained, explainLine, explanationsOn, explainToggle, onExplana
 import { briefOpen, catchUpId, clearPlaying, decidedStillTrue, endCounts, mapReview, nextToCome, panel, player, playingBrief, playingCatchUp, prOf, ratifyRows, readingRatify, setPlaying, setReview, steps, stopWatching, streamNow, streams, watchLast } from "./map-brief-player.js";
 import { aim, light, reduced, stopLight, unlight } from "./map-brief-light.js";
 import { checkNode, checkWaits, grade, paintOrder, runOf, syncNext, wireTaps } from "./map-brief-check.js";
+import { NOT_SENT, removedNodes } from "./words.js";
 
 // What stopped a row from opening, shown in its place until the next try.
 const problems = new Map<number, string>();
@@ -314,7 +315,7 @@ function playCatchUp(project: string, got: StoredCatchUp) {
   const stream = streams.get(id);
   if (stream) got = { ...got, brief: withSteps(got.brief, stream) };
   // The reader plays it as a single story; there is nothing to ratify.
-  const brief = { brief: { version: got.version, pr: id, head: got.fog.join(","), written_at: got.written_at, stale: false, model: got.model, brief: got.brief }, partial: got.partial };
+  const brief = { brief: { version: got.version, pr: id, head: got.fog.join(","), written_at: got.written_at, stale: false, model: got.model, brief: got.brief, ...(got.removed && { removed: got.removed }) }, partial: got.partial };
   const opened = () => {
     logStop("catch-up-opened", project);
     if (own(view.state.stale, part)) logStop("stale-entered", project);
@@ -395,6 +396,9 @@ function stopStream(stream: Stream) {
   stream.state = "stopped";
   if (streamNow() === stream) streamTick("The writing stopped");
 }
+onDraw(() => {
+  if (streamNow()?.state === "stopped") streamFoot();
+});
 onDraw((view) => {
   if (!awaitingCatchUp || view.scrub) return;
   if (!awaitingCatchUp.wanted() || view.project !== awaitingCatchUp.project) {
@@ -639,7 +643,11 @@ function streamFoot() {
   if (stream && step) sawStep(stream, step);
   if (!said || !now || !stream) return;
   panel().querySelector(".stream-bar")?.classList.toggle("still", stream.state !== "writing");
-  const { words, go } = streamLine(stream, now.step);
+  const { words: line, go } = streamLine(stream, now.step);
+  // A write the secret check stopped says so in place of "stopped", once the map's state has it.
+  const part = playingCatchUp()?.part;
+  const offer = part ? own(currentMap()?.state.catch_ups, part) : undefined;
+  const words = stream.state === "stopped" && go === undefined && offer?.kind === "catch-up" && offer.not_sent ? NOT_SENT : line;
   if (said.dataset.words === words) return;
   said.dataset.words = words;
   said.replaceChildren(words);
@@ -976,6 +984,7 @@ function buildPanel(view: MapView, list: BriefStep[]) {
   const line = expectedLine(playing?.expected, view.doc);
   const facts = factsChip();
   const stale = staleBaseLine(playing?.stale_base);
+  const removed = removedNodes(playing?.brief.removed);
   const since = sinceLine();
   const bar = document.createElement("progress");
   bar.className = "brief-wait stream-bar";
@@ -983,7 +992,7 @@ function buildPanel(view: MapView, list: BriefStep[]) {
   // A story still being written keeps room for its bar and its line until it closes.
   const written = endCounts();
   if (!written) dots.after(text("p", "", "brief-quiet stream-said"));
-  box.replaceChildren(header, ...(since ? [since] : []), ...(facts ? [facts] : []), ...(stale ? [stale] : []), ...(line ? [text("p", line, "brief-expected")] : []), cols, ...(written ? [] : [bar]), foot, live);
+  box.replaceChildren(header, ...(since ? [since] : []), ...(facts ? [facts] : []), ...removed, ...(stale ? [stale] : []), ...(line ? [text("p", line, "brief-expected")] : []), cols, ...(written ? [] : [bar]), foot, live);
 }
 
 // A "Since you read" story's head (#497): what it tells, from which head, and the full brief one click away, at the chapter played.

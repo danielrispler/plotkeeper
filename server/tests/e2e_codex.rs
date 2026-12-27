@@ -356,7 +356,7 @@ fn run_scripts(
         model: Some(WriterKind::Codex.models()[0].into()),
         ..Default::default()
     };
-    let (own, prompt) = build_command(WriterKind::Codex, codex, &work, &request);
+    let (own, prompt) = build_command(WriterKind::Codex, codex, &work, &request.clear().unwrap());
     let mut args: Vec<_> = own.get_args().collect();
     if lockout != Lockout::Writer {
         // The request names no effort, so every `-c` turns a tool off.
@@ -538,7 +538,7 @@ fn the_codex_writer_writes_from_codex_exe_and_from_npms_codex_cmd() {
         let writer = ClaudeWriter::beside(&data.join("events.jsonl"))
             .unwrap()
             .with_kind(WriterKind::Codex);
-        writer.build(&request)
+        writer.build(&request.clear().unwrap())
     });
 
     let programs = [&exe, &cmd].map(|program| program.display().to_string().to_lowercase());

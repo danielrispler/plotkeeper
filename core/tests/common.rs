@@ -159,6 +159,7 @@ pub(crate) fn trial_files(
                     from: None,
                     added: Some(1),
                     removed: Some(1),
+                    not_kept: false,
                 })
                 .collect(),
         }]

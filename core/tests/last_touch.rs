@@ -1161,6 +1161,7 @@ fn numstat(files: &[(&str, u64)]) -> RootDiff {
             from: renamed.map(|(old, _)| old.into()),
             added: Some(*lines),
             removed: Some(0),
+            not_kept: false,
         }
     };
     RootDiff {
@@ -1726,6 +1727,7 @@ fn a_recorded_workers_command_puts_it_on_the_file_it_made_and_a_restart_keeps_it
         from: None,
         added: Some(lines),
         removed: Some(0),
+        not_kept: false,
     };
     let diff = RootDiff {
         root: root.into(),

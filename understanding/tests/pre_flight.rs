@@ -1,7 +1,8 @@
 //! Pre-flight (ticket #394) with a fake writer: the parts it predicts, and the line a matched brief carries.
 
 use std::cell::RefCell;
-use studio_understanding::pr_brief::{BriefReply, BriefWriter, CallUsage};
+use studio_understanding::CallError;
+use studio_understanding::pr_brief::{BriefReply, BriefWriter};
 use studio_understanding::pr_brief::{Shape, StoredBrief, closing_numbers};
 use studio_understanding::pre_flight::{
     Closing, Expected, Input, PreFlight, closings, expected, matches, predict,
@@ -31,11 +32,12 @@ impl Fake {
 }
 
 impl BriefWriter for Fake {
-    fn write(&self, _model: &str, prompt: &str) -> Result<BriefReply, String> {
+    fn write(&self, _model: &str, prompt: &str) -> Result<BriefReply, CallError> {
         self.asked.borrow_mut().push(prompt.into());
-        self.reply.clone().map(|text| BriefReply {
+        let text = self.reply.clone()?;
+        Ok(BriefReply {
             text,
-            usage: CallUsage::default(),
+            ..BriefReply::default()
         })
     }
 }

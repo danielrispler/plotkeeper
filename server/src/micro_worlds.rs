@@ -28,6 +28,7 @@ use std::{
     thread,
     time::Duration,
 };
+use studio_understanding::CheckFailed;
 use studio_workbench::run::RunError;
 
 /// The policy put first in every page before it is checked and stored: no network, no other origin, only the page's own inline
@@ -306,7 +307,7 @@ struct Record {
     /// Why it failed.
     #[serde(default)]
     why: Option<String>,
-    /// The prompt to copy.
+    /// The prompt to copy; empty when the secret check failed on it.
     prompt: String,
 }
 
@@ -418,11 +419,14 @@ impl MicroWorlds {
     /// "Explore this" on `topic`, at `commit` of `project`: starts a run when `microWorlds.dshVisual` is set, else gives the
     /// prompt to copy. A world already building is left to its run. Rebuild is the same call.
     pub fn explore(&self, project: &str, topic: Topic, commit: &str) -> Explored {
-        let prompt = copy_prompt(project, &topic, commit);
+        // One the check fails on is not offered to copy.
+        let prompt = crate::runner::cleared(&copy_prompt(project, &topic, commit))
+            .map(|prompt| prompt.text().to_owned())
+            .ok();
         let copy = |line: String| Explored {
             started: false,
             line: Some(line),
-            prompt: Some(prompt.clone()),
+            prompt: prompt.clone(),
         };
         if let Some(runner) = self.runner.upgrade()
             && let Err(line) = runner.require_sandbox(Kind::MicroWorld)
@@ -454,7 +458,7 @@ impl MicroWorlds {
             folder: None,
             topic_text: topic.text.clone(),
             why: None,
-            prompt: prompt.clone(),
+            prompt: prompt.clone().unwrap_or_default(),
         };
         let started = self.start(project, record, None, None);
         drop(guard);
@@ -485,8 +489,10 @@ impl MicroWorlds {
             let folder = runner.new_folder()?;
             fill(Path::new(project), &record.commit, &folder)?;
             if let Some(previous) = previous {
-                fs::copy(previous, folder.join(MICRO_WORLD_OUT).join("template.html"))
-                    .map_err(|e| e.to_string())?;
+                let dir = folder.parent().ok_or("Missing run directory")?;
+                let page = fs::read(previous).map_err(|e| e.to_string())?;
+                let to = folder.join(MICRO_WORLD_OUT).join("template.html");
+                crate::run_copy::write_checked(dir, &to, &String::from_utf8_lossy(&page))?;
             }
             let topic = Topic {
                 key: record.key.clone(),
@@ -500,7 +506,7 @@ impl MicroWorlds {
                     kind: Kind::MicroWorld,
                     project: project.into(),
                     folder: folder.clone(),
-                    prompt: run_prompt(&topic, failure),
+                    prompt: crate::runner::cleared(&run_prompt(&topic, failure))?,
                     limits: Limits::of(Kind::MicroWorld),
                     model: None,
                     units: None,
@@ -567,10 +573,10 @@ impl MicroWorlds {
                         && record.phase == Phase::Building
                     {
                         record.phase = Phase::Failed;
-                        record.why = Some(
+                        record.why = Some(runner.not_started(&id).unwrap_or_else(|| {
                             "The run is gone: it was dismissed, or plotkeeper stopped before its page was checked"
-                                .into(),
-                        );
+                                .into()
+                        }));
                         self.write(project, &record);
                         drop(guard);
                         self.tell(project);
@@ -627,7 +633,7 @@ impl MicroWorlds {
                 record.run = None;
                 self.write(project, &record);
             }
-            Some(Err(why)) if record.attempt < ATTEMPTS => {
+            Some(Err(why)) if record.attempt < ATTEMPTS && why != CheckFailed.to_string() => {
                 let previous = record
                     .folder
                     .as_ref()
@@ -673,7 +679,8 @@ impl MicroWorlds {
                 page,
                 stale,
                 line: record.why.clone(),
-                prompt: (record.phase == Phase::Failed).then(|| record.prompt.clone()),
+                prompt: (record.phase == Phase::Failed && !record.prompt.is_empty())
+                    .then(|| record.prompt.clone()),
                 cost: costs.spent(Kind::MicroWorld, project, &subject(&record)),
             };
             (record.key, view)
@@ -788,17 +795,21 @@ fn run_to_log(mut command: Command, log: &Path, limit: Duration) -> Result<(bool
 }
 
 /// The last `n` lines of `text`, each cut to 300 characters.
-fn last_lines(text: &str, n: usize) -> String {
+///
+/// The text is checked before the cut: a part of a secret would pass the check of the rewrite's prompt.
+fn last_lines(text: &str, n: usize) -> Result<String, String> {
+    let checked = crate::runner::cleared(text)?;
+    let text = checked.text();
     let lines: Vec<&str> = text
         .lines()
         .filter(|line| !line.trim().is_empty())
         .collect();
     let from = lines.len().saturating_sub(n);
-    lines[from..]
+    let last = lines[from..]
         .iter()
         .map(|line| line.chars().take(300).collect::<String>())
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect::<Vec<_>>();
+    Ok(last.join("\n"))
 }
 
 /// `path` as a `file:` URL: `--import` takes a URL or a module name, and on Windows reads `C:\…` as a URL of scheme `c:`.
@@ -852,7 +863,7 @@ pub fn host_check(
     match run_to_log(build, &logs.join("build.log"), BUILD_LIMIT) {
         Ok((true, _)) => {}
         Ok((false, printed)) => {
-            return Err(format!("build.py failed:\n{}", last_lines(&printed, 10)));
+            return Err(format!("build.py failed:\n{}", last_lines(&printed, 10)?));
         }
         Err(why) => return Err(format!("build.py did not run: {why}")),
     }
@@ -878,9 +889,9 @@ pub fn host_check(
                 .filter(|line| line.starts_with("FAIL "))
                 .collect();
             let said = if fails.is_empty() {
-                last_lines(&printed, 10)
+                last_lines(&printed, 10)?
             } else {
-                last_lines(&fails.join("\n"), 20)
+                last_lines(&fails.join("\n"), 20)?
             };
             Err(format!("verify.mjs failed:\n{said}"))
         }

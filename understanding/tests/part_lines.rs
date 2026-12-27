@@ -13,8 +13,9 @@ use std::{
 use studio_core::{Output, StoredSession, Studio};
 use studio_test_support::git;
 use studio_understanding::{
-    CardStore, CardWriter, Core, Effects, Fingerprints, PartGroup, PartLine, PartLinesRequest,
-    SummarySetup, TurnPaths, TurnWriting, fingerprint_changes, worktree_root,
+    CallError, CardStore, CardWriter, Core, Effects, Fingerprints, PartGroup, PartLine,
+    PartLinesRequest, SummarySetup, TurnPaths, TurnWriting, Written, fingerprint_changes,
+    worktree_root,
 };
 
 /// The groups of each part-lines call, as `(part, paths, turns)`, and the hunks it was given, by path.
@@ -31,7 +32,7 @@ impl CardWriter for Recorded {
         &self,
         _setup: &SummarySetup,
         request: &PartLinesRequest,
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         let groups = (request.groups.iter())
             .map(|g| (g.part.clone(), g.paths.clone(), g.turns.clone()))
             .collect();
@@ -47,7 +48,7 @@ impl CardWriter for Recorded {
         let lines: Vec<Value> = (request.groups.iter())
             .map(|g| json!({ "part": g.part, "line": format!("{} does it differently now", g.part) }))
             .collect();
-        Ok(json!({ "lines": lines }).to_string())
+        Ok(json!({ "lines": lines }).to_string().into())
     }
 }
 

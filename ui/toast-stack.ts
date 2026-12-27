@@ -1,7 +1,7 @@
 import { element, pressable, text } from "./elements.js";
 
 // The toasts, in the region's order: all but Clear in its top-right corner, and Clear at its bottom-left.
-const TOASTS = ["toast", "note-toast", "copy-toast", "whats-new-toast", "edit-toast", "pr-toast", "error-toast", "reply-toast", "settings-toast", "server-toast", "writer-toast", "deletion-toast", "clear-toast"] as const;
+const TOASTS = ["toast", "note-toast", "copy-toast", "whats-new-toast", "edit-toast", "pr-toast", "error-toast", "reply-toast", "settings-toast", "server-toast", "writer-toast", "deletion-toast", "saved-diffs-toast", "clear-toast"] as const;
 const said = new Map<string, string>();
 let returnTo: HTMLElement | null = null;
 

@@ -2082,6 +2082,24 @@ fn a_tip_that_moves_just_as_a_check_ends_is_checked() {
     }
 }
 
+/// `textconv` prints the text of a file that Git holds encrypted.
+#[test]
+fn a_checked_diff_runs_no_program_the_user_shows_files_with() {
+    let (_repo, main) = repo();
+    let dir = Path::new(&main);
+    commit_file(dir, ".gitattributes", "*.locked diff=locked\n");
+    commit_file(dir, "a.locked", "sealed\n");
+    for (setting, value) in [
+        ("diff.locked.textconv", "echo opened"),
+        ("diff.external", "echo opened"),
+    ] {
+        git(dir, &["config", setting, value]);
+        let changed = checked_git(dir, "HEAD", &["diff", "HEAD^", "HEAD"]).unwrap();
+        assert!(changed.contains("+sealed"), "{setting}: {changed}");
+        git(dir, &["config", "--unset", setting]);
+    }
+}
+
 #[test]
 fn a_failed_checks_words_name_what_happened_and_what_to_do() {
     let ((_whole, whole), (_shallow, shallow)) = (repo(), repo());

@@ -7,10 +7,12 @@
 //! the chapters' gists (#397) and the decisions; the flags of a chapter or of the brief as a whole are not items a retry
 //! can rewrite and are left as `check_brief` set them.
 
+use crate::outgoing::add_up;
 use crate::pr_brief::{
     Brief, BriefRecord, BriefWriter, CallKind, CallUsage, CheckContext, Decision, Facts, Step,
     check_brief, facts_block, prompt, put_plan_first, timed_write_facts,
 };
+use crate::{CallError, CheckFailed};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -299,7 +301,7 @@ pub(crate) fn check_claims(
     facts: &Facts,
     brief: &Brief,
     record: &mut BriefRecord,
-) -> Result<Vec<ClaimFlag>, String> {
+) -> Result<Vec<ClaimFlag>, CallError> {
     let reply = timed_write_facts(
         writer,
         model,
@@ -308,12 +310,13 @@ pub(crate) fn check_claims(
         &claim_prompt(brief),
     )?;
     record.calls.push(with_role(reply.usage, "claim check"));
-    read_claim_reply(&reply.text, brief)
+    add_up(&mut record.removed, &reply.removed);
+    Ok(read_claim_reply(&reply.text, brief)?)
 }
 
 /// Runs the claim check on `brief` (already code-checked), then the one retry, and fills the record's claim
 /// fields and calls. A call that fails or a reply that does not read is recorded and logged and leaves the
-/// brief as it was. `stage` hears each call as it starts.
+/// brief as it was; a failed secret check ends the write. `stage` hears each call as it starts.
 #[allow(
     clippy::too_many_arguments,
     reason = "no type groups these inputs, and one made only for this call would be a new abstraction (#555)"
@@ -327,17 +330,21 @@ pub fn claim_check_and_retry(
     record: &mut BriefRecord,
     log: &mut impl FnMut(String),
     stage: &mut impl FnMut(Stage),
-) {
+) -> Result<(), CheckFailed> {
     stage(Stage::Checking);
-    let claims = check_claims(writer, model, facts, brief, record).unwrap_or_else(|e| {
-        log(format!("claim check of #{}: {e}", record.pr));
-        record.claim_error = Some(e);
-        vec![]
-    });
+    let claims = match check_claims(writer, model, facts, brief, record) {
+        Ok(claims) => claims,
+        Err(CallError::NotSent(failed)) => return Err(failed),
+        Err(CallError::Failed(e)) => {
+            log(format!("claim check of #{}: {e}", record.pr));
+            record.claim_error = Some(e);
+            vec![]
+        }
+    };
     let none = BTreeSet::new();
     record.claim_flags_before = labelled(&claims, &none);
     add_claim_flags(brief, &claims, &none);
-    retry_flagged(writer, model, facts, ctx, brief, claims, record, log, stage);
+    retry_flagged(writer, model, facts, ctx, brief, claims, record, log, stage)
 }
 
 /// The one retry: rewrites the flagged items of `brief`, whose claim flags `claims` are on it already, and marks those still
@@ -356,9 +363,9 @@ pub(crate) fn retry_flagged(
     record: &mut BriefRecord,
     log: &mut impl FnMut(String),
     stage: &mut impl FnMut(Stage),
-) {
+) -> Result<(), CheckFailed> {
     let Some(request) = retry_prompt(facts, brief) else {
-        return;
+        return Ok(());
     };
     let flagged = items(brief)
         .into_iter()
@@ -373,8 +380,10 @@ pub(crate) fn retry_flagged(
         &facts_block(facts),
         &request,
     ) {
-        Err(e) => record.retry_error = Some(e),
+        Err(CallError::NotSent(failed)) => return Err(failed),
+        Err(CallError::Failed(e)) => record.retry_error = Some(e),
         Ok(reply) => {
+            add_up(&mut record.removed, &reply.removed);
             record.calls.push(with_role(reply.usage, "retry"));
             match apply_retry(brief, &reply.text) {
                 Ok(done) => rewritten = done,
@@ -409,4 +418,5 @@ pub(crate) fn retry_flagged(
     add_claim_flags(brief, &claims, &rewritten);
     record.claim_flags_after = labelled(&claims, &rewritten);
     mark_unconfirmed(brief);
+    Ok(())
 }

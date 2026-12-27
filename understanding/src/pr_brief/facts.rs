@@ -1,6 +1,7 @@
 //! The facts: what the writer reads and what the checks need, and the diff and map helpers that build them.
 
 use super::{CUT_NOTE_ROOM, TaggedTest, TouchedFile};
+use crate::Removed;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -192,6 +193,8 @@ pub struct Facts {
     pub guard: Option<Guard>,
     /// What the facts lack, as far as building them knows: the cut diff and the languages no extractor reads.
     pub partial_facts: PartialFacts,
+    /// What the texts they were built from lost to the secret check.
+    pub removed: Vec<Removed>,
 }
 
 pub(crate) struct FileDiff {

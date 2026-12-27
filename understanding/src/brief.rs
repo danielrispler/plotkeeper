@@ -199,7 +199,7 @@ pub fn write_design(
     }
     let reply = writer.design(&sources);
     let known: BTreeSet<&str> = known.iter().map(String::as_str).collect();
-    match reply.and_then(|r| design_lines(&r, &known).ok_or("the reply holds none".to_string())) {
+    match reply.and_then(|r| Ok(design_lines(&r.text, &known).ok_or("the reply holds none")?)) {
         Ok((lines, dropped)) => {
             if dropped > 0 {
                 log(format!("{dropped} design lines of {owner} dropped"));

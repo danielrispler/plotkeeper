@@ -397,7 +397,16 @@ pub fn law_tests_at(repo: &Path, at: &str) -> Vec<LawTest> {
     // No match is git's exit 1, as is a ref it does not know: neither tags anything.
     let Ok(found) = crate::map::git(
         repo,
-        &["grep", "-n", "-I", "-F", "--no-color", "@law:", at, "--"],
+        &[
+            "grep",
+            "-n",
+            "-I",
+            "-F",
+            "--no-recurse-submodules",
+            "@law:",
+            at,
+            "--",
+        ],
     ) else {
         return Vec::new();
     };

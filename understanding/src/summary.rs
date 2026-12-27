@@ -6,7 +6,11 @@ use crate::Mark;
 use crate::grounding::{
     HEADLINE_WORDS, agent_says, answers_text, bare, facts_text, grounded, material, quoted, words,
 };
-use crate::{CardStore, CardWriter, ClaudeWriter, MAX_CHANGE, Quiz, WriterRequest};
+use crate::outgoing::{Clearing, as_sent};
+use crate::{
+    CallError, CardStore, CardWriter, CheckFailed, ClaudeWriter, MAX_CHANGE, Quiz, Removed,
+    WriterRequest,
+};
 use serde::{Deserialize, Serialize};
 use std::{process::Command, sync::Mutex};
 
@@ -229,7 +233,8 @@ fn prompts(
     material: &str,
 ) -> Option<Vec<ReplyPrompt>> {
     let list = list.as_array()?;
-    let reply = bare(request.responses.last().map_or("", String::as_str));
+    let reply = request.responses.last().map_or("", String::as_str);
+    let reply = bare(&as_sent(reply));
     let (mut agent, mut suggested) = (0, 0);
     let prompts = list.iter().filter_map(|prompt| {
         let from = serde_json::from_value(prompt["from"].clone()).ok()?;
@@ -262,7 +267,7 @@ fn take(taken: &mut usize, most: usize) -> bool {
 /// The summary of `request`'s turn from `writer`, read with the session's last 3 summaries in
 /// `store`, which keeps it. The writer is asked once more when its reply gives none, or gives a
 /// Headline with an invented number or over 16 words; the second reply stands, or the first when
-/// the second gives no summary. Each problem is one line for `log`. The store is not locked while
+/// the second gives no summary. A failed secret check is not asked again. Each problem is one line for `log`. The store is not locked while
 /// the writer runs.
 pub fn write_summary(
     store: &Mutex<CardStore>,
@@ -279,19 +284,18 @@ pub fn write_summary(
     let texts: Vec<&str> = earlier.iter().map(|s| s.summary.as_str()).collect();
     let material = material(&request, &texts.join("\n"));
     let summary = || {
-        TurnSummary::from_reply(
-            &writer.summarize(setup, &request, &earlier)?,
-            &request,
-            &material,
-        )
+        let reply = writer.summarize(setup, &request, &earlier)?;
+        let (summary, problem) = TurnSummary::from_reply(&reply.text, &request, &material)?;
+        Ok((summary, problem, reply.removed))
     };
     let first = summary();
-    let retry = |first: &Result<(TurnSummary, Option<String>), String>| match first {
-        Err(_) => true,
-        Ok((_, problem)) => problem.is_some(),
+    let retry = |first: &Result<(TurnSummary, Option<String>, Vec<Removed>), CallError>| match first
+    {
+        Err(error) => !error.not_sent(),
+        Ok((_, problem, _)) => problem.is_some(),
     };
     match crate::once_more(first, retry, summary, Result::or) {
-        Ok((summary, problem)) => {
+        Ok((summary, problem, removed)) => {
             if let Some(problem) = problem {
                 log(format!("headline of {}: {problem}", request.id));
             }
@@ -300,7 +304,7 @@ pub fn write_summary(
             if store.forgot_since(&request.session_id, since) {
                 return None;
             }
-            let added = store.add_summary(request, summary.clone());
+            let added = store.add_summary(request, summary.clone(), removed);
             drop(store);
             if let Err(e) = added {
                 log(format!("save the summaries of {id}: {e}"));
@@ -321,8 +325,8 @@ impl ClaudeWriter {
         setup: &SummarySetup,
         request: &SummaryRequest,
         earlier: &[TurnSummary],
-    ) -> (Command, String) {
-        self.build(&self.summary_request(setup, request, earlier))
+    ) -> Result<(Command, String), CheckFailed> {
+        Ok(self.build(&self.summary_request(setup, request, earlier)?.clear()?))
     }
 
     /// The `claude -p` run for `request`'s turn summary, at `setup`'s model and effort with the
@@ -333,10 +337,11 @@ impl ClaudeWriter {
         setup: &SummarySetup,
         request: &SummaryRequest,
         earlier: &[TurnSummary],
-    ) -> WriterRequest {
+    ) -> Result<WriterRequest, CheckFailed> {
+        let mut clearing = Clearing::default();
         let responses: String = (request.responses.iter())
-            .map(|r| format!("<response>\n{r}\n</response>\n"))
-            .collect();
+            .map(|r| Ok(format!("<response>\n{}\n</response>\n", clearing.text(r)?)))
+            .collect::<Result<_, _>>()?;
         let responses =
             &responses[responses.ceil_char_boundary(responses.len().saturating_sub(MAX_CHANGE))..];
         let intentions: String = (request.intentions.iter())
@@ -349,7 +354,9 @@ impl ClaudeWriter {
                 .map(|s| format!("<summary>\n{}\n</summary>\n", s.summary))
                 .collect(),
         };
-        self.request_with(
+        let prompt = clearing.text(&request.prompt)?;
+        let facts = facts_text(&request.facts, &mut clearing)?;
+        let request = self.request_with(
             Some(setup),
             Some(SUMMARY),
             &format!(
@@ -359,11 +366,14 @@ impl ClaudeWriter {
                  What the hooks and git recorded of the turn:\n{facts}\n\
                  The session's latest turn summaries, oldest first:\n\
                  {earlier}",
-                request.prompt,
+                prompt,
                 settled = answers_text(&request.answers),
-                facts = facts_text(&request.facts)
             ),
-        )
+        );
+        Ok(WriterRequest {
+            removed: clearing.removed(),
+            ..request
+        })
     }
 }
 
@@ -391,13 +401,15 @@ pub fn write_agent_summary(
     let summary = writer
         .summarize_agent(setup, prompt, message)
         .and_then(|reply| {
+            let reply = reply.text;
             let value: serde_json::Value = crate::read_object(&reply).unwrap_or_default();
             match value["summary"].as_str().map(str::trim) {
                 Some(summary) if !summary.is_empty() => Ok(summary.to_string()),
                 _ => Err(format!(
                     "the reply holds none: {:?}",
                     reply.chars().take(300).collect::<String>()
-                )),
+                )
+                .into()),
             }
         });
     match summary {
@@ -427,8 +439,12 @@ impl ClaudeWriter {
         setup: &SummarySetup,
         prompt: &str,
         message: &str,
-    ) -> (Command, String) {
-        self.build(&self.agent_summary_request(setup, prompt, message))
+    ) -> Result<(Command, String), CheckFailed> {
+        Ok(self.build(
+            &self
+                .agent_summary_request(setup, prompt, message)?
+                .clear()?,
+        ))
     }
 
     /// The `claude -p` run for a subagent's summary, at `setup`'s model and effort with the studio's
@@ -438,19 +454,31 @@ impl ClaudeWriter {
         setup: &SummarySetup,
         prompt: &str,
         message: &str,
-    ) -> WriterRequest {
-        let cut = |text: &str| text[..text.floor_char_boundary(MAX_CHANGE)].to_string();
-        self.request_with(
+    ) -> Result<WriterRequest, CheckFailed> {
+        let mut clearing = Clearing::default();
+        let mut cut = |text: &str| cleared_start(text, &mut clearing);
+        let request = self.request_with(
             Some(setup),
             Some(AGENT_SUMMARY),
             &format!(
                 "The prompt it was spawned with:\n<prompt>\n{}\n</prompt>\n\n\
                  Its last message:\n<message>\n{}\n</message>",
-                cut(prompt),
-                cut(message)
+                cut(prompt)?,
+                cut(message)?
             ),
-        )
+        );
+        Ok(WriterRequest {
+            removed: clearing.removed(),
+            ..request
+        })
     }
+}
+
+/// The first `MAX_CHANGE` bytes of `text`, checked whole before the cut.
+fn cleared_start(text: &str, clearing: &mut Clearing) -> Result<String, CheckFailed> {
+    let mut text = clearing.text(text)?;
+    text.truncate(text.floor_char_boundary(MAX_CHANGE));
+    Ok(text)
 }
 
 /// The subagent summary writer's system prompt (danielrispler/Falinks#535), which replaces Claude Code's own.
@@ -512,6 +540,7 @@ pub fn write_name(
     let name = writer
         .name(setup, prompt, response, folder)
         .and_then(|reply| {
+            let reply = reply.text;
             let value: serde_json::Value = crate::read_object(&reply).unwrap_or_default();
             let name = value["name"].as_str().unwrap_or_default();
             let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -519,7 +548,8 @@ pub fn write_name(
                 Err(format!(
                     "the reply holds none: {:?}",
                     reply.chars().take(300).collect::<String>()
-                ))
+                )
+                .into())
             } else {
                 Ok(bounded_name(name))
             }
@@ -554,14 +584,16 @@ impl ClaudeWriter {
         prompt: &str,
         response: Option<&str>,
         folder: &str,
-    ) -> WriterRequest {
-        let cut = |text: &str| text[..text.floor_char_boundary(MAX_CHANGE)].to_string();
-        let response = response.map_or(String::new(), |r| {
-            format!(
+    ) -> Result<WriterRequest, CheckFailed> {
+        let mut clearing = Clearing::default();
+        let prompt = cleared_start(prompt, &mut clearing)?;
+        let response = match response {
+            Some(response) => format!(
                 "\n\nThe agent's final response to it:\n<response>\n{}\n</response>",
-                cut(r)
-            )
-        });
+                cleared_start(response, &mut clearing)?
+            ),
+            None => String::new(),
+        };
         // `claude -p` names its own working directory to the model even with `--system-prompt`, so "here" needs the
         // session's folder beside it (#408).
         let folder = if folder.is_empty() {
@@ -569,14 +601,17 @@ impl ClaudeWriter {
         } else {
             format!("The session's folder: {folder}\n\n")
         };
-        self.request_with(
+        let request = self.request_with(
             Some(setup),
             Some(NAME),
             &format!(
-                "{folder}The developer's first prompt:\n<prompt>\n{}\n</prompt>{response}",
-                cut(prompt)
+                "{folder}The developer's first prompt:\n<prompt>\n{prompt}\n</prompt>{response}"
             ),
-        )
+        );
+        Ok(WriterRequest {
+            removed: clearing.removed(),
+            ..request
+        })
     }
 }
 

@@ -4,9 +4,10 @@
 
 use crate::Mark;
 use crate::grounding::{bare, quoted};
+use crate::outgoing::{Clearing, as_sent};
 use crate::{
-    CardStore, CardWriter, ClaudeWriter, MAX_CHANGE, SummarySetup, WriterRequest,
-    explanation_language,
+    CallError, CardStore, CardWriter, CheckFailed, ClaudeWriter, MAX_CHANGE, SummarySetup,
+    WriterRequest, Written, explanation_language,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -620,7 +621,8 @@ pub fn write_round(
     let read = if request.reply.is_empty() {
         Ok(Vec::new())
     } else {
-        (writer.round(setup, request)).and_then(|reply| questions(&reply, &request.reply))
+        (writer.round(setup, request))
+            .and_then(|reply| Ok(questions(&reply.text, &as_sent(&request.reply))?))
     };
     let mut store = store.lock().unwrap();
     if store.forgot_since(&request.session_id, since) {
@@ -657,6 +659,7 @@ pub fn write_round(
         }
         Err(reason) => {
             log(format!("no round on {}: {reason}", request.id));
+            let reason = reason.to_string();
             RoundStatus::Failed { reason }
         }
     };
@@ -768,22 +771,33 @@ fn recommended_option(recommendation: &str, options: &[RoundOption]) -> Option<u
 
 impl ClaudeWriter {
     /// `round_request` as the process path runs it with the program that writes now.
-    pub fn round_command(&self, setup: &SummarySetup, request: &RoundRequest) -> (Command, String) {
-        self.build(&self.round_request(setup, request))
+    pub fn round_command(
+        &self,
+        setup: &SummarySetup,
+        request: &RoundRequest,
+    ) -> Result<(Command, String), CheckFailed> {
+        Ok(self.build(&self.round_request(setup, request)?.clear()?))
     }
 
     /// The writer's call for `request`'s round, at `setup`'s model and effort with the studio's own system prompt, on
     /// the turn's reply cut at `MAX_CHANGE`, its reply held to `ROUND_SCHEMA` by a writer that takes one.
-    pub fn round_request(&self, setup: &SummarySetup, request: &RoundRequest) -> WriterRequest {
-        let reply = &request.reply[..request.reply.floor_char_boundary(MAX_CHANGE)];
-        WriterRequest {
+    pub fn round_request(
+        &self,
+        setup: &SummarySetup,
+        request: &RoundRequest,
+    ) -> Result<WriterRequest, CheckFailed> {
+        let mut clearing = Clearing::default();
+        let reply = clearing.text(&request.reply)?;
+        let reply = &reply[..reply.floor_char_boundary(MAX_CHANGE)];
+        Ok(WriterRequest {
             schema: serde_json::from_str(ROUND_SCHEMA).ok(),
+            removed: clearing.removed(),
             ..self.request_with(
                 Some(setup),
                 Some(ROUND),
                 &format!("The message:\n\n{reply}"),
             )
-        }
+        })
     }
 
     /// What the writer that writes now answered `request`'s round, or one line for the log when the call failed: the
@@ -792,11 +806,13 @@ impl ClaudeWriter {
         &self,
         setup: &SummarySetup,
         request: &RoundRequest,
-    ) -> Result<String, String> {
-        let reply = self
-            .complete(&self.round_request(setup, request))
-            .map_err(|e| e.to_string())?;
-        Ok(reply.json.map_or(reply.text, |json| json.to_string()))
+    ) -> Result<Written, CallError> {
+        let request = self.round_request(setup, request);
+        let reply = self.complete_checked(request.and_then(|request| request.clear()))?;
+        Ok(Written {
+            text: reply.json.map_or(reply.text, |json| json.to_string()),
+            removed: reply.removed,
+        })
     }
 }
 

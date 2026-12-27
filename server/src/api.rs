@@ -569,6 +569,18 @@ pub fn call(app: &Arc<App>, page: &dyn Page, name: &str, args: Value) -> Result<
         "remove_project" => res(app
             .projects
             .remove(&arg::<String>(a, "path")?, studio_understanding::millis())),
+        "saved_diffs" => res(crate::saved_diffs::saved_diffs(
+            app,
+            &arg::<String>(a, "project")?,
+        )),
+        "delete_saved_diffs" => res(crate::saved_diffs::delete_saved_diffs(
+            app,
+            &arg::<String>(a, "project")?,
+        )),
+        "keep_saved_diffs" => res(crate::saved_diffs::keep_saved_diffs(
+            app,
+            &arg::<String>(a, "project")?,
+        )),
         "settings_files" => out(crate::settings::settings_files()),
         "set_explanations" => res(crate::settings::save_explanations(
             arg(a, "expected")?,

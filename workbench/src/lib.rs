@@ -258,7 +258,7 @@ const FETCH_LIMIT: Duration = Duration::from_secs(120);
 
 /// Runs `git` in `dir` within `limit` and returns its output, or what went wrong: for a failed git, its own message.
 fn git(dir: &Path, args: &[&str], limit: Duration) -> Result<String, String> {
-    let output = run::run_until(run::git(dir).args(args), limit).map_err(|e| match e {
+    let output = run::run_until(&mut run::git_args(dir, args), limit).map_err(|e| match e {
         run::RunError::Failed(_) => e.to_string(),
         e => format!("git {}: {e}", args[0]),
     })?;

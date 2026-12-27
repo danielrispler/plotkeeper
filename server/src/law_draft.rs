@@ -7,7 +7,7 @@ use crate::{
     map_review,
     records::{Notice, fnv1a, project_folder},
     run_cost::Figure,
-    runner::{End, Ended, Kind, Limits, Request, Runner},
+    runner::{self, End, Ended, Kind, Limits, Request, Runner},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -508,10 +508,10 @@ impl LawDrafts {
                         request: request(
                             &draft.project,
                             folder,
-                            String::new(),
+                            "",
                             subject,
                             u32::try_from(parts.len()).ok(),
-                        ),
+                        )?,
                     });
                     (id.clone(), Some(id), State::Running)
                 }
@@ -570,7 +570,7 @@ impl LawDrafts {
             .and_then(|()| {
                 if let Some(parts) = writer_parts {
                     let map = parse(source)?;
-                    request.prompt = if map_draft::attach_facts(
+                    let prompt = if map_draft::attach_facts(
                         Path::new(main),
                         commit,
                         &request.folder,
@@ -581,6 +581,7 @@ impl LawDrafts {
                     } else {
                         law_answer::reading_prompt(&map, &parts)
                     };
+                    request.prompt = runner::cleared(&prompt)?;
                 }
                 Ok(())
             })
@@ -653,7 +654,10 @@ impl LawDrafts {
                     .map(|asked| review = asked),
                 None => reviewed(&mut draft, at, &out.result),
             },
-            None if end.end == End::Cancelled => Err(format!("The {role} was cancelled")),
+            None if end.end == End::Cancelled => Err(self
+                .runner
+                .not_started(&end.id)
+                .unwrap_or_else(|| format!("The {role} was cancelled"))),
             None => Err(format!(
                 "The {role} ended and its result is unavailable ({:?})",
                 end.end
@@ -774,7 +778,7 @@ impl LawDrafts {
         }
         let batch = fill.batch.clone().unwrap_or_else(|| fill.view.id.clone());
         fill.run = Some(map_draft::run_id(&reviewer).ok_or("The reviewer has no run id")?);
-        let req = request(&draft.project, reviewer, prompt, &batch, None);
+        let req = request(&draft.project, reviewer, &prompt, &batch, None)?;
         Ok(Some((
             LawRun {
                 request: req,
@@ -1332,7 +1336,7 @@ fn reviewed(draft: &mut Draft, at: usize, answer: &str) -> Result<(), String> {
             kind: Default::default(),
         })
         .collect();
-    let verdicts = map_review::read_answer(answer, &items);
+    let verdicts = map_review::read_answer(answer, &items)?;
     if verdicts.is_empty() {
         return Err("The reviewer gave no readable verdict for any drafted law".into());
     }
@@ -1431,21 +1435,21 @@ fn exists(map: &Value, key: &str, id: &str) -> bool {
 fn request(
     main: &str,
     folder: PathBuf,
-    prompt: String,
+    prompt: &str,
     subject: &str,
     units: Option<u32>,
-) -> Request {
-    Request {
+) -> Result<Request, String> {
+    Ok(Request {
         kind: Kind::LawDraft,
         project: main.into(),
         folder,
-        prompt,
+        prompt: runner::cleared(prompt)?,
         limits: Limits::of(Kind::LawDraft),
         model: Kind::LawDraft.default_model().map(str::to_owned),
         units,
         update: false,
         subject: Some(subject.into()),
-    }
+    })
 }
 fn position(draft: &Draft, id: &str) -> Result<usize, String> {
     if draft

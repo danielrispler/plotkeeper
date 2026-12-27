@@ -5,7 +5,8 @@
 //! page can tell a line a later turn made stale.
 
 use crate::Mark;
-use crate::{CardStore, CardWriter, SummarySetup};
+use crate::outgoing::Clearing;
+use crate::{CardStore, CardWriter, CheckFailed, SummarySetup};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt::Write as _, sync::Mutex};
 use studio_core::Studio;
@@ -78,21 +79,33 @@ impl crate::ClaudeWriter {
         &self,
         setup: &crate::SummarySetup,
         request: &PartLinesRequest,
-    ) -> crate::WriterRequest {
-        self.request_with(Some(setup), Some(PART_LINES), &part_lines_input(request))
+    ) -> Result<crate::WriterRequest, CheckFailed> {
+        let mut clearing = Clearing::default();
+        let input = part_lines_input(request, &mut clearing)?;
+        Ok(crate::WriterRequest {
+            removed: clearing.removed(),
+            ..self.request_with(Some(setup), Some(PART_LINES), &input)
+        })
     }
 }
 
-/// The writer's input: each part with its turns and its hunks, oldest first, each part's hunks cut to its share of `MAX_CHANGE`.
-pub fn part_lines_input(request: &PartLinesRequest) -> String {
+/// The writer's input: each part with its turns and its hunks, oldest first, each checked whole, then each part's hunks cut to
+/// its share of `MAX_CHANGE`.
+fn part_lines_input(
+    request: &PartLinesRequest,
+    clearing: &mut Clearing,
+) -> Result<String, CheckFailed> {
     let share = crate::MAX_CHANGE / request.groups.len().max(1);
     let mut input = String::new();
     for group in &request.groups {
         let turns: Vec<String> = group.turns.iter().map(|t| (t + 1).to_string()).collect();
         let hunks: String = (request.hunks.iter())
             .filter(|h| group.turns.contains(&h.turn) && group.paths.contains(&h.path))
-            .map(|h| format!("--- turn {}: {}\n{}\n", h.turn + 1, h.path, h.hunk))
-            .collect();
+            .map(|h| {
+                let hunk = clearing.diff(&h.hunk)?;
+                Ok(format!("--- turn {}: {}\n{hunk}\n", h.turn + 1, h.path))
+            })
+            .collect::<Result<_, _>>()?;
         let hunks = &hunks[..hunks.floor_char_boundary(share)];
         // Writing to a `String` cannot fail.
         writeln!(
@@ -103,7 +116,7 @@ pub fn part_lines_input(request: &PartLinesRequest) -> String {
         )
         .ok();
     }
-    input
+    Ok(input)
 }
 
 /// The lines of `reply`, one per part of `request` that it gives a line that is not empty, each with the last turn that changed the
@@ -157,7 +170,7 @@ pub fn write_part_lines(
 ) -> Option<Vec<PartLine>> {
     let lines = writer
         .part_lines(setup, request)
-        .and_then(|reply| lines_in(&reply, request));
+        .and_then(|reply| Ok(lines_in(&reply.text, request)?));
     match lines {
         Ok(lines) => {
             let mut store = store.lock().unwrap();

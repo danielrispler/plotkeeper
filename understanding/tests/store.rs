@@ -236,6 +236,7 @@ fn a_summary_file_can_still_be_read_by_the_previous_builds_facts() {
         from: None,
         added: Some(1),
         removed: Some(1),
+        not_kept: false,
         agent: None,
     };
     let request = studio_core::SummaryRequest {
@@ -252,7 +253,7 @@ fn a_summary_file_can_still_be_read_by_the_previous_builds_facts() {
     };
     let summary: studio_understanding::TurnSummary =
         serde_json::from_value(serde_json::json!({ "summary": "Froze the gate." })).unwrap();
-    store.add_summary(request, summary).unwrap();
+    store.add_summary(request, summary, Vec::new()).unwrap();
     let text = std::fs::read_to_string(data.path().join("summaries.json")).unwrap();
     let saved: serde_json::Value = serde_json::from_str(&text).unwrap();
     let facts = saved
@@ -322,7 +323,7 @@ fn a_summary_stored_before_the_checks_grew_fields_still_opens() {
     };
     let summary: studio_understanding::TurnSummary =
         serde_json::from_value(serde_json::json!({ "summary": "Did a thing." })).unwrap();
-    store.add_summary(request, summary).unwrap();
+    store.add_summary(request, summary, Vec::new()).unwrap();
     // What the build before the checks module wrote: no statement, times, worktree or foreign.
     let path = data.path().join("summaries.json");
     let mut stored: serde_json::Value =
@@ -968,7 +969,9 @@ fn fill(data: &std::path::Path, sessions: &[Family]) {
             ..Default::default()
         };
         let summary = serde_json::from_str(r#"{ "summary": "Done." }"#).unwrap();
-        store.add_summary_at(request, summary, 1_000).unwrap();
+        store
+            .add_summary_at(request, summary, Vec::new(), 1_000)
+            .unwrap();
         let round = serde_json::json!({ "session_id": session, "turn": turn, "status": "open", "added_at": 1_000 });
         store
             .put_round(serde_json::from_value(round).unwrap())

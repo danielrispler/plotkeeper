@@ -4,9 +4,10 @@
 use serde_json::json;
 use std::cell::RefCell;
 use std::fmt::Write as _;
+use studio_understanding::CallError;
 use studio_understanding::part_catch_up::*;
 use studio_understanding::pr_brief::{
-    BUDGET, Brief, BriefReply, BriefWriter, CallKind, CallUsage, TaggedTest,
+    BUDGET, Brief, BriefReply, BriefWriter, CallKind, TaggedTest,
 };
 use studio_understanding::pr_brief_check::Stage;
 
@@ -34,7 +35,7 @@ fn file_diff(path: &str, lines: usize) -> String {
     d
 }
 
-fn source() -> CatchUpSource {
+pub(crate) fn source() -> CatchUpSource {
     CatchUpSource {
         part: "alpha".into(),
         fog: vec!["c1".into(), "c2".into()],
@@ -409,7 +410,7 @@ fn step(k: &str, h: &str, quote: &str) -> serde_json::Value {
 }
 
 /// A catch-up reply as the writer gives it (hand-made in the brief's reply format; no live writer runs in tests).
-fn reply() -> serde_json::Value {
+pub(crate) fn reply() -> serde_json::Value {
     json!({
         "title": "Alpha now keeps order",
         "chapters": [ { "behaviour": "story", "parts": ["alpha"], "title": "Alpha keeps order", "gist": "Alpha now keeps the order it was given.", "steps": [
@@ -485,11 +486,11 @@ impl Canned {
 }
 
 impl BriefWriter for Canned {
-    fn write(&self, _model: &str, prompt: &str) -> Result<BriefReply, String> {
+    fn write(&self, _model: &str, prompt: &str) -> Result<BriefReply, CallError> {
         self.prompts.borrow_mut().push(prompt.into());
         Ok(BriefReply {
             text: self.replies.borrow_mut().remove(0),
-            usage: CallUsage::default(),
+            ..BriefReply::default()
         })
     }
 }
@@ -498,7 +499,7 @@ fn write(
     writer: &impl BriefWriter,
     source: &CatchUpSource,
 ) -> (
-    Result<StoredCatchUp, String>,
+    Result<StoredCatchUp, CallError>,
     Vec<Draft>,
     CatchUpStore,
     tempfile::TempDir,
@@ -640,7 +641,12 @@ fn a_claim_check_that_gives_nothing_is_asked_once_more_and_then_the_write_fails(
     let no = "no verdicts".to_string();
     let writer = Canned::new(vec![reply().to_string(), no.clone(), no]);
     let (stored, drafts, store, _data) = write(&writer, &source());
-    assert!(stored.unwrap_err().contains("the claim check gave nothing"));
+    assert!(
+        stored
+            .unwrap_err()
+            .to_string()
+            .contains("the claim check gave nothing")
+    );
     assert_eq!(steps(&drafts.last().unwrap().catch_up).len(), 5);
     assert_eq!(store.get("alpha"), None, "nothing unchecked is kept");
 }
@@ -649,7 +655,7 @@ fn a_claim_check_that_gives_nothing_is_asked_once_more_and_then_the_write_fails(
 struct Slow(Canned);
 
 impl BriefWriter for Slow {
-    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError> {
         self.0.write(model, prompt)
     }
     fn write_heard(
@@ -658,7 +664,7 @@ impl BriefWriter for Slow {
         facts: &str,
         prompt: &str,
         heard: &mut dyn FnMut(&str),
-    ) -> Result<BriefReply, String> {
+    ) -> Result<BriefReply, CallError> {
         let reply = self.write_with_facts(model, CallKind::Write, facts, prompt)?;
         for (i, _) in reply.text.char_indices().step_by(7) {
             heard(&reply.text[..i]);
@@ -707,7 +713,7 @@ fn each_step_can_be_read_as_soon_as_it_is_written_and_never_changes_while_the_re
 struct Over(Canned, String);
 
 impl BriefWriter for Over {
-    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError> {
         self.0.write(model, prompt)
     }
     fn write_heard(
@@ -716,7 +722,7 @@ impl BriefWriter for Over {
         facts: &str,
         prompt: &str,
         heard: &mut dyn FnMut(&str),
-    ) -> Result<BriefReply, String> {
+    ) -> Result<BriefReply, CallError> {
         heard(&self.1);
         self.write_with_facts(model, CallKind::Write, facts, prompt)
     }
@@ -728,7 +734,7 @@ fn a_writer_that_starts_over_with_fewer_steps_than_were_read_fails_the_write() {
     (short["chapters"][0]["steps"].as_array_mut().unwrap()).pop();
     let writer = Over(Canned::new(vec![short.to_string()]), reply().to_string());
     let (stored, drafts, store, _data) = write(&writer, &source());
-    assert!(stored.unwrap_err().contains("started over"));
+    assert!(stored.unwrap_err().to_string().contains("started over"));
     assert_eq!(steps(&drafts.last().unwrap().catch_up).len(), 5);
     assert_eq!(store.get("alpha"), None);
 }
@@ -741,7 +747,7 @@ struct Fenced {
 }
 
 impl BriefWriter for Fenced {
-    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, String> {
+    fn write(&self, model: &str, prompt: &str) -> Result<BriefReply, CallError> {
         self.write_with_facts(model, CallKind::Write, "", prompt)
     }
     fn write_with_facts(
@@ -750,12 +756,12 @@ impl BriefWriter for Fenced {
         kind: CallKind,
         facts: &str,
         prompt: &str,
-    ) -> Result<BriefReply, String> {
+    ) -> Result<BriefReply, CallError> {
         self.calls.borrow_mut().push((facts.into(), prompt.into()));
         self.kinds.borrow_mut().push(kind);
         Ok(BriefReply {
             text: self.replies.borrow_mut().remove(0),
-            usage: CallUsage::default(),
+            ..BriefReply::default()
         })
     }
 }

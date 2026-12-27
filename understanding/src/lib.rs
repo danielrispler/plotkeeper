@@ -2,6 +2,7 @@
 //! module 4), which also writes the briefs (danielrispler/Falinks#369, decision 16), the worktree fingerprint (module 5),
 //! the card store with its briefs and its weekly rates (module 6), and the drift in Claude Code
 //! (danielrispler/Falinks#369, decisions 7, 9 and 23).
+use outgoing::counted;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::{
@@ -24,6 +25,7 @@ mod fingerprint;
 mod grounding;
 pub mod http_writer;
 mod logic_file;
+mod outgoing;
 pub mod part_catch_up;
 mod part_lines;
 pub mod pr_brief;
@@ -42,8 +44,9 @@ pub use brief::{
 };
 pub use drift::{AGY_FIXTURE_VERSION, AgyVersions, Drift, Versions, drift, dropped_events};
 pub use fingerprint::{Fingerprints, fingerprint_changes, live_roots, worktree_root};
+pub use outgoing::{CheckFailed, Cleared, Clearing, Fault, Removed, add_up, fail_check_on};
 pub use part_lines::{
-    PartGroup, PartLine, PartLinesRequest, TurnHunk, TurnPaths, part_lines_input, write_part_lines,
+    PartGroup, PartLine, PartLinesRequest, TurnHunk, TurnPaths, write_part_lines,
 };
 pub use risk::{RISK_TIMEOUT, Risk, RiskLevel, RiskNote, RiskNotes, RiskRequest, RiskView, judge};
 pub use rounds::{
@@ -61,14 +64,15 @@ pub use summary::{
     write_name, write_summary,
 };
 pub use turn_trees::{
-    Hunk, MAX_TURN_FILES, SavedDiffs, TurnRef, TurnRefs, add_hunks, anchor, anchors_made,
-    diff_turn, found_files, hunk, hunk_view, is_there, numstat, parse_numstat, turn_diffs,
-    turn_facts, turn_hunk, turn_refs,
+    Hunk, MAX_TURN_FILES, SavedDiffs, TurnRef, TurnRefs, add_hunks, anchor, anchor_turn,
+    anchors_made, diff_turn, found_files, hunk, hunk_view, is_there, numstat, parse_numstat,
+    shared_git_folder, turn_diffs, turn_facts, turn_hunk, turn_refs,
 };
 pub use turn_writing::{Core, Effects, TurnWriting, Writer};
 pub use writer::{
-    AGY_LOGIN_WAIT, FailureKind, FoundWriter, Usage, WriterError, WriterKind, WriterReply,
-    WriterRequest, build_command, found_writers, login_or_quota, read_reply,
+    AGY_LOGIN_WAIT, CallError, ClearedRequest, FailureKind, FoundWriter, Usage, WriterError,
+    WriterKind, WriterReply, WriterRequest, Written, build_command, found_writers, login_or_quota,
+    read_reply,
 };
 
 /// Lines `from` to `to`, counted from 1 and both included, of a file in a card's end tree, as a card stored before
@@ -137,7 +141,7 @@ pub trait CardWriter {
     /// The writer's reply with the Goal of a session, or of a worker, from `prompts`, Daniel's or its
     /// spawn's, oldest first (danielrispler/plotkeeper#122), or one line for the log when it gave none.
     /// A writer that writes no goals says so.
-    fn goal(&self, _prompts: &[&str]) -> Result<String, String> {
+    fn goal(&self, _prompts: &[&str]) -> Result<Written, CallError> {
         Err("this writer writes no goals".into())
     }
 
@@ -163,14 +167,19 @@ pub trait CardWriter {
     /// The writer's reply with "Design so far" of a session from `sources`, each a turn's or a card's
     /// id and a line of it, oldest first (danielrispler/plotkeeper#123), or one line for the log when it gave none.
     /// A writer that writes no design says so.
-    fn design(&self, _sources: &[(String, String)]) -> Result<String, String> {
+    fn design(&self, _sources: &[(String, String)]) -> Result<Written, CallError> {
         Err("this writer writes no design".into())
     }
 
     /// The writer's reply to Daniel's side `question` on `item`, a response, card or intention, read
     /// with `intentions`, those of the item's turn, oldest first (danielrispler/Falinks#461, decision 20), or one line
     /// when it gave none. A writer that answers no questions says so.
-    fn ask(&self, _item: &str, _intentions: &[String], _question: &str) -> Result<String, String> {
+    fn ask(
+        &self,
+        _item: &str,
+        _intentions: &[String],
+        _question: &str,
+    ) -> Result<Written, CallError> {
         Err("this writer answers no questions".into())
     }
 
@@ -182,7 +191,7 @@ pub trait CardWriter {
         _setup: &SummarySetup,
         _request: &SummaryRequest,
         _earlier: &[TurnSummary],
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         Err("this writer writes no summaries".into())
     }
 
@@ -194,13 +203,13 @@ pub trait CardWriter {
         _setup: &SummarySetup,
         _prompt: &str,
         _message: &str,
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         Err("this writer writes no summaries".into())
     }
 
     /// The writer's reply with the round of `request`'s turn, the questions its reply asks Daniel, at `setup`'s model
     /// and effort (spec #967, "Extraction"), or one line when it gave none. A writer that writes no summaries says so.
-    fn round(&self, _setup: &SummarySetup, _request: &RoundRequest) -> Result<String, String> {
+    fn round(&self, _setup: &SummarySetup, _request: &RoundRequest) -> Result<Written, CallError> {
         Err("this writer writes no summaries".into())
     }
 
@@ -210,7 +219,7 @@ pub trait CardWriter {
         &self,
         _setup: &SummarySetup,
         _request: &PartLinesRequest,
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         Err("this writer writes no summaries".into())
     }
 
@@ -220,14 +229,14 @@ pub trait CardWriter {
         &self,
         _setup: &SummarySetup,
         _request: &RuledOutRequest,
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         Err("this writer writes no summaries".into())
     }
 
     /// The writer's risk note on a blocked `command` that was asked to run in `folder`
     /// (danielrispler/plotkeeper#298), or one line for the log when it gave none. A writer that
     /// writes no risk notes says so.
-    fn risk(&self, _command: &str, _folder: &str) -> Result<Risk, String> {
+    fn risk(&self, _command: &str, _folder: &str) -> Result<Risk, CallError> {
         Err("this writer writes no risk notes".into())
     }
 
@@ -240,7 +249,7 @@ pub trait CardWriter {
         _prompt: &str,
         _response: Option<&str>,
         _folder: &str,
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         Err("this writer writes no summaries".into())
     }
 }
@@ -274,7 +283,7 @@ pub fn write_goal(
     if prompts.is_empty() || written == Some(prompts.len() as u32) {
         return false;
     }
-    let reply = writer.goal(&prompts).and_then(|reply| goal_in(&reply));
+    let reply = (writer.goal(&prompts)).and_then(|reply| Ok(goal_in(&reply.text)?));
     match reply {
         Ok(goal) => {
             let mut store = store.lock().unwrap();
@@ -306,11 +315,14 @@ pub fn ask_about(
     transcript: &Transcript,
     item: &str,
     question: &str,
-) -> Result<String, String> {
-    let reply = writer.ask(item, &transcript.intentions(), question)?;
-    let value: serde_json::Value = read_object(&reply).unwrap_or_default();
+) -> Result<Written, CallError> {
+    let Written { text, removed } = writer.ask(item, &transcript.intentions(), question)?;
+    let value: serde_json::Value = read_object(&text).unwrap_or_default();
     match value["answer"].as_str().map(str::trim) {
-        Some(answer) if !answer.is_empty() => Ok(answer.into()),
+        Some(answer) if !answer.is_empty() => Ok(Written {
+            text: answer.into(),
+            removed,
+        }),
         _ => Err("the writer's reply holds no answer".into()),
     }
 }
@@ -332,6 +344,9 @@ pub fn ask_item(what: &str, facts: &studio_core::AskFacts, hunk: Option<&str>) -
 pub struct WhyNot {
     pub facts: studio_core::AskFacts,
     pub reasons: Option<String>,
+    /// What the question lost to the secret check.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<Removed>,
 }
 
 /// "Why didn't it touch `name`?" on its recorded `facts`: the writer is asked for possible reasons only when something was
@@ -341,11 +356,12 @@ pub fn why_not(
     transcript: &Transcript,
     name: &str,
     facts: studio_core::AskFacts,
-) -> Result<WhyNot, String> {
+) -> Result<WhyNot, CallError> {
     if facts.sections.is_empty() {
         return Ok(WhyNot {
             facts,
             reasons: None,
+            removed: Vec::new(),
         });
     }
     let item = ask_item(&format!("`{name}`"), &facts, None);
@@ -355,7 +371,8 @@ pub fn why_not(
     let reasons = ask_about(writer, transcript, &item, &question)?;
     Ok(WhyNot {
         facts,
-        reasons: Some(reasons),
+        reasons: Some(reasons.text),
+        removed: reasons.removed,
     })
 }
 
@@ -402,24 +419,24 @@ fn goal_in(reply: &str) -> Result<String, String> {
 pub struct FakeWriter;
 
 impl CardWriter for FakeWriter {
-    fn goal(&self, prompts: &[&str]) -> Result<String, String> {
+    fn goal(&self, prompts: &[&str]) -> Result<Written, CallError> {
         let goal = format!(
             "A sample goal from the fake writer, which read {} prompts.",
             prompts.len()
         );
-        Ok(serde_json::json!({ "goal": goal }).to_string())
+        Ok(serde_json::json!({ "goal": goal }).to_string().into())
     }
 
-    fn design(&self, sources: &[(String, String)]) -> Result<String, String> {
+    fn design(&self, sources: &[(String, String)]) -> Result<Written, CallError> {
         let design: Vec<_> = sources
             .iter()
             .take(1)
             .map(|(id, _)| serde_json::json!({"text": "A sample decision from the fake writer, because it reads nothing.", "cite": id}))
             .collect();
-        Ok(serde_json::json!({ "design": design }).to_string())
+        Ok(serde_json::json!({ "design": design }).to_string().into())
     }
 
-    fn ask(&self, _: &str, intentions: &[String], question: &str) -> Result<String, String> {
+    fn ask(&self, _: &str, intentions: &[String], question: &str) -> Result<Written, CallError> {
         // `PLOTKEEPER_FAKE_ASK=fail` makes it fail, so the error and its retry can be seen.
         if std::env::var("PLOTKEEPER_FAKE_ASK").as_deref() == Ok("fail") {
             return Ok("Shall I read the file?".into());
@@ -428,7 +445,7 @@ impl CardWriter for FakeWriter {
             "A sample answer from the fake writer, which does not read the session, to `{question}`. It was given {} intentions of the turn.",
             intentions.len()
         );
-        Ok(serde_json::json!({ "answer": answer }).to_string())
+        Ok(serde_json::json!({ "answer": answer }).to_string().into())
     }
 
     fn summarize(
@@ -436,7 +453,7 @@ impl CardWriter for FakeWriter {
         _: &SummarySetup,
         request: &SummaryRequest,
         earlier: &[TurnSummary],
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         let option = |text: &str, why: &str, right: bool| serde_json::json!({ "text": text, "why": why, "right": right });
         let headline = "A sample headline from the fake writer, which does not read the turn.";
         let line = format!(
@@ -457,10 +474,11 @@ impl CardWriter for FakeWriter {
                 "key": 0,
             },
         })
-        .to_string())
+        .to_string()
+        .into())
     }
 
-    fn round(&self, _: &SummarySetup, request: &RoundRequest) -> Result<String, String> {
+    fn round(&self, _: &SummarySetup, request: &RoundRequest) -> Result<Written, CallError> {
         // Each line that ends in a question mark, as a question with no options.
         let lines = request
             .reply
@@ -470,34 +488,53 @@ impl CardWriter for FakeWriter {
         let questions: Vec<_> = lines
             .map(|question| serde_json::json!({"ask": question, "label": null, "options": [], "recommendation": null}))
             .collect();
-        Ok(serde_json::json!({ "questions": questions }).to_string())
+        Ok(serde_json::json!({ "questions": questions })
+            .to_string()
+            .into())
     }
 
-    fn part_lines(&self, _: &SummarySetup, request: &PartLinesRequest) -> Result<String, String> {
+    fn part_lines(
+        &self,
+        _: &SummarySetup,
+        request: &PartLinesRequest,
+    ) -> Result<Written, CallError> {
         let line = "A sample behaviour line from the fake writer, which does not read the change.";
         let lines: Vec<_> = (request.groups.iter())
             .map(|group| serde_json::json!({ "part": group.part, "line": line }))
             .collect();
-        Ok(serde_json::json!({ "lines": lines }).to_string())
+        Ok(serde_json::json!({ "lines": lines }).to_string().into())
     }
 
-    fn ruled_out(&self, _: &SummarySetup, _: &RuledOutRequest) -> Result<String, String> {
-        Ok(serde_json::json!({ "items": [] }).to_string())
+    fn ruled_out(&self, _: &SummarySetup, _: &RuledOutRequest) -> Result<Written, CallError> {
+        Ok(serde_json::json!({ "items": [] }).to_string().into())
     }
 
-    fn summarize_agent(&self, _: &SummarySetup, prompt: &str, _: &str) -> Result<String, String> {
+    fn summarize_agent(
+        &self,
+        _: &SummarySetup,
+        prompt: &str,
+        _: &str,
+    ) -> Result<Written, CallError> {
         let summary = format!(
             "A sample subagent summary from the fake writer, which read a {}-byte prompt.",
             prompt.len()
         );
-        Ok(serde_json::json!({ "summary": summary }).to_string())
+        Ok(serde_json::json!({ "summary": summary }).to_string().into())
     }
 
-    fn name(&self, _: &SummarySetup, _: &str, _: Option<&str>, _: &str) -> Result<String, String> {
-        Ok(serde_json::json!({ "name": "Sample session name" }).to_string())
+    fn name(
+        &self,
+        _: &SummarySetup,
+        _: &str,
+        _: Option<&str>,
+        _: &str,
+    ) -> Result<Written, CallError> {
+        Ok(serde_json::json!({ "name": "Sample session name" })
+            .to_string()
+            .into())
     }
 
-    fn risk(&self, _: &str, _: &str) -> Result<Risk, String> {
+    fn risk(&self, _: &str, _: &str) -> Result<Risk, CallError> {
         Ok(Risk {
             level: RiskLevel::NotSure,
             line: "A sample risk note from the fake writer, which does not read the command."
@@ -757,14 +794,18 @@ impl ClaudeWriter {
     }
 
     /// `goal_request` as the process path runs it with the program that writes now.
-    pub fn goal_command(&self, prompts: &[&str]) -> (Command, String) {
-        self.build(&self.goal_request(prompts))
+    pub fn goal_command(&self, prompts: &[&str]) -> Result<(Command, String), CheckFailed> {
+        Ok(self.build(&self.goal_request(prompts)?.clear()?))
     }
 
     /// The `claude -p` run that writes a session's Goal from Daniel's `prompts`. Past `MAX_CHANGE`,
     /// the oldest prompts are cut first, and the newest is shortened rather than cut.
-    pub fn goal_request(&self, prompts: &[&str]) -> WriterRequest {
-        let newest = prompts.last().copied();
+    pub fn goal_request(&self, prompts: &[&str]) -> Result<WriterRequest, CheckFailed> {
+        let mut clearing = Clearing::default();
+        let prompts: Vec<String> = (prompts.iter())
+            .map(|prompt| clearing.text(prompt))
+            .collect::<Result<_, _>>()?;
+        let newest = prompts.last();
         let prompts: Vec<String> = prompts
             .iter()
             .map(|prompt| format!("<prompt>\n{prompt}\n</prompt>\n"))
@@ -799,14 +840,20 @@ impl ClaudeWriter {
                 ),
             };
         }
-        self.request(&format!(
-            "{GOAL}\nThe developer's prompts, oldest first{note}:\n{kept}"
-        ))
+        Ok(WriterRequest {
+            removed: clearing.removed(),
+            ..self.request(&format!(
+                "{GOAL}\nThe developer's prompts, oldest first{note}:\n{kept}"
+            ))
+        })
     }
 
     /// `design_request` as the process path runs it with the program that writes now.
-    pub fn design_command(&self, sources: &[(String, String)]) -> (Command, String) {
-        self.build(&self.design_request(sources))
+    pub fn design_command(
+        &self,
+        sources: &[(String, String)],
+    ) -> Result<(Command, String), CheckFailed> {
+        Ok(self.build(&self.design_request(sources).clear()?))
     }
 
     /// The `claude -p` run that writes a session's "Design so far" from `sources`. Past `MAX_CHANGE`,
@@ -834,22 +881,32 @@ impl ClaudeWriter {
         item: &str,
         intentions: &[String],
         question: &str,
-    ) -> (Command, String) {
-        self.build(&self.ask_request(item, intentions, question))
+    ) -> Result<(Command, String), CheckFailed> {
+        Ok(self.build(&self.ask_request(item, intentions, question)?.clear()?))
     }
 
     /// The `claude -p` run for Daniel's side `question` on `item`, read with its turn's `intentions`.
     /// The item is cut at `MAX_CHANGE`, as a response may be long.
-    pub fn ask_request(&self, item: &str, intentions: &[String], question: &str) -> WriterRequest {
+    pub fn ask_request(
+        &self,
+        item: &str,
+        intentions: &[String],
+        question: &str,
+    ) -> Result<WriterRequest, CheckFailed> {
         let intentions: String = match intentions {
             [] => "none\n".into(),
             lines => lines.iter().map(|line| format!("- {line}\n")).collect(),
         };
+        let mut clearing = Clearing::default();
+        let item = clearing.text(item)?;
         let item = &item[..item.floor_char_boundary(MAX_CHANGE)];
-        self.request(&format!(
-            "{ASK}\nThe intentions of the turn, oldest first:\n{intentions}\n\
-             <item>\n{item}\n</item>\n\nThe developer's question:\n{question}"
-        ))
+        Ok(WriterRequest {
+            removed: clearing.removed(),
+            ..self.request(&format!(
+                "{ASK}\nThe intentions of the turn, oldest first:\n{intentions}\n\
+                 <item>\n{item}\n</item>\n\nThe developer's question:\n{question}"
+            ))
+        })
     }
 
     /// The `claude -p` run on `prompt`. Without the two variables and without `--bare`, `claude`
@@ -882,12 +939,12 @@ impl ClaudeWriter {
 
     /// The command that makes `request` with the program that writes now (`build_command`). An HTTP writer runs none, so
     /// the command is `claude`'s, which no call of it runs.
-    pub fn build(&self, request: &WriterRequest) -> (Command, String) {
+    pub fn build(&self, request: &ClearedRequest) -> (Command, String) {
         self.build_for(self.kind(), request)
     }
 
     /// The command that makes `request` with writer `kind`'s program; an HTTP writer's is `claude`'s.
-    fn build_for(&self, kind: WriterKind, request: &WriterRequest) -> (Command, String) {
+    fn build_for(&self, kind: WriterKind, request: &ClearedRequest) -> (Command, String) {
         let kind = if kind.http() {
             WriterKind::Claude
         } else {
@@ -934,16 +991,12 @@ impl ClaudeWriter {
         kind: pr_brief::CallKind,
         facts: Option<&str>,
         prompt: &str,
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         let timeout = self.timeout.unwrap_or(WriterKind::Claude.timeout());
-        match self.call(
-            timeout,
-            self.brief_command(model, kind, facts, prompt),
-            false,
-        ) {
-            Ok(reply) => Ok(reply.text),
-            Err(error) => Err(error.to_string()),
-        }
+        let (run, removed) = self.brief_command_as("json", model, kind, facts, prompt)?;
+        log_removed(&removed);
+        let text = self.call(timeout, run, false)?.text;
+        Ok(Written { text, removed })
     }
 
     /// `brief_stdout` of a write's first call, telling `heard` the reply's text so far as it comes: the same envelope in the end.
@@ -953,11 +1006,14 @@ impl ClaudeWriter {
         facts: &str,
         prompt: &str,
         heard: &mut dyn FnMut(&str),
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         let timeout = self.timeout.unwrap_or(WriterKind::Claude.timeout());
         let mut streamed = pr_brief::Streamed::default();
-        let run = self.heard_command(model, facts, prompt);
-        self.call_running(
+        let kind = pr_brief::CallKind::Write;
+        let (run, removed) =
+            self.brief_command_as("stream-json", model, kind, Some(facts), prompt)?;
+        log_removed(&removed);
+        let reply = self.call_running(
             WriterKind::Claude,
             timeout,
             run,
@@ -975,15 +1031,23 @@ impl ClaudeWriter {
                 }
                 output
             },
-        )
-        .map(|reply| reply.text)
-        .map_err(|error| error.to_string())
+        )?;
+        Ok(Written {
+            text: reply.text,
+            removed,
+        })
     }
 
     /// `brief_command` of a write's first call, printing its reply as it is written.
-    pub fn heard_command(&self, model: &str, facts: &str, prompt: &str) -> (Command, String) {
+    pub fn heard_command(
+        &self,
+        model: &str,
+        facts: &str,
+        prompt: &str,
+    ) -> Result<(Command, String), CheckFailed> {
         let kind = pr_brief::CallKind::Write;
         self.brief_command_as("stream-json", model, kind, Some(facts), prompt)
+            .map(|(run, _)| run)
     }
 
     /// The `claude -p --output-format json` run of a PR brief's call of kind `kind` at `model` on `prompt`, with `facts` appended to
@@ -995,10 +1059,12 @@ impl ClaudeWriter {
         kind: pr_brief::CallKind,
         facts: Option<&str>,
         prompt: &str,
-    ) -> (Command, String) {
+    ) -> Result<(Command, String), CheckFailed> {
         self.brief_command_as("json", model, kind, facts, prompt)
+            .map(|(run, _)| run)
     }
 
+    /// The run, and what its prompt and its facts lost to the secret check.
     fn brief_command_as(
         &self,
         format: &str,
@@ -1006,7 +1072,7 @@ impl ClaudeWriter {
         kind: pr_brief::CallKind,
         facts: Option<&str>,
         prompt: &str,
-    ) -> (Command, String) {
+    ) -> Result<((Command, String), Vec<Removed>), CheckFailed> {
         let request = WriterRequest {
             user: prompt.into(),
             model: Some(model.into()),
@@ -1017,6 +1083,9 @@ impl ClaudeWriter {
             timeout: self.timeout.unwrap_or(WriterKind::Claude.timeout()),
             ..WriterRequest::default()
         };
+        let request = request.clear()?;
+        let facts = facts.map(writer::cleared).transpose()?;
+        let mut removed = request.removed().to_vec();
         let (mut command, stdin) =
             build_command(WriterKind::Claude, &self.program, &self.folder, &request);
         command.args(["--output-format", format]);
@@ -1025,18 +1094,32 @@ impl ClaudeWriter {
             command.args(["--verbose", "--include-partial-messages"]);
         }
         // Appended, so `claude`'s own system prompt stays and the facts follow it, the same text on every call of a write.
-        // NUL bytes, which no argument can hold, are dropped, as standard input's are.
-        if let Some(facts) = facts {
-            command.args(["--append-system-prompt", &facts.replace('\0', "")]);
+        if let Some(facts) = &facts {
+            command.args(["--append-system-prompt", facts.text()]);
+            add_up(&mut removed, facts.removed());
         }
-        (command, stdin)
+        Ok(((command, stdin), removed))
     }
 
     /// The contract's one call: `request` made and its reply read, or why not.
     pub fn complete(&self, request: &WriterRequest) -> Result<WriterReply, WriterError> {
+        self.complete_checked(request.clear())
+    }
+
+    /// `complete` for a request whose check is done. A check that failed is the notice until a call works, and nothing is
+    /// sent.
+    fn complete_checked(
+        &self,
+        request: Result<ClearedRequest, CheckFailed>,
+    ) -> Result<WriterReply, WriterError> {
         let kind = self.kind();
         self.on_or(kind)?;
-        self.reply(kind, request.timeout, request, true)
+        let request = request.map_err(|failed| {
+            let error = WriterError::not_sent(kind, failed);
+            self.availability.failed(&error);
+            error
+        })?;
+        self.reply(kind, request, true)
     }
 
     /// Stops a refused writer before a call can start (`WriterKind::refusal`), and on native Windows Claude without
@@ -1061,25 +1144,37 @@ impl ClaudeWriter {
     fn reply(
         &self,
         kind: WriterKind,
-        timeout: Duration,
-        request: &WriterRequest,
+        request: ClearedRequest,
         tell: bool,
     ) -> Result<WriterReply, WriterError> {
-        let schema = request.schema.is_some();
-        if !kind.http() {
-            return self.call_as(kind, timeout, self.build_for(kind, request), schema, tell);
-        }
+        log_removed(request.removed());
+        let reply = if kind.http() {
+            self.http_reply(kind, &request, tell)
+        } else {
+            let run = self.build_for(kind, &request);
+            let schema = request.schema().is_some();
+            self.call_as(kind, request.timeout(), run, schema, tell)
+        };
+        reply.map(|reply| WriterReply {
+            removed: request.removed().to_vec(),
+            ..reply
+        })
+    }
+
+    fn http_reply(
+        &self,
+        kind: WriterKind,
+        request: &ClearedRequest,
+        tell: bool,
+    ) -> Result<WriterReply, WriterError> {
         let key = self.api_keys.lock().unwrap().get(&kind).cloned();
         let base = match kind {
             WriterKind::OpenAI => (self.openai_url.lock().unwrap().clone())
                 .unwrap_or_else(|| http_writer::OPENAI_URL.into()),
             _ => self.api_url.clone(),
         };
-        let request = WriterRequest {
-            timeout,
-            ..request.clone()
-        };
-        let reply = http_writer::complete(kind, &base, key.as_deref(), &request);
+        let timeout = request.timeout();
+        let reply = http_writer::complete(kind, &base, key.as_deref(), request);
         match &reply {
             Ok(_) if tell => self.availability.worked(),
             // A call kept short on purpose (the risk judge) timing out is no fault of the writer.
@@ -1093,33 +1188,16 @@ impl ClaudeWriter {
         reply
     }
 
-    /// What the writer that writes now answered `request`, or one line for the log when the call failed: it did not
-    /// start, exited with an error, printed nothing, or ran past the timeout, which stops a program and every process it
-    /// started, all in its own process group (danielrispler/Falinks#434, decision 30).
-    fn text(&self, request: WriterRequest) -> Result<String, String> {
-        self.text_within(self.timeout(), request)
-    }
-
-    /// `text`, with the call stopped after `timeout`.
-    fn text_within(&self, timeout: Duration, request: WriterRequest) -> Result<String, String> {
-        let kind = self.kind();
-        if !kind.http() {
-            return self.stdout_within(timeout, self.build_for(kind, &request));
-        }
-        self.on_or(kind).map_err(|error| error.to_string())?;
-        (self.reply(kind, timeout, &request, true))
-            .map(|reply| reply.text)
-            .map_err(|error| error.to_string())
-    }
-
-    /// What a run printed, or one line for the log when the call failed, with the call stopped after `timeout`.
-    fn stdout_within(&self, timeout: Duration, run: (Command, String)) -> Result<String, String> {
-        self.on_or(self.built_for(&run.0))
-            .map_err(|error| error.to_string())?;
-        match self.call(timeout, run, false) {
-            Ok(reply) => Ok(reply.text),
-            Err(error) => Err(error.to_string()),
-        }
+    /// What the writer that writes now answered `request`, or why the call gave nothing: the secret check failed, or the call
+    /// did not start, exited with an error, printed nothing, or ran past its timeout, which stops a program and every
+    /// process it started, all in its own process group (danielrispler/Falinks#434, decision 30).
+    fn text(&self, request: Result<WriterRequest, CheckFailed>) -> Result<Written, CallError> {
+        let request = request.and_then(|request| request.clear());
+        let reply = self.complete_checked(request)?;
+        Ok(Written {
+            text: reply.text,
+            removed: reply.removed,
+        })
     }
 
     /// The writer whose program `command` runs.
@@ -1272,20 +1350,26 @@ impl CardWriter for ClaudeWriter {
             timeout: self.timeout.unwrap_or(kind.timeout()),
             ..WriterRequest::default()
         };
-        self.reply(kind, request.timeout, &request, false)
-            .map(|_| ())
+        let request = (request.clear()).map_err(|failed| WriterError::not_sent(kind, failed))?;
+        self.reply(kind, request, false).map(|_| ())
     }
 
-    fn goal(&self, prompts: &[&str]) -> Result<String, String> {
+    fn goal(&self, prompts: &[&str]) -> Result<Written, CallError> {
         self.text(self.goal_request(prompts))
     }
 
-    fn design(&self, sources: &[(String, String)]) -> Result<String, String> {
-        self.text(self.design_request(sources))
+    fn design(&self, sources: &[(String, String)]) -> Result<Written, CallError> {
+        self.text(Ok(self.design_request(sources)))
     }
 
-    fn ask(&self, item: &str, intentions: &[String], question: &str) -> Result<String, String> {
-        self.text(self.ask_request(item, intentions, question))
+    fn ask(&self, item: &str, intentions: &[String], question: &str) -> Result<Written, CallError> {
+        // A check that fails is told to the one who asked, not on the notice.
+        let request = (self.ask_request(item, intentions, question)?).clear()?;
+        let reply = self.complete_checked(Ok(request))?;
+        Ok(Written {
+            text: reply.text,
+            removed: reply.removed,
+        })
     }
 
     fn summarize(
@@ -1293,7 +1377,7 @@ impl CardWriter for ClaudeWriter {
         setup: &SummarySetup,
         request: &SummaryRequest,
         earlier: &[TurnSummary],
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         self.text(self.summary_request(setup, request, earlier))
     }
 
@@ -1302,7 +1386,7 @@ impl CardWriter for ClaudeWriter {
         setup: &SummarySetup,
         prompt: &str,
         message: &str,
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         self.text(self.agent_summary_request(setup, prompt, message))
     }
 
@@ -1312,11 +1396,11 @@ impl CardWriter for ClaudeWriter {
         prompt: &str,
         response: Option<&str>,
         folder: &str,
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         self.text(self.name_request(setup, prompt, response, folder))
     }
 
-    fn round(&self, setup: &SummarySetup, request: &RoundRequest) -> Result<String, String> {
+    fn round(&self, setup: &SummarySetup, request: &RoundRequest) -> Result<Written, CallError> {
         self.round_reply(setup, request)
     }
 
@@ -1324,15 +1408,19 @@ impl CardWriter for ClaudeWriter {
         &self,
         setup: &SummarySetup,
         request: &PartLinesRequest,
-    ) -> Result<String, String> {
+    ) -> Result<Written, CallError> {
         self.text(self.part_lines_request(setup, request))
     }
 
-    fn ruled_out(&self, setup: &SummarySetup, request: &RuledOutRequest) -> Result<String, String> {
+    fn ruled_out(
+        &self,
+        setup: &SummarySetup,
+        request: &RuledOutRequest,
+    ) -> Result<Written, CallError> {
         self.text(self.ruled_out_request(setup, request))
     }
 
-    fn risk(&self, command: &str, folder: &str) -> Result<Risk, String> {
+    fn risk(&self, command: &str, folder: &str) -> Result<Risk, CallError> {
         ClaudeWriter::risk(self, command, folder)
     }
 }
@@ -1457,6 +1545,13 @@ mod reply_tests {
     }
 }
 
+/// The log's one line on what a request lost to the secret check.
+pub fn log_removed(removed: &[Removed]) {
+    if !removed.is_empty() {
+        log::warn!("removed before sending to the writer: {}", counted(removed));
+    }
+}
+
 /// How long a call of `kind` asked to stop after `asked` runs: never less than the writer's floor, so a logged-out
 /// `agy` reports its login failure instead of being killed as a timeout.
 fn stop_after(kind: WriterKind, asked: Duration) -> Duration {
@@ -1487,13 +1582,11 @@ mod call_tests {
             .with_codex(codex, dir.path().into())
             .with_kind(WriterKind::Codex);
 
-        let run = writer.goal_command(&["a prompt"]);
+        let run = writer.goal_command(&["a prompt"]).unwrap();
         writer.use_writer(WriterKind::Claude);
 
-        assert_eq!(
-            writer.stdout_within(writer.timeout(), run),
-            Ok("plain words".into())
-        );
+        let reply = writer.call(writer.timeout(), run, false).unwrap();
+        assert_eq!(reply.text, "plain words");
     }
 
     /// A writer that cannot run here is refused, Cursor even when it would answer: by Test, and by a call of the writer that
@@ -1591,7 +1684,7 @@ mod call_tests {
             let installed = dir.path().join(file);
             std::fs::write(&installed, "").unwrap();
 
-            let (command, _) = writer.build_for(kind, &WriterRequest::default());
+            let (command, _) = writer.build_for(kind, &WriterRequest::default().clear().unwrap());
             assert_eq!(command.get_program(), installed, "{kind:?}");
             assert_eq!(writer.built_for(&command), kind, "{kind:?}");
             // The empty file cannot answer, so the call still fails, but as a program that is there.

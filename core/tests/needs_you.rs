@@ -88,7 +88,32 @@ fn a_permission_notification_that_lands_before_its_request_gives_one_notice() {
 
 type PermissionCase = (&'static str, String, &'static str, Vec<State>);
 
-fn permission_input_cases() -> [PermissionCase; 5] {
+/// Two Codex patches of one secret-named file, of which the log keeps the file and how much went; the first asks.
+fn two_patches() -> String {
+    let patch = |id: &str, not_kept: u64| {
+        serde_json::json!({
+            "studio_agent": "codex", "tool_name": "apply_patch", "tool_use_id": id,
+            "tool_input": {"command": "*** Update File: .env", "studio_not_kept": not_kept},
+        })
+    };
+    let patches = [
+        (
+            "UserPromptSubmit",
+            serde_json::json!({"studio_agent":"codex","prompt":"Go"}),
+        ),
+        ("PreToolUse", patch("a", 10)),
+        ("PreToolUse", patch("b", 20)),
+        ("PermissionRequest", patch("", 10)),
+        ("PostToolUse", patch("b", 20)),
+        ("PostToolUse", patch("a", 10)),
+    ];
+    let lines: Vec<_> = (patches.into_iter().zip(1..))
+        .map(|((name, fields), at)| ev(name, at, None, fields))
+        .collect();
+    lines.join("\n")
+}
+
+fn permission_input_cases() -> [PermissionCase; 6] {
     use serde_json::json;
     // #1430: Codex adds fields to the request that neither call event carries.
     let command = json!({"command":"cargo test"});
@@ -167,6 +192,12 @@ fn permission_input_cases() -> [PermissionCase; 5] {
             vec![
                 Running, Running, Running, NeedsYou, NeedsYou, Running, Running,
             ],
+        ),
+        (
+            "Codex patches of one file that differ in what is not kept",
+            two_patches(),
+            "s1",
+            vec![Running, Running, Running, NeedsYou, NeedsYou, Running],
         ),
         (
             "Codex request first",
