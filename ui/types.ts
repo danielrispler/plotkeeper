@@ -627,6 +627,8 @@ export type MapState = {
   // A map at the main checkout's root that Git does not track and the user has not answered for: "found", plotkeeper did not hide it and
   // there is no Personal map; "differs", the Personal map has another text.
   root_map: "found" | "differs" | null;
+  // The map the user's own agent writes, while it is not taken in: "waiting" for it, with no problems; "problems", why it was not taken in.
+  import: { state: "waiting" | "problems"; problems: string[] } | null;
   ignored_by?: string;
   backup?: "available" | "set-aside";
   // The draft PR a `pending-pr` map waits on, and whether it closed unmerged; once it closed, where Write to `<path>` puts the map and why
@@ -1389,6 +1391,9 @@ export interface Commands {
   map_share_pr: { args: Project & MapTicked; reply: MapPrOpened };
   map_unshare: { args: Project; reply: void };
   map_root_answer: { args: Project & { answer: "take" | "leave" }; reply: void };
+  // Makes the folder the user's own agent writes its map in, for an `update` with a copy of the Personal map; the press on Copy calls it.
+  // What an agent wrote there stays (`MapState.import`).
+  map_import_start: { args: Project & { update: boolean }; reply: void };
   map_track: { args: Project; reply: void };
   map_start_over: { args: Project & { source: string }; reply: void };
   map_restore: { args: Project; reply: { state: "saved"; exclude_failed: boolean } };

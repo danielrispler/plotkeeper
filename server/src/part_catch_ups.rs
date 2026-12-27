@@ -643,7 +643,11 @@ pub fn turn_ended(app: &Arc<App>, folder: String) {
             return;
         };
         // The free check (#1102): new files show on the map without a press, and no model runs.
-        crate::map::checked_on_turn_end(&app, &project);
+        let listed = crate::map::checked_on_turn_end(&app, &project);
+        // The map this session may have written: taken in, it tells the page for both.
+        if !crate::map_import::turn_ended(&app, &project) && listed {
+            app.events.emit("map-landed", serde_json::json!(project));
+        }
         let Ok(file) = crate::map::state_file() else {
             return;
         };

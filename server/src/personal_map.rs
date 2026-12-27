@@ -131,6 +131,9 @@ struct Shown {
     /// The draft PR that Share with the team pushed and has not finished with, so a press again finds that PR and opens no second one.
     #[serde(skip_serializing_if = "Option::is_none")]
     sharing: Option<Sharing>,
+    /// The [`text_id`] of the copy last put out for the user's own agent to update (`map_import.rs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    copied: Option<String>,
 }
 
 /// A sharing by a draft PR, under way: what it pushed, and the [`text_id`] of the Personal map it was pushed from.
@@ -198,9 +201,19 @@ pub(crate) fn sharing(main: &str) -> Option<Sharing> {
     read_shown(&shown_file(main)?).sharing
 }
 
-/// Keeps `sharing` as [`sharing`]; the caller holds the lock, as for each of the next three.
+/// Keeps `sharing` as [`sharing`]; the caller holds the lock, as for each write below.
 pub(crate) fn keep_sharing(main: &str, sharing: Option<Sharing>) -> Result<(), String> {
     update_shown(main, |shown| shown.sharing = sharing)
+}
+
+/// The [`text_id`] of the copy of the Personal map of `main` last put out for the user's own agent.
+pub(crate) fn copied(main: &str) -> Option<String> {
+    read_shown(&shown_file(main)?).copied
+}
+
+/// Keeps `map` as the text of [`copied`].
+pub(crate) fn keep_copied(main: &str, map: &[u8]) -> Result<(), String> {
+    update_shown(main, |shown| shown.copied = Some(text_id(map)))
 }
 
 /// The user, or plotkeeper by writing it, answered for the map `text` at the root of the main checkout `main`.

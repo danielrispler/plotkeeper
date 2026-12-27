@@ -388,21 +388,19 @@ impl MapDrafts {
         let main = studio_workbench::main_checkout(Path::new(project))?;
         let file = personal_map::team_file(Path::new(&main));
         match answer {
-            RootAnswer::Take => self.take_in(&main, &file),
+            RootAnswer::Take => self.take_in(&main, &file)?,
             RootAnswer::Leave => {
-                {
-                    let _checkout = map_edits::lock();
-                    let found = at_root(Path::new(&main), &file)?;
-                    personal_map::answer(&main, found.text.as_bytes())?;
-                }
-                self.tell(&main);
-                Ok(())
+                let _checkout = map_edits::lock();
+                let found = at_root(Path::new(&main), &file)?;
+                personal_map::answer(&main, found.text.as_bytes())?;
             }
         }
+        self.tell(&main);
+        Ok(())
     }
 
     /// The map in the file `from` becomes the Personal map of the main checkout `main`, and `from` goes. A Personal map it replaces becomes
-    /// the backup. Refused for a map Git tracks, a link and a file that does not read as a map.
+    /// the backup. Refused for a map Git tracks, a link and a file that does not read as a map. The caller tells the page.
     pub(crate) fn take_in(&self, main: &str, from: &Path) -> Result<(), String> {
         let root = Path::new(main);
         {
@@ -454,7 +452,6 @@ impl MapDrafts {
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(main);
         }
-        self.tell(main);
         Ok(())
     }
 }

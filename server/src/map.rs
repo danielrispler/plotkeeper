@@ -84,6 +84,8 @@ pub struct MapState {
     pub moved: bool,
     /// What there is to ask about a map at the main checkout's root that Git does not track.
     pub root_map: Option<crate::personal_map::RootMap>,
+    /// The map the user's own agent writes, while it is not taken in (`map_import.rs`).
+    pub import: Option<crate::map_import::Import>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ignored_by: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -880,6 +882,7 @@ fn read_from(
         other_map: None,
         moved: false,
         root_map: None,
+        import: None,
         ignored_by: None,
         backup: None,
         pending: None,
@@ -1529,6 +1532,10 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     {
         log::warn!("map: the map of {project} was not moved into its .git folder: {why}");
     }
+    // The map an agent wrote, before the map is read, which it may become.
+    let import = studio_workbench::main_checkout(repo)
+        .ok()
+        .and_then(|main| crate::map_import::look(app, &main));
     let file = state_file()?;
     // The first map with this build is every part's staleness baseline.
     if let Err(why) = crate::staleness::start(&file, &project, crate::ratify::now()) {
@@ -1538,6 +1545,7 @@ pub fn map_state(project: String, fetch: bool, app: &Arc<crate::App>) -> Result<
     let before = read_user(&file, &project);
     let refs = Refs::read(repo);
     let mut state = read_checked(repo, &refs, pending_file);
+    state.import = import;
     // The free check (#1102): turn ends check a project once its map was read; a focus checks when `HEAD` moved, behind the answer.
     if let Ok(main) = studio_workbench::main_checkout(repo) {
         app.free_checks.opened(&main);
@@ -2182,11 +2190,9 @@ fn free_check(checks: &FreeChecks, main: &str) -> bool {
 }
 
 /// A session in `main` ended its turn: the free check runs when its Map view was read since plotkeeper started, and the page hears
-/// `map-landed` when the files changed (`part_catch_ups::turn_ended`, on its thread).
-pub(crate) fn checked_on_turn_end(app: &crate::App, main: &str) {
-    if app.free_checks.is_open(main) && free_check(&app.free_checks, main) {
-        app.events.emit("map-landed", main.into());
-    }
+/// `map-landed` when the files changed (`part_catch_ups::turn_ended`, on its thread). Whether they did.
+pub(crate) fn checked_on_turn_end(app: &crate::App, main: &str) -> bool {
+    app.free_checks.is_open(main) && free_check(&app.free_checks, main)
 }
 
 /// The Map view's open or focus of `project`: the free check runs on a thread of its own when the checkout's `HEAD` moved since the
