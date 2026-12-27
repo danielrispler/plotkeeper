@@ -1,8 +1,8 @@
 //! Map edits on the shown map (spec #1092, "Pending edits" and "Light edits"; ADR 0005): one command makes a scan edit
 //! (`map_scan::Edit`) or a set text edit on the map the Map view shows, its import links recomputed.
 //!
-//! - **A checkout map.** The edit rewrites `system-map.json` in the main checkout, and Undo puts back the text from before it, byte for
-//!   byte, while the file still holds what the edit wrote.
+//! - **A checkout map.** The edit rewrites the file it was read from (`MapState::file`), the Personal map or `system-map.json` in the main
+//!   checkout, and Undo puts back the text from before it, byte for byte, while the file still holds what the edit wrote.
 //! - **A default-branch map.** The edit is kept as a **pending edit**, in `<data>/first-map/<project>.edits.json`: an edit list over
 //!   the default-branch commit it started from, and the map that list makes. The Map view draws that map (`map::read_shown`); fog,
 //!   history and laws keep reading the default branch's. Undo pops the list, Discard deletes it, Write to checkout writes the map
@@ -350,13 +350,11 @@ fn put_back(main: &str, passed: &[Passed]) {
 }
 
 // Keep Undo and Update map's Keep on the same checkout write path as a light edit.
-fn write_edit(path: &Path, edits: &Path, map: &str) -> Result<(), String> {
+fn write_edit(root: &Path, path: &Path, edits: &Path, map: &str) -> Result<(), String> {
     studio_workbench::write_atomic(path, map.as_bytes())
         .map_err(|e| crate::map_draft::write_failed(path, e))?;
     let backup = crate::personal_map::backup_file(&edits.with_extension(""));
-    if let Some(root) = path.parent()
-        && crate::personal_map::tracked(root)
-    {
+    if !crate::personal_map::backs_up(root, path) {
         return Ok(());
     }
     if let Err(why) = crate::personal_map::backup(&backup, map) {
@@ -378,9 +376,8 @@ fn edit_shown(project: &str, edit: Edit, pass: Option<(&str, &str)>) -> Result<E
         }
         _ => None,
     };
-    let result = match read.from {
-        Some(ReadFrom::Checkout) => {
-            let path = crate::personal_map::file(root);
+    let result = match read.file {
+        Some(path) => {
             let before = checkout_text(&path)?;
             let made = replay(
                 root,
@@ -390,7 +387,7 @@ fn edit_shown(project: &str, edit: Edit, pass: Option<(&str, &str)>) -> Result<E
             if let Some((_, why)) = made.dropped.into_iter().next() {
                 return Err(why);
             }
-            write_edit(&path, &file, &made.map)?;
+            write_edit(root, &path, &file, &made.map)?;
             let marked = mark_drifted(&main, &made.created, &made.reshaped);
             stored.checkout.push(Step {
                 before,
@@ -412,7 +409,7 @@ fn edit_shown(project: &str, edit: Edit, pass: Option<(&str, &str)>) -> Result<E
                 pending: 0,
             }
         }
-        _ => {
+        None => {
             let commit = read
                 .commit
                 .ok_or("The default branch has no commit to edit over")?;
@@ -489,7 +486,7 @@ fn unmark_drifted<'a>(main: &str, parts: impl IntoIterator<Item = &'a String>) {
     }
 }
 
-/// The checkout's `system-map.json` at `path`, never through a symbolic link.
+/// The checkout map in `path`, never through a symbolic link.
 pub(crate) fn checkout_text(path: &Path) -> Result<String, String> {
     let link = fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_symlink());
     if link {
@@ -503,7 +500,7 @@ pub(crate) fn checkout_text(path: &Path) -> Result<String, String> {
 /// each by its own path and only when nothing in the map places it, as a draft PR does (`map_draft::accepted_map`). Not when setup writes
 /// them: the check refuses an ignored pattern that matches no tracked file. A map that does not read is left as it is.
 pub(crate) fn leave_off(main: &str, files: &[String]) -> Result<(), String> {
-    let path = crate::personal_map::file(Path::new(main));
+    let path = crate::personal_map::team_file(Path::new(main));
     let _guard = lock();
     let Ok(before) = checkout_text(&path).and_then(|text| crate::map::readable(&text)) else {
         return Ok(());
@@ -518,7 +515,7 @@ pub(crate) fn leave_off(main: &str, files: &[String]) -> Result<(), String> {
     map["ignored"] = ignored.into();
     let after = crate::map_draft::ordered(&map)?;
     let file = edits_file(main).ok_or("no home folder")?;
-    write_edit(&path, &file, &after)?;
+    write_edit(Path::new(main), &path, &file, &after)?;
     // The edits Write to checkout wrote, and the one Undo takes back, are known by the file's text, so it follows in both.
     let mut stored = read_stored(&file);
     let written = stored.pending.as_mut().and_then(|p| p.written.as_mut());
@@ -542,16 +539,15 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
     let file = edits_file(&main).ok_or("no home folder")?;
     let _guard = lock();
     let mut stored = read_stored(&file);
-    match read.from {
-        Some(ReadFrom::Checkout) => {
+    match read.file {
+        Some(path) => {
             let step = (stored.checkout.last().cloned()).ok_or("There is no map edit to undo")?;
-            let path = crate::personal_map::file(root);
             if checkout_text(&path)? != step.after {
                 return Err(
                     "system-map.json changed since the edit, so it is not undone over".into(),
                 );
             }
-            write_edit(&path, &file, &step.before)?;
+            write_edit(root, &path, &file, &step.before)?;
             stored.checkout.pop();
             if let Err(why) = write_stored(&file, &stored) {
                 log::warn!("map edits: {why}");
@@ -566,7 +562,7 @@ pub fn map_edits_undo(project: String) -> Result<Edited, String> {
                 pending: 0,
             })
         }
-        _ => {
+        None => {
             let mut pending = stored
                 .pending
                 .take()
@@ -729,7 +725,7 @@ pub fn map_edits_write(project: String) -> Result<crate::map_draft::Accepted, St
     if pending.edits.is_empty() {
         return Err("There are no pending map edits to write".into());
     }
-    let path = crate::personal_map::file(Path::new(&main));
+    let path = crate::personal_map::team_file(Path::new(&main));
     if fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_symlink()) {
         return Err("system-map.json in the checkout is a symbolic link: plotkeeper writes only a plain file there, so remove the link first".into());
     }
@@ -943,7 +939,7 @@ pub(crate) fn drawn(
             save(&stored);
             return None;
         }
-        let file_holds = fs::read_to_string(crate::personal_map::file(root))
+        let file_holds = fs::read_to_string(crate::personal_map::team_file(root))
             .is_ok_and(|text| same_map(&text, &written));
         head_holds = crate::map::git(root, &["show", &format!("HEAD:{}", system_map::MAP_FILE)])
             .is_ok_and(|text| same_map(&text, &written));

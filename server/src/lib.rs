@@ -57,7 +57,7 @@ pub mod migrate;
 pub mod open_url;
 pub mod part_catch_ups;
 pub mod part_lines;
-mod personal_map;
+pub mod personal_map;
 pub mod plan;
 pub mod pr_briefs;
 pub mod pr_to_try;

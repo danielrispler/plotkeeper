@@ -3398,6 +3398,109 @@ fn a_past_story_supplies_landed_decisions_but_no_number_based_offer() {
     );
 }
 
+/// A Personal map of one part, `mine`, which owns every file, in `repo`'s Git folder.
+fn personal_map(repo: &Path) {
+    let map = r#"{ "version": 2,
+      "parts": [{ "id": "mine", "name": "Mine", "caption": "c", "purpose": "p", "holds": [], "tier": "core", "paths": ["alpha/", "beta/", "docs/"] }],
+      "actors": [], "links": [], "ignored": [], "laws": [], "flows": [] }"#;
+    put(repo, ".git/plotkeeper/system-map.json", map);
+    let shown = crate::map::read_map(repo).source;
+    assert_eq!(shown.as_deref(), Some(map), "the Personal map is on screen");
+}
+
+/// The files the code of `alpha`'s step in PR 7's brief holds.
+fn alphas_code(project: &str, head: &str, landed: bool) -> Vec<String> {
+    let found = crate::map::pr_diff(crate::map::PrDiffArgs {
+        landed: landed.then(|| head.into()),
+        project: project.into(),
+        number: 7,
+        head: head.into(),
+        title: "Alpha".into(),
+        parts: Some(names(&["alpha"])),
+        paths: None,
+        base: None,
+    });
+    let files = found.unwrap().files;
+    files.into_iter().map(|file| file.path).collect()
+}
+
+#[test]
+fn a_personal_map_beside_a_teams_changes_no_answer_about_a_pr() {
+    use crate::ratify::{self, ChangesCache, Project};
+    // The team's map committed: a landed PR's brief, code, Map diff and Ratify.
+    let (dir, project) = studio_test_support::repo();
+    let repo = dir.path();
+    let data = tempfile::tempdir().unwrap();
+    let store = BriefStore::open(data.path()).unwrap();
+    let commit = land_pair(repo, &store, false)[0].commit.clone();
+    let file = data.path().join("map-state.json");
+    crate::map::update_user(&file, &project, |u| {
+        let paths = [("alpha/work.rs".into(), 1)].into();
+        let entry = crate::fog::FileEntry { pr: None, paths };
+        u.fog.files.insert(commit.clone(), entry);
+    })
+    .unwrap();
+    let cache = ChangesCache::default();
+    let rows = |store: &BriefStore| {
+        let landing = Some((commit.as_str(), file.as_path()));
+        ratify::pr_rows(
+            &cache,
+            &project,
+            Project::default(),
+            7,
+            None,
+            landing,
+            Some(store),
+        )
+        .unwrap()
+    };
+    let asked = || {
+        let writer = std::sync::Arc::new(StoryWriter::default());
+        let briefs = PrBriefs::new(Some(writer.clone()));
+        let fresh = tempfile::tempdir().unwrap();
+        let store = BriefStore::open(fresh.path()).unwrap();
+        let story = briefs.write_past(&project, &commit, None, &store, None);
+        assert_eq!(story.unwrap().shape.required, ["alpha"]);
+        let prompts = writer.0.lock().unwrap().clone();
+        let diff = crate::map_diff::of(repo, 7, None, Some(&commit)).expect("a Map diff");
+        let rows = rows(&store).expect("something to ratify");
+        (
+            prompts,
+            alphas_code(&project, &commit, true),
+            serde_json::to_value(diff).unwrap(),
+            serde_json::to_value(rows).unwrap(),
+        )
+    };
+    let before = asked();
+    assert_eq!(before.1, ["alpha/work.rs"]);
+    personal_map(repo);
+    assert_eq!(asked(), before);
+    // Read to its end, the brief leaves nothing to ratify, as without the Personal map.
+    let briefs = PrBriefs::new(Some(std::sync::Arc::new(StoryWriter::default())));
+    let story = briefs.write_past(&project, &commit, None, &store, None);
+    finish_chapter(&file, &project, &story.unwrap(), 0, Some(commit.clone())).unwrap();
+    assert!(rows(&store).is_none());
+
+    // The team's map in the checkout alone: an open PR's brief and its code.
+    let repo = Repo::uncommitted();
+    let asked = || {
+        let meta = PrMeta {
+            number: 7,
+            head: repo.head(),
+            ..PrMeta::default()
+        };
+        let source = commands::gathered(&repo.path, meta, true).unwrap();
+        (
+            source.map_text,
+            alphas_code(&repo.path, &repo.head(), false),
+        )
+    };
+    let before = asked();
+    assert_eq!(before.1, ["alpha/a.rs"]);
+    personal_map(repo.dir.path());
+    assert_eq!(asked(), before);
+}
+
 // @law: old-stored-files-load
 // Uses only the readers and fields available at the merge base so this test can run there too.
 #[test]

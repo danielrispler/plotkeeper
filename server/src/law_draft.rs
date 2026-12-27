@@ -1199,9 +1199,9 @@ fn keep_checkout(draft: &mut Draft, id: Option<&str>) -> Result<(), String> {
     }
     let guard = crate::map_edits::lock();
     let root = Path::new(&draft.project);
-    let path = crate::personal_map::file(root);
-    let before = crate::map_edits::checkout_text(&path)?;
     let source = checkout(&draft.project)?;
+    let path = (map::read_map(root).file).ok_or("The checkout map changed: keep again")?;
+    let before = crate::map_edits::checkout_text(&path)?;
     if map::readable(&before)? != source {
         return Err("The checkout map changed: keep again".into());
     }

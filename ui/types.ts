@@ -614,11 +614,14 @@ export type MapState = {
   status: "loaded" | "none" | "unreadable" | "not-git";
   // The text of `system-map.json` when it loaded.
   source: string | null;
-  // Where the map was read from (#753): the default branch, else the main checkout's file, else the accepted map waiting on its draft PR;
-  // null when no source has one.
+  // Where the map was read from (#753): a Personal map (`checkout`, `personal`), unless the user chose the team's; else the default
+  // branch, the main checkout's file, or the accepted map waiting on its draft PR; null when no source has one.
   from: "default-branch" | "checkout" | "pending-pr" | null;
-  // The checkout map has plotkeeper’s marked rule in the common Git exclude file.
+  // The user's own map, which Git never sees: in the repository's Git folder, or kept out by plotkeeper’s marked rule in the common
+  // Git exclude file.
   personal: boolean;
+  // The map that is there and not shown, which `map_show` shows.
+  other_map: "team" | "mine" | null;
   ignored_by?: string;
   backup?: "available" | "set-aside";
   // The draft PR a `pending-pr` map waits on, and whether it closed unmerged; once it closed, where Write to `<path>` puts the map and why
@@ -1368,6 +1371,8 @@ export interface Commands {
   map_draft_stop: { args: Project; reply: MapDraft | null };
   map_draft_discard: { args: Project; reply: void };
   map_draft_retry_save: { args: Project; reply: MapDraft };
+  // Which map shows for a project with a Personal map and its team's, kept per project.
+  map_show: { args: Project & { which: "mine" | "team" }; reply: void };
   map_track: { args: Project; reply: void };
   map_start_over: { args: Project & { source: string }; reply: void };
   map_restore: { args: Project; reply: { state: "saved"; exclude_failed: boolean } };

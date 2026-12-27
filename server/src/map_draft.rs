@@ -390,7 +390,7 @@ pub struct MapDraftView {
     pub loose: Vec<String>,
     /// Whether all groups are done or set aside, including the zone group.
     pub ready: bool,
-    /// Where Ready saves the map: `system-map.json` at the main checkout's root.
+    /// Where Ready saves the map: the Personal map's place in the repository's Git folder.
     pub path: String,
     /// What the draft's runs cost together, writers, reviewers, redrafts and retries, found by the draft's id on their records once
     /// they are dismissed; none while none recorded a cost.
@@ -663,17 +663,15 @@ impl MapDrafts {
         let _draft = self.lock();
         let _checkout = crate::map_edits::lock();
         let shown = crate::map::read_map(root);
-        let path = crate::personal_map::file(root);
-        if shown.from != Some(crate::map::ReadFrom::Checkout)
-            || shown.source.as_deref() != Some(source)
-            || path.is_symlink()
-        {
-            return Err("The checkout map changed. Open it again before starting over.".into());
-        }
+        let path = (shown.file)
+            .filter(|path| shown.source.as_deref() == Some(source) && !path.is_symlink())
+            .ok_or("The checkout map changed. Open it again before starting over.")?;
         if self.has_draft(&main) {
             return Err("Stop the current run first".into());
         }
-        crate::personal_map::set_aside(&crate::personal_map::backup_file(&self.file(&main)))?;
+        if crate::personal_map::backs_up(root, &path) {
+            crate::personal_map::set_aside(&crate::personal_map::backup_file(&self.file(&main)))?;
+        }
         fs::remove_file(path).map_err(|e| format!("Could not remove system-map.json: {e}"))?;
         self.saved
             .lock()
@@ -697,15 +695,15 @@ impl MapDrafts {
         let copy =
             crate::personal_map::read_backup(&file)?.ok_or("There is no backup to restore")?;
         crate::map::readable(&copy.map)?;
-        let path = crate::personal_map::file(root);
-        let ((), exclude_failed) = crate::personal_map::write_personal(root, |_| {
-            match write_checkout(&path, &copy.map, None, self.checkout.as_ref(), || Ok(()))? {
-                Accepted::Written { .. } => Ok(()),
-                _ => Err(HAS_MAP.into()),
-            }
-        })?;
+        let path = crate::personal_map::make_place(root)?;
+        match write_checkout(&path, &copy.map, None, self.checkout.as_ref(), || Ok(()))? {
+            Accepted::Written { .. } => {}
+            Accepted::Replace { .. } => return Err(HAS_MAP.into()),
+        }
         crate::personal_map::backup(&file, &copy.map)?;
-        Ok(Save::Saved { exclude_failed })
+        Ok(Save::Saved {
+            exclude_failed: false,
+        })
     }
 
     pub fn track_map(&self, project: &str) -> Result<(), String> {
@@ -789,11 +787,12 @@ impl MapDrafts {
         if self.has_draft(&main) {
             return Err("A Map draft is there already: let it finish or stop it first".into());
         }
-        if crate::personal_map::file(root).is_symlink()
+        if crate::personal_map::team_file(root).is_symlink()
             || crate::map::read_map(root).status != crate::map::Status::None
         {
             return Err(HAS_MAP.into());
         }
+        crate::personal_map::free_place(root)?;
         let skeleton = match skeleton {
             Some(skeleton) => skeleton,
             None => crate::map_scan::scan_of(root)?.map,
@@ -977,9 +976,9 @@ impl MapDrafts {
             save: draft.save.clone(),
             ms_per_part: history.as_ref().and_then(|h| h.ms_per_part),
             loose,
-            path: crate::personal_map::file(Path::new(main))
-                .display()
-                .to_string(),
+            path: crate::personal_map::place(Path::new(main))
+                .map(|place| place.display().to_string())
+                .unwrap_or_default(),
             cost: costs
                 .zip(draft.batch.as_deref())
                 .and_then(|(costs, id)| costs.spent(Kind::FirstMap, main, id)),
@@ -1939,44 +1938,41 @@ impl MapDrafts {
         let mut view = self
             .read_view(main)
             .ok_or("The Map draft could not be read")?;
-        let path = Path::new(&view.path);
         let _checkout = crate::map_edits::lock();
         let appeared = APPEARED;
-        if path.is_symlink() || self.pending(main).exists() {
+        if crate::personal_map::team_file(root).is_symlink() || self.pending(main).exists() {
             return Err(appeared.into());
         }
         let read = crate::map::read_map(root);
-        let earlier = read.from == Some(crate::map::ReadFrom::Checkout);
-        let (map, exclude_failed) = if earlier {
-            draft.published.clone().ok_or(appeared)?
+        let earlier = read.file.is_some();
+        let (path, map, exclude_failed) = if let Some(path) = read.file {
+            let (map, exclude_failed) = draft.published.clone().ok_or(appeared)?;
+            (path, map, exclude_failed)
         } else {
             if read.status != crate::map::Status::None {
                 return Err(appeared.into());
             }
             let map = accepted_map(root, &view.map, &[], false)?;
-            let ((), exclude_failed) =
-                crate::personal_map::write_personal(root, |exclude_failed| {
-                    let result = write_checkout(path, &map, None, self.checkout.as_ref(), || {
-                        // Record the synced bytes before the rename. On restart a matching checkout
-                        // can finish verification without overwriting a file that appeared meanwhile.
-                        draft.published = Some((map.clone(), exclude_failed));
-                        self.write(draft)
-                    });
-                    if matches!(result, Ok(Accepted::Written { .. })) {
-                        return Ok(());
-                    }
-                    draft.published = None;
-                    Err(if path.exists() || path.is_symlink() {
-                        appeared.to_owned()
-                    } else {
-                        result.err().unwrap_or_else(|| appeared.into())
-                    })
-                })?;
-            (map, exclude_failed)
+            let path = crate::personal_map::make_place(root)?;
+            let result = write_checkout(&path, &map, None, self.checkout.as_ref(), || {
+                // Record the synced bytes before the rename. On restart a matching map
+                // can finish verification without overwriting a file that appeared meanwhile.
+                draft.published = Some((map.clone(), false));
+                self.write(draft)
+            });
+            if !matches!(result, Ok(Accepted::Written { .. })) {
+                draft.published = None;
+                return Err(if path.exists() || path.is_symlink() {
+                    appeared.to_owned()
+                } else {
+                    result.err().unwrap_or_else(|| appeared.into())
+                });
+            }
+            (path, map, false)
         };
         let differs =
             "The saved map read back differently, so it may not have reached the disk. Try again.";
-        match self.checkout.read(path) {
+        match self.checkout.read(&path) {
             Ok(back) if back == map.as_bytes() => {}
             // Not the bytes an earlier attempt wrote: the person may have edited them, so they are never overwritten.
             Ok(_) if earlier => return Err(appeared.into()),
@@ -1998,6 +1994,7 @@ impl MapDrafts {
             })?;
         }
         view.map = map;
+        view.path = path.display().to_string();
         let mut saved = self.saved.lock().unwrap_or_else(PoisonError::into_inner);
         if let Err(e) = fs::remove_file(self.file(main)) {
             log::warn!("first map: the saved draft of {main} was not deleted: {e}");
@@ -2258,7 +2255,7 @@ impl MapDrafts {
         let accepted = {
             let _checkout = crate::map_edits::lock();
             write_checkout(
-                &crate::personal_map::file(Path::new(&main)),
+                &crate::personal_map::team_file(Path::new(&main)),
                 &found.map,
                 replace,
                 &Disk,
@@ -2514,7 +2511,7 @@ sandbox, say so and ask the user to run it. Never remove or loosen a law, or add
 /// Why a `system-map.json` in `project`'s main checkout keeps Open a draft PR from opening; none when there is none.
 fn checkout_file(project: &str) -> Option<String> {
     let main = studio_workbench::main_checkout(Path::new(project)).ok()?;
-    let path = crate::personal_map::file(Path::new(&main));
+    let path = crate::personal_map::team_file(Path::new(&main));
     fs::symlink_metadata(&path).ok()?;
     let problem = match fs::read_to_string(&path) {
         Ok(text) => match crate::map::readable(&text) {
