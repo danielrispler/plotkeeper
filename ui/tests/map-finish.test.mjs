@@ -25,7 +25,7 @@ test("the head says where the checkout map stands in git, including Personal map
     await new Promise((drawn) => askGit(project, () => drawn(undefined)));
     assert.equal(checkoutWords({ project, personal: false })[0], words, name);
   }
-  const personalHint = "system-map.json is in your checkout and out of Git's view. Track with Git in the map's menu to commit it.";
+  const personalHint = "system-map.json is in your checkout and out of Git's view. Share with the team in the map's ⋯ menu to commit it.";
   // Each row uses a fresh checkout state with no prior draft in the page.
   /** @type {[string, string, boolean, boolean, string[]][]} */
   const personalRows = [
