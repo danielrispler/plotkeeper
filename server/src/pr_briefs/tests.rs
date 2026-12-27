@@ -5345,7 +5345,11 @@ fn an_automatic_write_that_waits_when_another_writer_is_picked_never_starts() {
         prs.settle(1);
         let calls = prs.calls();
         assert_eq!(calls > told, pressed, "{start}");
-        assert_eq!(written(), pressed, "{start}");
+        // The brief's own record says which writer the press ended on.
+        let named = if after { Codex } else { Claude };
+        let by = prs.store().get(1, &head).map(|brief| brief.model);
+        let want = pressed.then(|| named.brief_models()[0].model.to_string());
+        assert_eq!(by, want, "{start}");
         assert!(prs.store().since(1, &head).is_none(), "{start}");
         assert!(prs.tray(1).is_none_or(|info| !info.failed), "{start}");
         // Under Codex, and back under Claude Code, a new PR waits, and the project is asked.
