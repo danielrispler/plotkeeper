@@ -337,7 +337,7 @@ pub enum Opened {
 
 /// The refusal of a map the default branch lacks, whose clone would have no map to read (#1357). Native Windows' sandbox
 /// refusal comes before it: tracking the map would not let the run start there.
-const NOT_IN_GIT: &str = "Back a law reads the map from the default branch, which has no system-map.json yet: use Track with Git in the map's ⋯ menu, then commit and push the map";
+const NOT_IN_GIT: &str = "Back a law reads the map from the default branch, which has no system-map.json yet: use Share with the team in the map's ⋯ menu, then commit and push the map";
 
 const ON_PERSONAL: &str =
     "Back a law reads the map from the default branch, and this law is on your Personal map";

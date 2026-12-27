@@ -14,7 +14,7 @@ use studio_test_support::{Behaviour, calls, fake, git, repo};
 
 const BACK_LAW_LINE: &str = "Back a law needs Claude Code's OS sandbox, which native Windows doesn't have yet. Run plotkeeper inside WSL2 to use it.";
 
-const NOT_IN_GIT_LINE: &str = "Back a law reads the map from the default branch, which has no system-map.json yet: use Track with Git in the map's ⋯ menu, then commit and push the map";
+const NOT_IN_GIT_LINE: &str = "Back a law reads the map from the default branch, which has no system-map.json yet: use Share with the team in the map's ⋯ menu, then commit and push the map";
 
 const LINE: &str = "Background runs need Claude Code's OS sandbox, which native Windows does not have. Inside WSL2 they can run as on Linux.";
 

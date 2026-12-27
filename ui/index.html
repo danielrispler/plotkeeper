@@ -146,8 +146,8 @@
           <button id="map-own-agent" class="btn small" type="button" hidden>Use your own agent</button>
           <button id="map-restore" class="btn small" type="button" hidden>Restore your map</button>
           <p id="map-ignored" hidden></p>
-          <button id="map-track" class="btn small" type="button">Track with Git</button>
-          <button id="keep-current-button" class="btn small" type="button" aria-controls="map-keep" aria-expanded="false">Set up your agents</button>
+          <button id="map-share" class="btn small" type="button">Share with the team…</button>
+          <button id="map-unshare" class="btn small" type="button">Make it Personal again</button>
           <button id="map-start-over" class="btn small" type="button">Start over</button>
         </fieldset>
         <!-- Not recording (#437): while no agent is connected, in the head the base view always shows, never in the story's notice line. -->
@@ -187,7 +187,6 @@
         <section id="map-place" class="map-place" aria-label="Place the new files" hidden></section>
         <section id="map-update" class="map-place map-update" aria-label="Update map" hidden></section>
         <section id="map-law-draft" class="map-place map-law-draft" aria-labelledby="map-law-draft-title" hidden></section>
-        <section id="map-keep" class="map-keep" aria-label="Keep it current" hidden></section>
         <!-- The check's problems of a map read from the checkout, not committed yet (#753): `map.ts` fills it. -->
         <div id="map-problems" class="map-problems" role="status" hidden></div>
         <!-- After connecting an agent (spec #1548): one line that it worked and what makes the first agent show, in a row of its own that opens to a
@@ -311,6 +310,21 @@
       <h2 id="confirm-heading" class="ask-heading">Go ahead?</h2>
       <p id="confirm-lost"></p>
       <div class="ask-buttons"><button type="submit" class="btn" id="confirm-yes" value="confirm">Go ahead</button><button id="confirm-dialog-cancel" type="submit" class="btn" value="cancel" autofocus>Cancel</button></div>
+    </form>
+  </dialog>
+  <!-- Share with the team (spec #1713): the files a press writes and its two ways; `map-keep.ts` fills it. -->
+  <dialog id="share-dialog" class="ask share-dialog" aria-labelledby="share-heading">
+    <form method="dialog">
+      <h2 id="share-heading" class="ask-title">Share this map with your team</h2>
+      <div class="ask-body">
+        <ul id="share-files" class="share-files"></ul>
+      </div>
+      <p id="share-status" class="ask-note" role="status"></p>
+      <div class="ask-buttons">
+        <div id="share-write-way" class="share-way"><button id="share-write" type="button" class="btn" aria-describedby="share-write-note">Write to my checkout</button><span id="share-write-note" class="share-note">Nothing is committed</span></div>
+        <div id="share-pr-way" class="share-way"><button id="share-pr" type="button" class="btn" aria-describedby="share-pr-note">Open a draft PR</button><span id="share-pr-note" class="share-note">Pushes a branch</span></div>
+        <button id="share-cancel" type="submit" class="btn share-cancel" value="cancel" autofocus>Cancel</button>
+      </div>
     </form>
   </dialog>
   <!-- A round full size (spec #998, ticket #1005): the planning view's questions over the map, opened only by Daniel; Esc or a click

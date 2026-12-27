@@ -1,94 +1,307 @@
-// The Keep it current card (spec #753, ticket #766), run on the `tsc` output: when it opens, and the two snippets it holds.
-import { test } from "node:test";
+// Share with the team (spec #1713, ticket #1751), run on the `tsc` output: the menu's two items, the dialog's files and ticks, what each
+// button sends, and what a slow or repeated press leaves.
+import { readFileSync } from "node:fs";
+import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { El, fakeDocument, tauri } from "./dom.mjs";
+import { connect, fakeDocument, Live, tauri } from "./dom.mjs";
 
-// The server's setup texts (`map_setup`): a project on GitHub gets the workflow too, `/w/gitlab` none.
-const file = (name, preview) => ({ file: name, exists: false, present: false, preview });
-const line = "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n";
-const workflow = "name: Map check\non: [pull_request]\njobs:\n  map:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 22\n      - run: npx -y plotkeeper map check\n";
-/** @type {unknown[]} */
-const sent = [];
+const line = "When you change files, update `system-map.json`.\n";
+const workflow = "name: Map check\non: [pull_request]\n";
+const file = (name, preview, present = false) => ({ file: name, exists: present, present, preview });
+const setup = (extra = {}) => ({
+  map: { file: "system-map.json", exists: false }, pr_muted: null, tracked: false, github: true,
+  agent: file("CLAUDE.md", line), ci: file(".github/workflows/map-check.yml", workflow), ...extra,
+});
+const hasMap = "This repository has a map already";
+
+/** @type {[string, any][]} */
+const calls = [];
+// What each command answers: a value, or a function that gives a promise.
+/** @type {Record<string, any>} */
+let answers = {};
 tauri([], (command, args) => {
-  if (command === "map_setup_agents") sent.push(args);
-  return command.startsWith("map_setup") ? { map: { file: "system-map.json", exists: true }, pr_muted: null, tracked: true, agent: file("CLAUDE.md", line), ci: args.project === "/w/gitlab" ? null : file(".github/workflows/map-check.yml", workflow), github: args.project !== "/w/gitlab" } : null;
+  if (command === "map_git") return answers.map_git;
+  calls.push([command, args]);
+  const answer = answers[command];
+  return typeof answer === "function" ? answer(args) : answer;
 });
-globalThis.document = fakeDocument({ body: new El("body") });
-const { askKeep, drawKeep, startKeep } = await import("../../dist/map-keep.js");
+globalThis.HTMLDialogElement = Live;
+const nodes = new Map();
+const at = (id) => {
+  if (!nodes.has(id)) nodes.set(id, connect(new Live("div")));
+  return nodes.get(id);
+};
+globalThis.document = fakeDocument({ body: connect(new Live("body")), getElementById: at }, Live);
+at("confirm-dialog").append(new Live("form"));
 
-const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
-const page = () => ({ box: /** @type {any} */ (document.createElement("div")), button: /** @type {any} */ (document.createElement("button")) });
-const project = "/w/app";
+const { drawShare, openShare, startShare } = await import("../../dist/map-keep.js");
+const { askGit } = await import("../../dist/map-finish.js");
 
-test("Set up your agents shows only while a map is drawn, and the card stays shut until it is asked for", () => {
-  const { box, button } = page();
-  drawKeep(box, button, project, false);
-  assert.equal(button.hidden, true, "no map drawn, no button");
-  assert.equal(box.hidden, true);
-  drawKeep(box, button, project, true);
-  assert.equal(button.hidden, false, "a map is drawn");
-  assert.equal(box.hidden, true, "the card is not open unasked");
+let shown = "/w/app";
+const done = [];
+startShare(() => shown, (project) => done.push(project));
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof Live).flatMap(all)];
+const dialog = () => at("share-dialog");
+const boxes = () => all(at("share-files")).filter((node) => node.tag === "input");
+const press = (id) => at(id).listeners.click();
+const sent = () => calls.filter(([command]) => command !== "map_setup");
+const later = () => {
+  /** @type {any} */
+  const held = {};
+  held.answer = () => new Promise((resolve, reject) => Object.assign(held, { resolve, reject }));
+  return held;
+};
+const state = (extra) => ({ project: "/w/app", status: "loaded", from: "checkout", personal: true, other_map: null, pending: null, ...extra });
+
+beforeEach(async () => {
+  dialog().close();
+  at("confirm-dialog").close();
+  await settle();
+  calls.length = 0;
+  done.length = 0;
+  shown = "/w/app";
+  answers = { map_setup: setup() };
 });
 
-test("the menu action opens the card, and a second press shuts it", () => {
-  const { box, button } = page();
-  const redraw = () => drawKeep(box, button, project, true);
-  startKeep(button, () => project, redraw);
-  button.listeners.click();
-  assert.equal(box.hidden, false);
-  assert.equal(button.getAttribute("aria-expanded"), "true");
-  button.listeners.click();
-  assert.equal(box.hidden, true);
-  assert.equal(button.getAttribute("aria-expanded"), "false");
-});
+/** @param {object} found */
+async function opened(found = setup(), personal = true, project = "/w/app") {
+  answers.map_setup = found;
+  openShare(project, personal);
+  await settle();
+}
 
-test("A closed PR’s Write opens the card for its project, and a map drawn with no card asked for hides it", () => {
-  const { box, button } = page();
-  askKeep(project);
-  drawKeep(box, button, project, true);
-  assert.equal(box.hidden, false, "shown after Accept");
-  drawKeep(box, button, "/w/other", true);
-  assert.equal(box.hidden, true, "another project's card is not open");
-  drawKeep(box, button, project, false);
-  assert.equal(box.hidden, true, "no map drawn, no card");
-});
-
-test("the card holds the server's agent line and, with a GitHub origin, its Actions workflow, each with Copy, without the exclude note", async () => {
-  // (the project, whether its map is Personal, the snippets the card shows, what it says of CI in place of the workflow)
-  /** @type {[string, boolean, string[], string | null][]} */
+test("the menu names the share by the map on screen, and offers Make it Personal again only where the server would take it", async () => {
+  const closed = { number: 7, closed: true };
+  const share = "Share with the team…";
+  const agents = "Agent instructions and CI…";
+  // (the state, whether HEAD holds its map, the share item's words or none, whether Make it Personal again shows)
   const rows = [
-    ["/w/github", false, [line, workflow], null],
-    ["/w/gitlab", false, [line], null],
-    ["/w/github", true, [line], "CI can't see a map kept out of Git"],
-    // CI is offered only on GitHub, so a Personal map elsewhere hears nothing of it.
-    ["/w/gitlab", true, [line], null],
+    ["a Personal map", state({}), null, share, false],
+    ["a Personal map beside a team's: the server refuses to share it", state({ other_map: "team" }), null, null, false],
+    ["a map at the root in no commit", state({ personal: false, project: "/w/root" }), false, share, true],
+    ["a map a commit holds", state({ personal: false, project: "/w/held" }), true, agents, false],
+    ["a map at the root before Git answered", state({ personal: false, project: "/w/unknown" }), null, share, false],
+    ["the team's map in no commit, beside a Personal one", state({ personal: false, other_map: "mine", project: "/w/both" }), false, share, false],
+    ["the default branch's map", state({ personal: false, from: "default-branch" }), null, agents, false],
+    ["a map waiting on an open PR", state({ personal: false, from: "pending-pr", pending: { number: 7, closed: false } }), null, agents, false],
+    ["a map of a closed PR", state({ personal: false, from: "pending-pr", pending: closed }), null, agents, true],
+    ["a map of a closed PR beside a Personal one", state({ personal: false, from: "pending-pr", pending: closed, other_map: "mine" }), null, agents, false],
   ];
-  for (const [asked, personal, shown, ci] of rows) {
-    const { box, button } = page();
-    askKeep(asked);
-    drawKeep(box, button, asked, true, personal);
-    assert.match(box.text, /Reading what to add/, asked);
-    // The server answers, and the card draws again with its texts.
-    await new Promise((done) => setTimeout(done, 0));
-    const nodes = all(box);
-    const snippets = nodes.filter((node) => node.tag === "pre").map((node) => node.text);
-    assert.deepEqual(snippets, shown, asked);
-    assert.equal(nodes.filter((node) => node.getAttribute("aria-label")?.startsWith("Copy")).length, shown.length, asked);
-    assert.doesNotMatch(box.text, /\.git\/info\/exclude/, asked);
-    const muted = nodes.find((node) => node.tag === "section" && node.text.startsWith("For CI") && !all(node).some((each) => each.tag === "pre"));
-    assert.equal(muted?.text.slice("For CI".length) ?? null, ci, `${asked}, Personal ${personal}`);
+  for (const [name, now, inHead, words, back] of rows) {
+    if (inHead !== null) {
+      answers.map_git = { in_head: inHead, changed: true, branch: "main", pushed: false, left_out: [] };
+      askGit(now.project, () => {});
+      await settle();
+    }
+    drawShare(now, true);
+    assert.equal(at("map-share").hidden ? null : at("map-share").textContent, words, name);
+    assert.equal(at("map-unshare").hidden, !back, name);
+  }
+  drawShare(state({}), false);
+  assert.deepEqual([at("map-share").hidden, at("map-unshare").hidden], [true, true], "no live map, no items");
+});
+
+test("each form of the dialog shows its files, ticks none, and sends the ticks by the button pressed", async () => {
+  // (the form, what map_setup answers, whether the map is Personal, the files shown, the buttons, the button pressed, the ticks, what it sends)
+  const both = ["CLAUDE.md", ".github/workflows/map-check.yml"];
+  /** @type {[string, object, boolean, string[], boolean[], string, boolean[], string][]} */
+  const rows = [
+    ["Personal", setup(), true, ["system-map.json", ...both], [true, true], "share-write", [false, false], "map_share"],
+    ["Personal", setup(), true, ["system-map.json", ...both], [true, true], "share-pr", [true, false], "map_share_pr"],
+    ["Personal, off GitHub", setup({ github: false, ci: null }), true, ["system-map.json", "CLAUDE.md"], [true, true], "share-write", [true], "map_share"],
+    ["found at the root", setup({ pr_muted: hasMap }), false, ["system-map.json", ...both], [true, true], "share-write", [false, true], "map_share"],
+    ["Shared", setup({ tracked: true }), false, both, [true, false], "share-write", [true, true], "map_setup_agents"],
+  ];
+  for (const [form, found, personal, files, [write, pr], button, ticks, command] of rows) {
+    calls.length = 0;
+    await opened(found, personal);
+    assert.equal(dialog().open, true, form);
+    assert.deepEqual(all(at("share-files")).filter((node) => node.className === "share-path").map((node) => node.textContent), files, form);
+    assert.equal(at("share-files").textContent.includes(line), true, `${form}: what is written`);
+    assert.deepEqual(boxes().map((box) => box.checked), ticks.map(() => false), `${form}: no box ticked, and none for the map`);
+    assert.deepEqual([!at("share-write").hidden, !at("share-pr").hidden], [write, pr], form);
+    assert.deepEqual(sent(), [], `${form}: nothing is written before a press`);
+    boxes().forEach((box, i) => {
+      box.checked = ticks[i];
+    });
+    press(button);
+    await settle();
+    assert.deepEqual(sent(), [[command, { project: "/w/app", agent: ticks[0], ci: ticks[1] ?? false }]], form);
+    assert.equal(dialog().open, false, `${form}: done`);
+  }
+  assert.equal(done.length, rows.length, "the map is read again after each");
+});
+
+test("the headings and captions say what each press does, and a muted draft PR says why and sends nothing", async () => {
+  await opened();
+  assert.equal(at("share-heading").textContent, "Share this map with your team");
+  // The other button's words never change, so the page holds them.
+  assert.match(readFileSync(new URL("../index.html", import.meta.url), "utf8"), />Write to my checkout<\/button><span id="share-write-note" class="share-note">Nothing is committed</);
+  assert.equal(at("share-pr-note").textContent, "Pushes a branch");
+  dialog().close();
+  await opened(setup({ tracked: true }), false);
+  assert.equal(at("share-heading").textContent, "Agent instructions and CI");
+  dialog().close();
+  await opened(setup({ pr_muted: hasMap }), false);
+  assert.equal(at("share-pr").getAttribute("aria-disabled"), "true");
+  assert.equal(at("share-pr-note").textContent, hasMap);
+  press("share-pr");
+  await settle();
+  assert.deepEqual(sent(), []);
+});
+
+test("a file that has what a tick would add gets no box", async () => {
+  await opened(setup({ agent: file("CLAUDE.md", line, true) }));
+  assert.equal(boxes().length, 1);
+  assert.match(at("share-files").textContent, /CLAUDE\.md.*Already there/);
+  dialog().close();
+  await opened(setup({ tracked: true, agent: file("CLAUDE.md", line, true), ci: file("x.yml", workflow, true) }), false);
+  assert.equal(at("share-write").hidden, true, "a Shared map with nothing to add has nothing to write");
+});
+
+test("a failure stays in the dialog with the server's sentence, and the ticks stay", async () => {
+  const why = "Git ignores system-map.json by .gitignore:3:*.json: remove that rule to share the map";
+  answers.map_share = () => Promise.reject(why);
+  await opened();
+  boxes()[1].checked = true;
+  press("share-write");
+  await settle();
+  assert.equal(dialog().open, true);
+  assert.equal(at("share-status").textContent, why);
+  assert.deepEqual(boxes().map((box) => box.checked), [false, true]);
+  assert.equal(at("share-write").getAttribute("aria-disabled"), null, "it can be pressed again");
+  press("share-write");
+  await settle();
+  assert.equal(sent().length, 2);
+});
+
+test("a setup that cannot be read says so, with no button to write by", async () => {
+  answers.map_setup = () => Promise.reject("CLAUDE.md cannot be read: permission denied");
+  openShare("/w/app", true);
+  await settle();
+  assert.equal(at("share-status").textContent, "CLAUDE.md cannot be read: permission denied");
+  assert.deepEqual([at("share-write").hidden, at("share-pr").hidden], [true, true]);
+});
+
+test("a redraw of the map while the dialog is open changes neither its ticks nor its focus", async () => {
+  await opened();
+  const [agent, ci] = boxes();
+  agent.checked = true;
+  ci.focus();
+  drawShare(state({}), true);
+  drawShare(state({ other_map: "team" }), true);
+  // The timeline and a past commit hide the menu's items, not the dialog.
+  drawShare(state({}), false);
+  assert.equal(dialog().open, true);
+  assert.deepEqual(boxes(), [agent, ci]);
+  assert.deepEqual([agent.checked, ci.checked], [true, false]);
+  assert.equal(globalThis.document.activeElement, ci);
+  openShare("/w/app", true);
+  assert.deepEqual(boxes(), [agent, ci], "a second open leaves it as it is");
+});
+
+test("another project, or a map that goes, closes the dialog with nothing sent", async () => {
+  for (const [name, now] of [["another project", state({ project: "/w/other" })], ["a project not read yet", null], ["the map is gone", state({ status: "none" })]]) {
+    await opened();
+    drawShare(now, false);
+    assert.equal(dialog().open, false, name);
+    press("share-write");
+    await settle();
+    assert.deepEqual(sent(), [], name);
   }
 });
 
-test("the card's one button sends both ticks, and no workflow where the card shows none", async () => {
-  for (const [asked, ci] of /** @type {[string, boolean][]} */ ([["/w/github", true], ["/w/gitlab", false]])) {
-    const { box, button } = page();
-    askKeep(asked);
-    drawKeep(box, button, asked, true);
-    await new Promise((done) => setTimeout(done, 0));
-    sent.length = 0;
-    all(box).find((node) => node.tag === "button" && node.text.startsWith("Add agent line")).listeners.click();
-    await new Promise((done) => setTimeout(done, 0));
-    assert.deepEqual(sent, [{ project: asked, agent: true, ci }]);
+test("an answer that arrives after Cancel opens nothing, fills nothing and still reads the map again", async () => {
+  const read = later();
+  answers.map_setup = read.answer;
+  openShare("/w/app", true);
+  await settle();
+  dialog().close();
+  read.resolve(setup());
+  await settle();
+  assert.equal(dialog().open, false);
+  assert.equal(boxes().length, 0);
+  // The reply of an earlier opening never fills a later one.
+  const first = later();
+  answers.map_setup = first.answer;
+  openShare("/w/one", true);
+  await settle();
+  dialog().close();
+  await opened(setup({ agent: file("AGENTS.md", line) }), true, "/w/two");
+  first.resolve(setup());
+  await settle();
+  assert.match(at("share-files").textContent, /AGENTS\.md/);
+  press("share-write");
+  await settle();
+  assert.deepEqual(sent().map(([, args]) => args.project), ["/w/two"]);
+
+  /** @type {[string, (held: any) => void][]} */
+  const ends = [["a success", (held) => held.resolve(null)], ["a refusal", (held) => held.reject("There is no map to share")]];
+  for (const [name, finish] of ends) {
+    dialog().close();
+    done.length = 0;
+    const write = later();
+    answers.map_share = write.answer;
+    await opened();
+    press("share-write");
+    dialog().close();
+    finish(write);
+    await settle();
+    assert.equal(dialog().open, false, name);
+    assert.equal(done.length, name === "a success" ? 1 : 0, name);
   }
+});
+
+test("a press on its way takes no second one, also from the dialog opened again", async () => {
+  const write = later();
+  answers.map_share = write.answer;
+  await opened();
+  press("share-write");
+  press("share-write");
+  press("share-pr");
+  assert.equal(at("share-status").textContent, "Writing…");
+  dialog().close();
+  await opened();
+  press("share-write");
+  press("share-pr");
+  await settle();
+  assert.deepEqual(sent().map(([command]) => command), ["map_share"]);
+  write.resolve(null);
+  await settle();
+  assert.equal(dialog().open, false, "its files are written, so the dialog opened again closes too");
+});
+
+test("Make it Personal again asks first, says what stays, and sends one unshare", async () => {
+  const yes = () => at("confirm-dialog").childNodes[0].onsubmit({ submitter: { value: "confirm" } });
+  const no = () => at("confirm-dialog").childNodes[0].onsubmit({ submitter: { value: "cancel" } });
+  const ask = async (answer) => {
+    press("map-unshare");
+    answer();
+    at("confirm-dialog").close();
+    await settle();
+  };
+  await ask(no);
+  assert.match(at("confirm-lost").textContent, /agent file.*workflow.*yours to undo/);
+  assert.deepEqual(sent(), []);
+  const back = later();
+  answers.map_unshare = back.answer;
+  await ask(yes);
+  await ask(yes);
+  assert.deepEqual(sent(), [["map_unshare", { project: "/w/app" }]]);
+  back.resolve(null);
+  await settle();
+  assert.deepEqual(done, ["/w/app"]);
+  calls.length = 0;
+  press("map-unshare");
+  shown = "/w/other";
+  yes();
+  await settle();
+  assert.deepEqual(sent(), [], "the question was about another project's map");
+});
+
+test("the page holds no card of the agent files and no Track with Git, so a Personal map is offered the agent line in the dialog alone", () => {
+  const page = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  for (const gone of ['id="map-keep"', "keep-current-button", "map-track", "Keep it current", "Set up your agents", "Track with Git"]) assert.ok(!page.includes(gone), gone);
 });
