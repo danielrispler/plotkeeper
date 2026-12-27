@@ -10,6 +10,8 @@ npx plotkeeper
 
 Runs locally. Free to explore. You choose when to use an AI model. [See what is sent, and when](docs/privacy.md).
 
+On a repository that isn't yours? The map you explain is saved for you alone, outside your project's files: it lives in the repository's `.git` folder, so no commit or push takes it along. **Share with the team** is a press of its own.
+
 Works with Claude Code, Codex, Antigravity CLI, Cursor, OpenCode, Qwen Code, GitHub Copilot and Cline, on macOS, Linux and Windows (preview). PR explanations need Claude Code.
 
 [Play with it in your browser](https://plotkeeper.dev/play/) · [Watch the film](https://plotkeeper.dev/film/) · [Read the docs](#documentation)
