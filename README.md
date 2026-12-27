@@ -10,6 +10,8 @@ npx plotkeeper
 
 Runs locally. Free to explore. You choose when to use an AI model. [See what is sent, and when](docs/privacy.md).
 
+Your map is yours alone, outside the project's files, until you press **Share with the team**.
+
 Works with Claude Code, Codex, Antigravity CLI, Cursor, OpenCode, Qwen Code, GitHub Copilot and Cline, on macOS, Linux and Windows (preview). PR explanations need Claude Code.
 
 [Play with it in your browser](https://plotkeeper.dev/play/) · [Watch the film](https://plotkeeper.dev/film/) · [Read the docs](#documentation)
@@ -60,8 +62,6 @@ Built independently by [Daniel Rispler](https://github.com/danielrispler). Feedb
 
 <details>
 <summary><b>What each agent shows</b></summary>
-
-All eight show on the map while they work, with the files each turn changed.
 
 | Agent | Says when it needs you | Context size | Sessions already open when you connect |
 | --- | :---: | :---: | --- |

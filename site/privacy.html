@@ -21,13 +21,15 @@
   <!-- The same policy as docs/privacy.md: change both together. -->
   <main id="main" class="doc">
       <h1>Privacy policy</h1>
-      <p class="note">Last updated: <time datetime="2026-12-26">26 December 2026</time></p>
+      <p class="note">Last updated: <time datetime="2026-12-27">27 December 2026</time></p>
       <p>plotkeeper runs on your computer. It has no account, no telemetry, no analytics, no crash reports and no update check, and the project runs no server that receives your data.</p>
       <p>It does send some of your work to other companies: the AI provider that writes its texts, and GitHub. <strong>PR briefs and map text reviews send code to the provider behind Claude Code. Up to version 0.11.2 they are on by default. Later versions ask first: they are off until you press for one PR or turn them on for a project.</strong> This page lists everything that is sent, and when.</p>
       <h2>What stays on your computer</h2>
       <ul>
       <li><strong>The record of your sessions.</strong> Hooks in your coding agents write each event to files in plotkeeper’s data folder: your prompts, the agents’ replies, the tools they used, commands with the end of their output, and file paths and changes (not the contents of a <a href="#never">secret-named file</a>). plotkeeper also reads the transcripts your agents keep on your disk. It saves what it read of each session in the same folder. A session that ended, or that you hid, and has been silent for a week gets a file of its own there, with its prompts, replies, commands and file names.</li>
-      <li><strong>What plotkeeper makes from it:</strong> summaries, notes, PR briefs, map state and settings. They are plain files in the same folder. A map you build is also saved as <code>system-map.json</code> in its project.</li>
+      <li><strong>What plotkeeper makes from it:</strong> summaries, notes, PR briefs, map state and settings. They are plain files in the same folder.</li>
+      <li><strong>Your map.</strong> A map you build is for you alone until you press <strong>Share with the team</strong>. It is <code>plotkeeper/system-map.json</code> inside the repository’s <code>.git</code> folder, outside your project’s files, so no commit or push takes it along. plotkeeper keeps a backup copy in its data folder: if you delete the clone, the map goes with it and the backup stays. A map an earlier version saved at the project’s root moves into <code>.git</code> when you open the project. Sharing writes it into your checkout as <code>system-map.json</code>, or opens a draft PR with it.</li>
+      <li><strong>The <code>.plotkeeper/</code> folder.</strong> When you copy the prompt for your own agent to write or update your map, plotkeeper makes this folder at the root of the project’s main checkout. For an update it puts a copy of your map there. Git ignores everything in it. Once the agent’s map passes the check, plotkeeper saves it as your map and removes the folder. Until then the folder stays.</li>
       <li><strong>The page.</strong> It is served on <code>127.0.0.1</code> only, behind a private token, and loads nothing from other sites. A link to GitHub opens only when you click it.</li>
       <li><strong>API keys</strong> you paste are kept in the macOS Keychain, the Linux Secret Service or the Windows Credential Manager, and sent only to the API they belong to. On Windows, other programs you run under the same Windows user may be able to read a key kept this way.</li>
       </ul>
@@ -55,7 +57,7 @@
       <p><strong>Up to version 0.11.2 these are on by default.</strong> In later versions they are off until you turn them on: they start on their own only in a project you turned on. You answer for each project: the PR panel asks on an open PR, and Settings has the switch. In every version they start on their own only while plotkeeper runs, when the <code>claude</code> command is installed. They use Claude Code whatever writer you pick, and they need a project with a system map.</p>
       <ul>
       <li><strong>PR briefs.</strong> When a pull request of the project is open and not a draft, whoever wrote it. Sent: its title and description, the issue it closes, its check results, the system map, and up to 64 KB of the diff. In later versions, the PRs already open when you turn a project on are not sent until you open or press for one, or it gets a new push. Of the PRs already open when plotkeeper starts, it sends only those whose last commit is under 2 hours old, at most 3 in each project; the others wait until you open them. A new push to the PR can send it again.</li>
-      <li><strong>Map text reviews.</strong> After a brief of your own PR, when that PR changes map text. Claude Code gets a copy of the project’s files at that PR, with tools that can only read and search files. In later versions one case starts without the switch: the review of a PR that you opened with Draft laws or Keep.</li>
+      <li><strong>Map text reviews.</strong> After a brief of your own PR, when that PR changes map text. Claude Code gets a copy of the project’s files at that PR, with tools that can only read and search files. In later versions one case starts without the switch: the review of a PR that you opened for drafted laws.</li>
       </ul>
       <p>In later versions, if your <code>settings.json</code> already has <code>prBriefs.auto</code> set to <code>true</code>, every project with no answer of its own counts as turned on.</p>
       <h3>Off until you turn it on</h3>
@@ -98,7 +100,7 @@
       <ul>
       <li><strong>On by default, <code>gh</code>:</strong> plotkeeper asks GitHub about your branches’ pull requests and issues, the project’s open PRs, and its latest CI run. It asks at a start, when an agent’s turn ends, and when you open or return to the page. GitHub sees the repository, your GitHub user, branch names and PR and issue numbers, not your code.</li>
       <li><strong>On by default, <code>git fetch</code>:</strong> for a project whose map you have opened, when you open or return to the map and when a turn ends. It also runs for any project when the PR of an agent’s worktree merges, and a map text review fetches its PR. Later versions also get the commits of an open PR that your copy of the repository lacks, such as one from a fork, when plotkeeper looks at that PR or you open it. A fetch only downloads.</li>
-      <li><strong>Only after you press a button that proposes a change</strong> (Open draft PR, Open a draft PR, Open a PR, Draft laws, or Keep on a drafted law): the change is pushed to a new branch and a draft PR is opened. When the map is on your default branch, Draft laws does this by itself once its laws are written.</li>
+      <li><strong>Only after you press a button that proposes a change</strong> (Open draft PR, Open a draft PR, Open a draft PR with all, or Open a PR): the change is pushed to a new branch and a draft PR is opened.</li>
       </ul>
       <h2>Other connections</h2>
       <ul>
@@ -112,9 +114,9 @@
       <dt>Everything plotkeeper starts</dt>
       <dd>Stop plotkeeper with <code>Ctrl+C</code>. A background run already going finishes by itself, within 30 minutes; cancel it on the map first.</dd>
       <dt>PR briefs and map text reviews, up to 0.11.2</dt>
-      <dd>Turn off &ldquo;Write PR briefs and review map text automatically&rdquo; in Settings (<code>prBriefs.auto</code> in <code>settings.json</code>, on by default): none then starts by itself, except a map text review of a PR that Draft laws or Keep opened. Opening a brief or pressing &ldquo;Review map text&rdquo; still runs one. They also do not run when plotkeeper finds no <code>claude</code> command at its start. Any other PR left as a draft gets no brief and no review.</dd>
+      <dd>Turn off &ldquo;Write PR briefs and review map text automatically&rdquo; in Settings (<code>prBriefs.auto</code> in <code>settings.json</code>, on by default): none then starts by itself, except a map text review of a PR you opened for drafted laws. Opening a brief or pressing &ldquo;Review map text&rdquo; still runs one. They also do not run when plotkeeper finds no <code>claude</code> command at its start. Any other PR left as a draft gets no brief and no review.</dd>
       <dt>PR briefs and map text reviews, later versions</dt>
-      <dd>They are off until you turn a project on. To turn it off again, open its map and switch off &ldquo;Explain PRs automatically in &lt;project&gt;&rdquo; in Settings (its entry under <code>prBriefs.projects</code> in <code>settings.json</code>; <code>prBriefs.auto</code> covers the projects with no entry). None then starts by itself, and a review still waiting in the queue is dropped unless you asked for it; one already running finishes. The exception is the map text review of a PR that Draft laws or Keep opened. Pressing Explain this PR or Review map text still runs one.</dd>
+      <dd>They are off until you turn a project on. To turn it off again, open its map and switch off &ldquo;Explain PRs automatically in &lt;project&gt;&rdquo; in Settings (its entry under <code>prBriefs.projects</code> in <code>settings.json</code>; <code>prBriefs.auto</code> covers the projects with no entry). None then starts by itself, and a review still waiting in the queue is dropped unless you asked for it; one already running finishes. The exception is the map text review of a PR you opened for drafted laws. Pressing Explain this PR or Review map text still runs one.</dd>
       <dt>Session texts</dt>
       <dd>Stop plotkeeper, remove <code>summaries.writer</code> from <code>settings.json</code>, and put <code>{&quot;open&quot;: false}</code> in <code>writer-gate.json</code>. Both files are in the data folder. Or pick a local Ollama to keep the texts on your computer.</dd>
       <dt>GitHub lookups</dt>
@@ -129,6 +131,7 @@
       <p>Saved diffs, event log days, summaries and sessions can each be deleted by themselves:</p>
       <ul>
       <li><strong>Saved diffs:</strong> press <strong>Delete saved diffs</strong> in Settings, with the repository on screen. Git erases the data at its next clean-up; <code>git gc --prune=now</code> does it now.</li>
+      <li><strong>A map:</strong> press <strong>Start over</strong> in the map’s menu, or delete <code>plotkeeper/system-map.json</code> in the repository’s <code>.git</code> folder. Its backup copy stays in the data folder.</li>
       <li><strong>Event log days:</strong> stop plotkeeper and delete the files in the data folder’s <code>events/</code> folder, named by date.</li>
       <li><strong>Summaries:</strong> stop plotkeeper and delete <code>summaries.json</code> and <code>agent-summaries.json</code> in the data folder.</li>
       <li><strong>Sessions:</strong> stop plotkeeper and delete <code>studio-state.json</code>, its older copies, <code>decisions.json</code> (your answers) and the <code>sessions/</code> and <code>asks/</code> folders in the data folder. Summaries that an earlier version kept hold the diffs of their turns, so delete those as above too. The next start reads the sessions of the event log’s days again, so delete those days too if they should go.</li>
@@ -146,7 +149,7 @@
       </li>
       <li><p>Delete the background runs’ folder: <code>~/Library/Caches/plotkeeper/</code> on macOS, <code>~/.cache/plotkeeper/</code> or <code>plotkeeper/</code> in your <code>$XDG_CACHE_HOME</code> on Linux. On Windows they are inside the folder in step 3.</p></li>
       <li><p>Clear your browser’s data for <code>127.0.0.1</code>.</p></li>
-      <li><p>Delete <code>system-map.json</code> from a project if you no longer want its map.</p></li>
+      <li><p>Delete the maps you no longer want. <code>plotkeeper uninstall</code> leaves them, and ends by saying where the ones it knows of are. In such a repository, delete the <code>.git/plotkeeper/</code> folder, and <code>.plotkeeper/</code> if it is there. A map an earlier version saved, in a project you have not opened since, is still <code>system-map.json</code> at its root. A map you shared is a file of the project.</p></li>
       </ol>
       <p>What an AI provider or GitHub already received is under their policies; ask them to delete it.</p>
       <h2>Questions and changes</h2>
