@@ -40,6 +40,19 @@ pub struct Chosen {
     pub model: String,
 }
 
+impl Chosen {
+    /// Itself when a press named it, else what the press needs (`PrBriefs::chosen_as`).
+    pub(super) fn named(self, named: WriterKind) -> Result<Self, String> {
+        if self.kind == named {
+            return Ok(self);
+        }
+        let (now, was) = (self.kind.agent(), named.agent());
+        Err(format!(
+            "another press: {now} writes explanations now, not {was}."
+        ))
+    }
+}
+
 /// A program and model that can write explanations, as the page lists it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BriefWriterRow {
@@ -270,14 +283,7 @@ impl PrBriefs {
     /// `chosen` for a press whose words named `named`: another one chosen since, by another tab or by hand, gets nothing until a press
     /// names it.
     pub fn chosen_as(&self, named: WriterKind) -> Result<Chosen, String> {
-        let chosen = self.chosen()?;
-        if chosen.kind != named {
-            let (now, was) = (chosen.kind.agent(), named.agent());
-            return Err(format!(
-                "another press: {now} writes explanations now, not {was}."
-            ));
-        }
-        Ok(chosen)
+        self.chosen()?.named(named)
     }
 
     fn found(&self, kind: WriterKind) -> bool {

@@ -303,11 +303,7 @@ pub fn pr_brief(
             .latest(number)
             .map(|latest| Opened::Brief(Box::new(view_of(&project, &store, latest, true)))));
     }
-    if let (Some(_), Some(named)) = (&chosen, press) {
-        briefs
-            .chosen_as(named)
-            .map_err(|needs| format!("Explaining a PR needs {needs}"))?;
-    }
+    let chosen = for_press(chosen, press)?;
     // Without its writer a full brief cannot be rewritten, so the latest one opens; a short brief, made by code, is written as ever.
     if chosen.is_none()
         && let Some(latest) = store.latest(number).filter(|b| !b.short)
@@ -459,6 +455,15 @@ fn wants_gh(story: &StoredBrief) -> bool {
         story.partial_facts.commit_only,
         Some(CommitOnly::NoGh | CommitOnly::NoAccount)
     )
+}
+
+/// `chosen` for a write that `press` may have asked for: refused when the press named another writer.
+fn for_press(chosen: Option<Chosen>, press: Option<WriterKind>) -> Result<Option<Chosen>, String> {
+    let (Some(chosen), Some(named)) = (chosen.clone(), press) else {
+        return Ok(chosen);
+    };
+    let chosen = chosen.named(named);
+    (chosen.map(Some)).map_err(|needs| format!("Explaining a PR needs {needs}"))
 }
 
 /// Only an explicit request for a landing may start a past story.
