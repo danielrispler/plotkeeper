@@ -13,9 +13,9 @@
 use crate::outgoing::{Clearing, add_up, pieces};
 use crate::pr_brief::{
     Also, BUDGET, Brief, BriefRecord, BriefWriter, BudgetRecord, Chapter, CheckContext, Facts,
-    FileDiff, Hop, INSTRUCTIONS, PartialFacts, PrMeta, Shape, Step, TaggedTest, check_brief,
-    cut_to, facts_block, flow_key, gather, ids, norm_quote, object_in, prompt, prose_flags,
-    section, split_diff, test_name,
+    FileDiff, Hop, INSTRUCTIONS, PartialFacts, PrMeta, PrSource, Shape, Step, TaggedTest,
+    check_brief, cut_to, facts_block, flow_key, gather, gather_on_map, ids, norm_quote, object_in,
+    prompt, prose_flags, section, split_diff, test_name,
 };
 use crate::pr_brief_check::{
     ClaimFlag, Stage, add_claim_flags, check_claims, labelled, retry_flagged,
@@ -1286,7 +1286,7 @@ fn check_story(
     }
     .map_err(|error| match error {
         CallError::Failed(why) => format!("the claim check gave nothing: {why}").into(),
-        not_sent @ CallError::NotSent(_) => not_sent,
+        refused => refused,
     })?;
     let none = BTreeSet::new();
     record.claim_flags_before = labelled(&claims, &none);
@@ -1460,14 +1460,7 @@ pub fn gather_catch_up(
     fog: &[String],
     passed_map: Option<&str>,
 ) -> Result<CatchUpSource, String> {
-    let (Some(oldest), Some(newest)) = (fog.first(), fog.last()) else {
-        return Err("the part has no fog".into());
-    };
-    // The oldest entry's parent; a root commit has none, so the empty tree stands in.
-    let base = git(repo, &["rev-parse", &format!("{oldest}^")], "")
-        .or_else(|_| git(repo, &["hash-object", "-t", "tree", "--stdin"], ""))?
-        .trim()
-        .to_string();
+    let (base, newest) = range_of(repo, fog)?;
     let pr = gather(repo, &base, newest, PrMeta::default(), passed_map)?;
     // No map before the oldest entry: everything on the part is new. A passed map placed it: it has no diff, as in a PR brief.
     let map_before = git(
@@ -1482,6 +1475,40 @@ pub fn gather_catch_up(
             .map(String::from)
     })
     .unwrap_or_default();
+    source_of(repo, part, fog, pr, map_before)
+}
+
+/// [`gather_catch_up`] of a part of `map`, a map no commit holds: it places every entry, whatever map the commits have.
+pub fn gather_catch_up_on(
+    repo: &Path,
+    part: &str,
+    fog: &[String],
+    map: &str,
+) -> Result<CatchUpSource, String> {
+    let (base, newest) = range_of(repo, fog)?;
+    let pr = gather_on_map(repo, &base, newest, map)?;
+    source_of(repo, part, fog, pr, map.into())
+}
+
+/// What a catch-up over `fog` compares: the oldest entry's parent and the newest entry.
+fn range_of<'a>(repo: &Path, fog: &'a [String]) -> Result<(String, &'a str), String> {
+    let (Some(oldest), Some(newest)) = (fog.first(), fog.last()) else {
+        return Err("the part has no fog".into());
+    };
+    // A root commit has no parent, so the empty tree stands in.
+    let base = git(repo, &["rev-parse", &format!("{oldest}^")], "")
+        .or_else(|_| git(repo, &["hash-object", "-t", "tree", "--stdin"], ""))?;
+    Ok((base.trim().to_string(), newest))
+}
+
+/// The source of the catch-up of `part` over `fog`, whose range `pr` holds.
+fn source_of(
+    repo: &Path,
+    part: &str,
+    fog: &[String],
+    pr: PrSource,
+    map_before: String,
+) -> Result<CatchUpSource, String> {
     // One read for every entry: a long fog list took over a second with two reads each. A merge commit is read against its first
     // parent, as the fog walks it.
     let log = git(

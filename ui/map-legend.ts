@@ -6,7 +6,7 @@
 import { currentSurface, onSurface } from "./map-surface.js";
 import { element, hint, keyed, patch, text } from "./dom.js";
 import { inAgentColours, type LogoKey, logoMark } from "./logos.js";
-import { languagesLine, own, type Part } from "./map-model.js";
+import { languagesLine, own, thinOnly, type Part } from "./map-model.js";
 import { mistIntroduction } from "./introduce.js";
 import { lookWords } from "./words.js";
 import type { MapView } from "./map.js";
@@ -48,7 +48,7 @@ function liveRows({ state, scrub }: Pick<MapView, "state" | "scrub">, parts: Par
     row("broken", text("span", "", "law-broken"), "A test that backs a law failed on main"),
     // A personal map's mist comes from its own reads alone, and never says why it is stronger.
     ...(state.personal && !misted ? [] : [row("mist", hint(keyed(swatch("thin"), "legend mist swatch"), mistIntroduction), "Mist: changes you haven't caught up on")]),
-    ...(state.personal ? [] : [row("thick", swatch("thick"), "Stronger mist: laws, links or flows changed")]),
+    ...(thinOnly(state) ? [] : [row("thick", swatch("thick"), "Stronger mist: laws, links or flows changed")]),
   ];
 }
 

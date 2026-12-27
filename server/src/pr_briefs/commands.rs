@@ -1,13 +1,15 @@
 //! The commands and lookups the server answers about briefs, by project.
 
 use super::{
-    BriefView, BusyGuard, ChangedFile, Chosen, Did, ExplainUsage, GitReading, Opened, PastOffer,
-    PastReason, PastState, PrPanel, Reading, Writing, chapter_titles, chapters_read, end_lookup,
-    is_story, lit_parts, on_lookup, on_open, on_open_since, since_read, since_view, view_of,
+    BriefView, BriefWriters, BusyGuard, ChangedFile, Chosen, Did, ExplainUsage, GitReading, Opened,
+    PastOffer, PastReason, PastState, PrPanel, Reading, Writing, chapter_titles, chapters_read,
+    end_lookup, is_story, lit_parts, on_lookup, on_open, on_open_since, since_read, since_view,
+    view_of,
 };
 use crate::App;
 use crate::prs::Ready;
-use crate::settings::{PrConsent, pr_consent};
+use crate::runner::Kind;
+use crate::settings::{PrConsent, explains_alone, pr_consent};
 use serde::Serialize;
 use std::{path::Path, sync::Arc};
 use studio_understanding::{
@@ -188,8 +190,8 @@ pub fn lookup_later(
             // Without a writer a PR that changes the map but fogs nothing still gets its short brief and its head's map check, and a
             // read is still carried over. So does one of a project that is not "on" (#1486), read now, so a change takes effect with
             // no restart (#1206).
-            let on = briefs.answer(&project) == PrConsent::On;
-            let chosen = briefs.chosen().ok().filter(|_| on);
+            let (chosen, reviews) = briefs.alone(&project);
+            let still = || briefs.still(&project, pr.number, chosen.as_ref());
             let Some(store) = store_of(&project) else {
                 return;
             };
@@ -198,14 +200,7 @@ pub fn lookup_later(
             };
             let seen = briefs.seen_of(&project);
             let reading = reading_of(&project);
-            let with = Writing {
-                writer: chosen
-                    .as_ref()
-                    .map(|c| c.writer.as_ref() as &dyn BriefWriter),
-                model: chosen.as_ref().map_or("", |c| c.model.as_str()),
-                store: &store,
-                reading: reading.as_ref().map(|r| r as &dyn Reading),
-            };
+            let with = writing(chosen.as_ref(), &store, reading.as_ref(), Some(&still));
             let did = on_lookup(
                 &with,
                 &seen,
@@ -224,22 +219,14 @@ pub fn lookup_later(
             end_lookup(
                 claim,
                 did,
-                |press| {
-                    let again = pr_brief(&app, project.clone(), pr.number, true, press);
-                    if let Err(why) = again {
-                        log::warn!(
-                            "pr brief of #{} asked for during a lookup: {why}",
-                            pr.number
-                        );
-                    }
-                },
+                |press| open_again(&app, &project, pr.number, press),
                 || {
                     app.events
                         .emit("map-landed", serde_json::json!(project.clone()));
                 },
             );
             // A brief stored at this head may start its map text review; an "on" saved since this lookup began starts none (#1486).
-            if on && matches!(did, Did::Wrote | Did::Carried) {
+            if reviews && matches!(did, Did::Wrote | Did::Carried) {
                 app.reviews.brief_stored(&project, pr.number, &pr.head);
             }
         }));
@@ -247,19 +234,55 @@ pub fn lookup_later(
     looking
 }
 
-/// Saves `project`'s answer to "may its PRs be explained automatically?" (`settings::save_pr_briefs_auto`), and tells every page, whose
-/// map, tray and panel follow it. Returns the settings' new text.
+/// Who checks a map's text by itself here, of the settings' choice: none when its program is not installed or no review can run.
+fn reviewer(app: &App) -> Option<WriterKind> {
+    let reviews = app.runner.require_sandbox(Kind::MapReview).is_ok() && app.runner.harness_found();
+    reviews.then(crate::settings::reviewer).flatten()
+}
+
+/// Who writes explanations, and who checks a map's text beside them (`PrBriefs::writers`).
+pub fn brief_writers(app: &App) -> BriefWriters {
+    app.briefs.writers(reviewer(app))
+}
+
+/// What a write of `chosen` works with, or one without a writer.
+fn writing<'a>(
+    chosen: Option<&'a Chosen>,
+    store: &'a BriefStore,
+    reading: Option<&'a GitReading>,
+    still: Option<&'a dyn Fn() -> bool>,
+) -> Writing<'a> {
+    Writing {
+        writer: chosen.map(|c| c.writer.as_ref() as &dyn BriefWriter),
+        model: chosen.map_or("", |c| c.model.as_str()),
+        store,
+        reading: reading.map(|r| r as &dyn Reading),
+        still,
+    }
+}
+
+/// Opens PR `number` again after a write that did not do what an open or a `press` during it asked for.
+fn open_again(app: &Arc<App>, project: &str, number: u64, press: Option<WriterKind>) {
+    if let Err(why) = pr_brief(app, project.into(), number, true, press) {
+        log::warn!("pr brief of #{number} asked for during another write: {why}");
+    }
+}
+
+/// Saves `project`'s answer to "may its PRs be explained automatically?" (`settings::save_pr_briefs_auto`), a yes for the providers the
+/// page `named`, and tells every page, whose map, tray and panel follow it. Returns the settings' new text.
 pub fn set_pr_briefs_auto(
     app: &App,
     project: &str,
     expected: Option<String>,
     on: bool,
+    named: &[WriterKind],
 ) -> Result<String, String> {
+    let (yes, reviewer) = (on.then_some(named), reviewer(app));
     let text = app.briefs.save_answer(
         project,
         on,
         || app.prs.open(project),
-        || crate::settings::save_pr_briefs_auto(expected, project, on),
+        || crate::settings::save_pr_briefs_auto(expected, project, yes, reviewer),
     )?;
     app.events.emit("map-landed", serde_json::json!(project));
     Ok(text)
@@ -295,28 +318,28 @@ pub fn pr_brief(
         return Ok(Some(Opened::Brief(Box::new(since_view(from, story)))));
     }
     let chosen = briefs.chosen().ok();
+    let open = |brief| Opened::Brief(Box::new(view_of(&project, &store, brief, true)));
     if let Some(stored) = store
         .get(number, &head)
         .filter(|b| !b.stale && is_story(b, chosen.is_some()))
     {
-        return Ok(Some(Opened::Brief(Box::new(view_of(
-            &project, &store, stored, true,
-        )))));
+        return Ok(Some(open(stored)));
     }
-    let asked = press.is_some() || pr_consent(&project) == PrConsent::On;
+    let asked = press.is_some()
+        || match &chosen {
+            Some(chosen) => explains_alone(&project, chosen.kind),
+            // No model is asked then: the open may still store what needs no writer.
+            None => pr_consent(&project) == PrConsent::On,
+        };
     if !asked {
-        return Ok(store
-            .latest(number)
-            .map(|latest| Opened::Brief(Box::new(view_of(&project, &store, latest, true)))));
+        return Ok(store.latest(number).map(open));
     }
     let chosen = for_press(chosen, press)?;
     // Without its writer a full brief cannot be rewritten, so the latest one opens; a short brief, made by code, is written as ever.
     if chosen.is_none()
         && let Some(latest) = store.latest(number).filter(|b| !b.short)
     {
-        return Ok(Some(Opened::Brief(Box::new(view_of(
-            &project, &store, latest, true,
-        )))));
+        return Ok(Some(open(latest)));
     }
     let write = {
         let (app, project) = (app.clone(), project.clone());
@@ -324,14 +347,9 @@ pub fn pr_brief(
             let briefs = &app.briefs;
             let seen = briefs.seen_of(&project);
             let reading = reading_of(&project);
-            let with = Writing {
-                writer: chosen
-                    .as_ref()
-                    .map(|c| c.writer.as_ref() as &dyn BriefWriter),
-                model: chosen.as_ref().map_or("", |c| c.model.as_str()),
-                store: &store,
-                reading: reading.as_ref().map(|r| r as &dyn Reading),
-            };
+            let still = || briefs.still(&project, number, chosen.as_ref());
+            let alone = press.is_none().then_some(&still as &dyn Fn() -> bool);
+            let with = writing(chosen.as_ref(), &store, reading.as_ref(), alone);
             let log = |line: String| log::warn!("pr brief of #{number}: {line}");
             // In the since case the story is written, and opens; the full brief is written after it, under a claim of its own so
             // the tray stops saying the story is written, still asked for by this open. When the story fails, the full brief is
@@ -346,11 +364,12 @@ pub fn pr_brief(
                         &head,
                         || source_of(&project, number),
                         || {
-                            drop(claim.take());
+                            let pressed = claim.take().and_then(BusyGuard::pressed);
                             app.events
                                 .emit("map-landed", serde_json::json!(project.clone()));
                             // The full brief is a start of its own, so the answer is read again.
-                            if press.is_some() || pr_consent(&project) == PrConsent::On {
+                            let press = press.or(pressed);
+                            if press.is_some() || still() {
                                 claim = briefs.claim_asked(&project, number, press);
                             }
                             claim.is_some()
@@ -371,9 +390,15 @@ pub fn pr_brief(
                 )
                 .ok();
             }
-            drop(claim);
+            let pressed = claim.and_then(BusyGuard::pressed);
             app.events
                 .emit("map-landed", serde_json::json!(project.clone()));
+            // A press that came while this ran by itself is made again, unless its own writer has just failed.
+            let failed = seen.lock().unwrap().has_failed(number, &head);
+            let by = chosen.as_ref().map(|chosen| chosen.kind).filter(|_| failed);
+            if press.is_none() && pressed.is_some() && pressed != by {
+                open_again(&app, &project, number, pressed);
+            }
             // A brief stored at this head may start its map text review.
             if store.get(number, &head).is_some() {
                 app.reviews.brief_stored(&project, number, &head);
@@ -522,7 +547,7 @@ pub fn write_past_story(
         );
         if let Err(error) = result {
             log::warn!("past PR at {landed}: {error}");
-            claim.failed(error.not_sent());
+            claim.failed(error.refused());
         } else {
             drop(claim);
         }
@@ -616,7 +641,7 @@ fn past_reason(
     if paths == [system_map::MAP_FILE] {
         return Ok(Some(PastReason::MapOnly));
     }
-    let Some(today) = crate::map::read_map(repo).source else {
+    let Some(today) = crate::map::read_team(repo).source else {
         return Ok(Some(PastReason::NoPart));
     };
     let map = system_map::parse_lenient(&today)?;
@@ -752,7 +777,7 @@ pub fn guard_draft(
         .and_then(|store| stored_for(repo, &store, number, open, landed.as_deref()))
         .filter(|brief| brief.guard.is_some())
         .ok_or("that brief offers no Guard with a law")?;
-    let map_text = crate::map::read_map(Path::new(&project))
+    let map_text = crate::map::read_team(Path::new(&project))
         .source
         .ok_or("this project has no map")?;
     crate::back_a_law::draft(chosen.writer.as_ref(), &chosen.model, &map_text, &brief)
@@ -834,7 +859,7 @@ pub(super) fn finish_chapter(
     let lit = lit_parts(&stored.brief);
     let at = studio_workbench::clock::now_ms() / 1000;
     if let Some(commit) = landed {
-        let source = crate::map::read_map(Path::new(project))
+        let source = crate::map::read_team(Path::new(project))
             .source
             .unwrap_or_default();
         crate::map::update_user(file, project, |user| {
@@ -888,7 +913,7 @@ fn write_claimed(
     let repo = Path::new(project);
     let landing = crate::history::landing(repo, commit)?;
     let base = crate::history::parent_of(repo, commit);
-    let today = crate::map::read_map(repo)
+    let today = crate::map::read_team(repo)
         .source
         .ok_or("this project has no map")?;
     let meta = PrMeta {

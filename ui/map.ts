@@ -35,15 +35,16 @@ import { hasWords } from "./map-progress.js";
 import { logStop, markMap } from "./stop-rules.js";
 import { availability, confirmed, element, failure, held, hint, invoke, isUnavailable, keyed, listen, mark, messageOf, newest, pageStore, patch, pressable, statusLine, svg, text } from "./dom.js";
 import { cameraRig, type CameraRig, type CanvasArea, firstCamera, fitCamera, offsetManualView, panTo, revealPan, zoomAt, zoomBand } from "./map-camera.js";
-import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, plateSize, put, putAll, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones } from "./map-model.js";
+import { type Box, brokenParts, clickSlop, brokenText, counted, draftPrompt, dragMove, dragStart, effectiveTier, escapeMap, arrangeInside, resizeInside, drawnAs, flights, focusLines, frameSize, insideSpots, openSpots, openAt, own, points, plateSize, put, putAll, type Law, type Layer, type LayerName, type MapDoc, type MapLink, addressedSession, askedAddress, type Asked, startProject, switchProject, wasRemoved, parseMap, type Part, type Point, organicLayout, placement, plateTitle, type Size, type Sizes, actorSize, sizeOf, lineTag, markPoints, readingOrder, rimPoint, rolledLines, type Scrub, tagWord, type Tier, type Zone, zoneOf, type BriefNeeds, briefZones, whichMap } from "./map-model.js";
 import { copyButton } from "./copy-button.js";
-import { askKeep, drawKeep, startKeep } from "./map-keep.js";
+import { agentPrompt, drawWaits } from "./map-waits.js";
+import { drawShare, startOverWords, startShare } from "./map-keep.js";
 import { type DraftField, drawDraft, finishBuild, keepDraftEditor, startBuildStrip, forgetBar, startBuildBar, openingWords, replaceAsked } from "./map-draft.js";
 import { askGit, checkoutWords, drawCommit } from "./map-finish.js";
 import { BuildEdits, drawUnsaved } from "./map-unsaved.js";
 import { drawEdits } from "./map-edits.js";
 import { drawNewFiles } from "./map-place.js";
-import { mapLawDraft } from "./law-draft.js";
+import { drawMapLaws, refreshMapLaws } from "./law-draft.js";
 import { drawUpdate, updateLanded } from "./map-update.js";
 import { currentSurface, firstShowsNow, showSurface, surfaceMoved, surfaceZoomed } from "./map-surface.js";
 import { drawScan, mapCanvas, openScanDrawer, scanSpots, type PlacedRow, placedRows, replayScan, restorePlacements } from "./map-scan.js";
@@ -206,6 +207,8 @@ const latestDraft = newest();
 export const mapShown = () => document.body?.classList.contains("map-open") === true;
 /** The project whose map shows; null before the saved list arrives, and on a fresh install. */
 export const shownProject = () => project;
+/** Which of the project's maps the page shows, for a command about it. */
+export const shownWhich = () => whichMap(loaded);
 export const currentMap = (): MapView | null => view;
 /** Whether a first map's scan or build screen shows, or the wait for the scan; null while the project, or its map, is still being read. */
 export const firstMapShows = (): boolean | null => {
@@ -213,7 +216,7 @@ export const firstMapShows = (): boolean | null => {
   return element("map-body").querySelector(".map-scan, .map-empty > .status-loading") !== null;
 };
 /** The shown project and its answer to automatic PR explanations (#1488), null while its map is being read; null with no project. */
-export const shownAnswer = () => (project === null ? null : { project, name: name(project), consent: loaded?.pr_consent ?? null });
+export const shownAnswer = () => (project === null ? null : { project, name: name(project), consent: loaded?.pr_consent ?? null, reviews: loaded?.reviews_alone ?? false });
 /** The name of part or actor `id` on `view`'s map: the id itself when neither has it, or with no map. */
 export const nameIn = (view: MapView | null, id: string): string =>
   view?.doc.parts.find((part) => part.id === id)?.name ?? view?.doc.actors.find((actor) => actor.id === id)?.name ?? id;
@@ -752,6 +755,10 @@ function drawHead(state: MapState | null) {
   // An empty label still takes the head's gap (#1350).
   ref.hidden = !ref.textContent;
   const editableState = scrub ? null : state;
+  // Whose map this is and what waits for an answer (#1752), while the map shows now.
+  drawWaits(element("map-waits"), element("map-waits-status"), timeline ? null : editableState, (answered) => {
+    if (answered === project) load(answered, false).catch(failure("map"));
+  });
   drawCommit(element("map-commit"), editableState, draw, (committed) => {
     if (committed === project) load(committed, false).catch(failure("map"));
   });
@@ -782,14 +789,13 @@ function drawMenu(state: MapState | null, free: boolean) {
   element("map-more").hidden = kind === null;
   for (const id of ["map-adjust", "map-own-agent"]) element(id).hidden = kind !== "free";
   element("map-restore").hidden = kind !== "free" || state?.backup !== "set-aside";
-  for (const id of ["keep-current-button", "map-start-over"]) element(id).hidden = kind !== "live";
-  element("map-track").hidden = kind !== "live" || !state?.personal || !!state.ignored_by;
+  element("map-start-over").hidden = kind !== "live";
   const ignored = element("map-ignored");
   ignored.hidden = kind !== "live" || !state?.ignored_by;
   ignored.textContent = state?.ignored_by ? `Ignored by ${state.ignored_by}` : "";
-  availability(element("map-start-over"), "Remove the checkout map and return to the scan",
-    state?.from === "checkout" ? null : state?.from === "default-branch" ? "Your map is in Git: use Update map" : "Only a checkout map can start over");
-  drawKeep(element("map-keep"), element("keep-current-button"), state?.project ?? project, kind === "live", state?.personal);
+  availability(element("map-start-over"), state ? startOverWords(state).hover : "",
+    state?.from === "checkout" ? null : state?.from === "default-branch" ? "Your map is in Git: use Update map" : "A map in a pull request can't start over");
+  drawShare(state, kind === "live");
 }
 
 // The check's problems over a checkout map (#753): the count, the first three and a copy of them all. A draw with the same problems keeps the
@@ -876,11 +882,8 @@ function pressPending(asked: string, busy: NonNullable<PendingPress["busy"]>, ru
   pendingPress = press;
   draw();
   void run().then(
-    (done) => {
+    () => {
       press.busy = null;
-      // A closed PR's Write or new draft PR puts the map in place as Accept does (#766); Discard does not, nor a Write whose replace
-      // question got a no (`writeFile` says false).
-      if (busy !== "discard" && done !== false) askKeep(asked);
     },
     (why: unknown) => {
       failure(`map_pending_${busy}`)(why);
@@ -1192,14 +1195,13 @@ function draftActs(asked: Scanned) {
 }
 
 // A closed PR can still write its map after confirming replacement of an unreadable file.
-async function writeFile(project: string): Promise<boolean> {
+async function writeFile(project: string): Promise<void> {
   const send = (replace?: string) => invoke("map_pending_write", { project, ...(replace ? { replace } : {}) });
   let reply = await send();
   while (reply.kind === "replace") {
-    if (!(await replaceAsked(reply.problem))) return false;
+    if (!(await replaceAsked(reply.problem))) return;
     reply = await send(reply.seen);
   }
-  return true;
 }
 
 // Where `plotkeeper install` is explained.
@@ -1252,11 +1254,12 @@ function drawEmpty(body: HTMLElement, state: MapState | null) {
       statusLine("empty", "A map names your parts and their rules; changes light them up"),
     );
     // The page starts no session: the prompt is shown to give to one in the project, with the brief's copy icon beside it (#669).
-    const draft = text("div", "", "map-draft-row");
-    draft.append(text("pre", draftPrompt, "map-draft"), copyButton("Copy the prompt", "Copy this prompt, to paste into a session in the project", () => draftPrompt));
-    box.append(statusLine("empty", "To draft one, give this to a session in the project:"), draft);
+    box.append(statusLine("empty", "To draft one, give this to a session in the project:"), agentPrompt(state.project, draftPrompt(state.main), false));
   }
+  // A Copy that had the focus keeps it: its press reads the map again, which draws this box anew.
+  const copying = !!body.querySelector(".map-agent-prompt")?.contains(document.activeElement);
   body.replaceChildren(box);
+  if (copying) box.querySelector<HTMLElement>(".map-agent-prompt button")?.focus({ preventScroll: true });
 }
 
 
@@ -2406,13 +2409,12 @@ const flightFrames = (from: Box, to: Box): Keyframe[] => [
   { translate: "0px 0px", scale: "1 1", opacity: 1, transformOrigin: "0 0" },
 ];
 
-let lawDraftPanel: ReturnType<typeof mapLawDraft> | null = null;
 
 // Draws the map that shows. The focus of a control that went with the draw, one of the head's, the ⋯ menu's or the free map's, goes to the
 // map, never to another action (#1566).
 function draw() {
   const focused = document.activeElement as HTMLElement | null;
-  const boxes = [...["map-build", "map-explain", "map-more", "map-actions"].map((id) => element(id)), element("map-body").querySelector(".map-scan")];
+  const boxes = [...["map-build", "map-explain", "map-more", "map-actions", "map-waits"].map((id) => element(id)), element("map-body").querySelector(".map-scan")];
   const passing = !!focused && boxes.some((box) => box?.contains(focused));
   drawShown();
   if (!passing) return;
@@ -2437,13 +2439,8 @@ function drawShown() {
   const misted = doc?.ok && !past && !timeline && doc.parts.some((part) => own(loaded?.fog, part.id));
   const laws = element("map-law-draft");
   if ((loaded?.from === "checkout" || loaded?.from === "default-branch") && doc?.ok && !past && !shown && !timeline) {
-    if (lawDraftPanel?.project !== loaded.project) lawDraftPanel = mapLawDraft(laws, loaded.project, doc);
-    lawDraftPanel.show(doc);
-  } else if (lawDraftPanel) {
-    lawDraftPanel = null;
-    laws.hidden = true;
-    laws.replaceChildren();
-  }
+    drawMapLaws(laws, loaded, doc);
+  } else drawMapLaws(laws, null, null);
   if (!doc?.ok || loaded?.from !== "checkout") element("map-ready").hidden = true;
   if (loaded && doc?.ok) {
     element("map-explain").replaceChildren();
@@ -2522,27 +2519,13 @@ async function restoreMap() {
   }
 }
 
-async function trackMap(path: string) {
-  try {
-    await invoke("map_track", { project: path });
-    if (path === project) await reloadMap();
-  } catch (why) {
-    unsaved("map_track", `Could not track the map. ${messageOf(why)}`)(why);
-  }
-}
-
 function startMapMenu() {
   const more = element("map-more");
   const menu = element("map-actions");
   hint(more, "Map actions");
-  hint(element("map-track"), "Let Git see system-map.json so you can commit it", "end");
   if (!("commandForElement" in more)) more.setAttribute("popovertarget", menu.id);
   menu.addEventListener("toggle", () => {
     if (menu.matches(":popover-open")) menu.querySelector<HTMLElement>("button:not([hidden])")?.focus();
-  });
-  element("map-track").addEventListener("click", () => {
-    menu.hidePopover();
-    if (project) void trackMap(project);
   });
   // The drawer opens for the ⋯ button, which has the focus back once it closes.
   for (const [id, drawer, tip] of [
@@ -2554,7 +2537,7 @@ function startMapMenu() {
       openScanDrawer(drawer, more);
     });
   }
-  hint(element("map-restore"), "Put the last saved copy of system-map.json back in this checkout", "end").addEventListener("click", () => {
+  hint(element("map-restore"), "Put the last saved copy of system-map.json back as your Personal map", "end").addEventListener("click", () => {
     menu.hidePopover();
     void restoreMap();
   });
@@ -2562,8 +2545,8 @@ function startMapMenu() {
   start.addEventListener("click", async () => {
     if (isUnavailable(start) || loaded?.from !== "checkout" || !loaded.source) return;
     const { project: path, source } = loaded;
+    const { lost } = startOverWords(loaded);
     menu.hidePopover();
-    const lost = "This removes system-map.json from your checkout and returns to the scan. Your scan choices and any backup are kept.";
     if (!(await confirmed({ heading: "Start over?", lost, verb: "Start over" }))) return;
     try {
       await invoke("map_start_over", { project: path, source });
@@ -2576,11 +2559,11 @@ function startMapMenu() {
       unsaved("map_start_over", `Could not start over. ${messageOf(why)}`)(why);
     }
   });
-  const setup = element("keep-current-button");
-  hint(setup, "Review the agent instructions and map check");
-  setup.addEventListener("click", () => menu.hidePopover());
-  startKeep(setup, () => project, draw);
-  setup.addEventListener("click", () => element("map-keep").querySelector("button")?.focus());
+  hint(element("map-share"), "See the files that sharing writes, before anything is written", "end");
+  hint(element("map-unshare"), "Take the map out of your project’s files, back to your Personal map", "end");
+  startShare(() => project, (changed) => {
+    if (changed === project) reloadMap().catch(failure("map"));
+  });
 }
 
 /** Wires the view: the project menu, the window's focus and a merge the server saw. */
@@ -2604,7 +2587,7 @@ export function startMap(given: MapDeps) {
     if (!mapShown() || landed !== project) return;
     readLanded(landed);
     updateLanded(landed);
-    if (lawDraftPanel?.project === landed) void lawDraftPanel.refresh();
+    refreshMapLaws(landed);
     landedHooks.forEach((hook) => hook(landed));
     // Even the first read can already be stale when a group lands (#1264).
     if (loaded?.status === "none" && scanned?.project === landed) settleDraft(scanned, "map_draft", readDraft(landed));

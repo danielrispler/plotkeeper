@@ -2,9 +2,9 @@
 // snippet for Claude Code. plotkeeper never opens Claude Code's settings (law `install-never-opens-claude-settings`), so the
 // snippet is shown with a Copy button and Daniel pastes it himself.
 
-import { automaticLine, loginLine } from "./brief-writer-model.js";
+import { AGAIN, automaticLine, checksLine, loginLine, uncheckedLine } from "./brief-writer-model.js";
 import { failure, hint, invoke, messageOf, pressable, text } from "./dom.js";
-import type { BriefWriters, MapState, OpenFilesIn, SettingsFiles } from "./types.js";
+import type { BriefWriters, MapState, OpenFilesIn, SettingsFiles, WriterKind } from "./types.js";
 
 /** The editors the select offers, in the order the server tries them under `auto`. */
 const EDITORS: readonly { value: OpenFilesIn; label: string }[] = [
@@ -23,8 +23,8 @@ const STATUS_LINE = '"statusLine": { "type": "command", "command": "plotkeeper s
 
 export type SwitchboardHooks = {
   openFilesIn: () => OpenFilesIn;
-  /** The project of the map shown and its answer to automatic PR explanations (#1486), null while the map is read; null: no project. */
-  answer: () => { project: string; name: string; consent: MapState["pr_consent"] | null } | null;
+  /** The project of the map shown, its answer to automatic PR explanations (#1486), null while the map is read, and whether its map text is checked by itself too; null: no project. */
+  answer: () => { project: string; name: string; consent: MapState["pr_consent"] | null; reviews: boolean } | null;
   /** Runs `run` after each draw of the map. */
   onMap: (run: () => void) => void;
   /** Reads the shown map's state again. */
@@ -34,8 +34,8 @@ export type SwitchboardHooks = {
   saved: (settings: string) => void;
 };
 
-/** Who writes PR explanations (`brief-writer.ts`, which this module cannot import: the settings read it first), and each change of it. */
-export type Explainers = { who: () => BriefWriters | null; onWho: (run: () => void) => void };
+/** Who writes PR explanations (`brief-writer.ts`, which this module cannot import: the settings read it first), each change of it, and everyone a yes names. */
+export type Explainers = { who: () => BriefWriters | null; onWho: (run: () => void) => void; named: () => WriterKind[] };
 
 /** The section: the "Open files in" select, and the status-line snippet with Copy. */
 export function switchboardSection(hooks: SwitchboardHooks & Explainers): HTMLElement {
@@ -104,14 +104,13 @@ function autoBriefsHelp({ who, onWho }: Explainers): HTMLElement {
   const covers = text("span", "");
   // The words follow who writes the explanations.
   const say = () => {
-    covers.textContent = automaticLine(who()) + loginLine(who());
+    covers.textContent = automaticLine(who()) + loginLine(who()) + checksLine(who());
   };
   onWho(say);
   say();
   help.id = "pr-briefs-auto-help";
   help.append(
     covers,
-    text("span", "When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. ", "switchboard-claude-only"),
     newTabLink("Privacy policy", "https://plotkeeper.dev/privacy.html", "What plotkeeper sends, and how to turn each off; opens in a new tab"),
   );
   return help;
@@ -128,11 +127,11 @@ export function newTabLink(words: string, href: string, says: string): HTMLEleme
 }
 
 // Saves `project`'s answer and settles once the map's state has it, so the switch holds the press until then.
-const save = (hooks: SwitchboardHooks, project: string, on: boolean) =>
-  invoke("set_pr_briefs_auto", { project, on, expected: hooks.texts().settings }).then((settings) => {
-    hooks.saved(settings);
-    return hooks.reload().catch(failure("map"));
-  });
+async function save(hooks: SwitchboardHooks & Explainers, project: string, on: boolean) {
+  const settings = await invoke("set_pr_briefs_auto", { project, on, ...(on && { named: hooks.named() }), expected: hooks.texts().settings });
+  hooks.saved(settings);
+  await hooks.reload().catch(failure("map"));
+}
 
 // The native switch where the browser has one; elsewhere a checkbox, which a screen reader reads as the role below says.
 function switchInput(id: string): HTMLInputElement {
@@ -152,7 +151,7 @@ function autoBriefsField(hooks: SwitchboardHooks & Explainers): HTMLElement {
   const box = switchInput("pr-briefs-auto");
   const where = text("strong", "");
   const words = text("span", "", "writer-label");
-  // Why the switch is unavailable, or why a save failed.
+  // Why the switch is unavailable, why a save failed, or what the project's yes does not cover.
   const said = text("p", "", "writer-outcome");
   said.id = "pr-briefs-auto-said";
   said.setAttribute("role", "status");
@@ -168,7 +167,9 @@ function autoBriefsField(hooks: SwitchboardHooks & Explainers): HTMLElement {
     const why = !shown ? "Open a map first." : shown.consent === null ? "Reading the map…" : null;
     box.disabled = why !== null;
     if (failed && failed.over !== (shown?.project ?? null)) failed = null;
-    said.textContent = why ?? failed?.words ?? "";
+    const settled = shown !== null && !saving.has(shown.project);
+    const left = !settled ? "" : shown.consent === "again" ? AGAIN : shown.consent === "on" && !shown.reviews ? uncheckedLine(hooks.who()) : "";
+    said.textContent = why ?? failed?.words ?? left;
     said.classList.toggle("failed", !why && failed !== null);
   };
   box.addEventListener("change", () => {
@@ -191,6 +192,7 @@ function autoBriefsField(hooks: SwitchboardHooks & Explainers): HTMLElement {
       });
   });
   hooks.onMap(show);
+  hooks.onWho(show);
   const label = text("label", "", "writer-field");
   label.append(words, box);
   const help = autoBriefsHelp(hooks);

@@ -42,8 +42,6 @@ export const doing = ({ look, session, subagent }: Pick<AgentHere, "look" | "ses
 export const NOT_KEPT = "Contents not kept: this file's name says it holds a secret, or its text may come from one.";
 /** A call whose input plotkeeper does not keep (`studio_not_kept`). */
 export const NOT_SHOWN = "Contents not shown. See your terminal.";
-/** A text that was not sent to a model (`not_sent`). */
-export const NOT_SENT = "Not sent: the secret check failed.";
 
 /** "2 secrets removed before sending: GitHub token, private key": every secret counted, each kind named once. Null when none was. */
 export function removedLine(removed: Removed[] | undefined): string | null {

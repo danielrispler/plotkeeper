@@ -2,7 +2,7 @@
 
 use super::{BriefInfo, BriefView, Did, JudgedBy, Seen, chapter_titles, store_of};
 use crate::prs::Ready;
-use crate::settings::{PrConsent, pr_consent};
+use crate::settings::{PrConsent, explains_alone, pr_consent, reviews_alone};
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
@@ -28,7 +28,7 @@ pub type SharedWriter = Arc<dyn BriefWriter + Send + Sync>;
 enum Writers {
     /// The programs found at the start, of which `prBriefs.writer` names one.
     Programs(Arc<ClaudeWriter>),
-    /// A test's, in Claude's place; none for the checks' fake, which writes no brief.
+    /// A test's, in the chosen one's place; none for the checks' fake, which writes no brief.
     Given(Option<SharedWriter>),
 }
 
@@ -74,6 +74,26 @@ pub struct BriefWriters {
     /// Follows "need" or "needs" in a sentence; none when they can be written.
     pub needs: Option<String>,
     pub choices: Vec<BriefWriterRow>,
+    /// Who checks a map's text by itself after an explanation, and so gets code too once a project says yes; none when nothing here can.
+    pub reviewer: Option<Reviewer>,
+}
+
+/// The program behind Map text reviews, as the page names it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Reviewer {
+    pub kind: WriterKind,
+    pub name: &'static str,
+    pub provider: &'static str,
+}
+
+impl Reviewer {
+    fn of(kind: WriterKind) -> Self {
+        Self {
+            kind,
+            name: kind.agent(),
+            provider: kind.provider(),
+        }
+    }
 }
 
 /// Who a write is for: written ahead by a lookup, or asked for by an open of Daniel's (spec #957), which the tray says.
@@ -87,9 +107,9 @@ enum Claim {
     /// Asked for by a press on a button that says what is sent and to this writer, which holds whatever the project's answer.
     Pressed(WriterKind),
     Past(Stage),
-    /// `not_sent`: the secret check stopped it.
+    /// `refused`: why plotkeeper stopped it, when it did.
     Failed {
-        not_sent: bool,
+        refused: Option<String>,
     },
 }
 
@@ -289,7 +309,7 @@ impl PrBriefs {
     fn found(&self, kind: WriterKind) -> bool {
         match &self.writers {
             Writers::Programs(programs) => programs.found(kind),
-            Writers::Given(given) => given.is_some() && kind == WriterKind::Claude,
+            Writers::Given(given) => given.is_some() && !kind.brief_models().is_empty(),
         }
     }
 
@@ -313,8 +333,8 @@ impl PrBriefs {
         (!self.found(kind)).then(|| format!("{name}, which was not found. {install}"))
     }
 
-    /// The chosen writer and every other the page offers.
-    pub fn writers(&self) -> BriefWriters {
+    /// The chosen writer and every other the page offers, beside the `reviewer` of map text.
+    pub fn writers(&self, reviewer: Option<WriterKind>) -> BriefWriters {
         let choice = crate::settings::brief_choice();
         let row = |kind: WriterKind, model: &str, effort: &str| BriefWriterRow {
             kind,
@@ -329,6 +349,7 @@ impl PrBriefs {
                 .writer
                 .map(|kind| row(kind, &choice.model, &choice.effort)),
             needs: self.needs(&choice),
+            reviewer: reviewer.map(Reviewer::of),
             choices: (WriterKind::ALL.into_iter())
                 .flat_map(|kind| kind.brief_models().iter().map(move |m| (kind, m)))
                 .map(|(kind, m)| row(kind, m.model, m.effort))
@@ -371,7 +392,7 @@ impl PrBriefs {
             })
         };
         for pr in ready {
-            let not_sent = seen.lock().unwrap().not_sent(pr.number, &pr.head);
+            let refused = seen.lock().unwrap().refused(pr.number, &pr.head);
             let latest = store.latest(pr.number);
             let claim = busy.get(&key(pr.number)).cloned();
             let writing = claim.as_ref().is_some_and(|c| *c != Claim::Looking);
@@ -391,7 +412,7 @@ impl PrBriefs {
                         chapters_read: vec![],
                         asked: false,
                         failed: false,
-                        not_sent: false,
+                        refused: None,
                         note: None,
                         since: None,
                         since_chapters: vec![],
@@ -425,7 +446,7 @@ impl PrBriefs {
                 // With an older brief stored, nothing can replace it: the page says why and stops asking (#1485).
                 quiet,
                 failed,
-                not_sent: !writing && not_sent,
+                refused: refused.filter(|_| !writing),
                 // An older brief a lookup left as it is, neither rewritten nor marked for it, has no such note (#1486).
                 note: (latest.as_ref())
                     .is_none_or(|b| b.stale || b.head == pr.head)
@@ -464,8 +485,8 @@ impl PrBriefs {
             Some(Claim::Past(stage)) => Some(PastState::Writing {
                 stage: stage.clone(),
             }),
-            Some(Claim::Failed { not_sent }) => Some(PastState::Failed {
-                not_sent: *not_sent,
+            Some(Claim::Failed { refused }) => Some(PastState::Failed {
+                refused: refused.clone(),
             }),
             _ => None,
         }
@@ -506,6 +527,16 @@ impl PrBriefs {
             Entry::Vacant(free) => free.insert(claim),
         };
         Some(self.guard(key))
+    }
+
+    /// Whether the write of `pr` that nobody pressed for, by `chosen`, may still ask it: it still starts by itself here, or a press has
+    /// named it since.
+    pub(super) fn still(&self, project: &str, pr: u64, chosen: Option<&Chosen>) -> bool {
+        chosen.is_some_and(|chosen| {
+            let key = (project.to_string(), Target::Open(pr));
+            explains_alone(project, chosen.kind)
+                || self.busy.lock().unwrap().get(&key) == Some(&Claim::Pressed(chosen.kind))
+        })
     }
 
     fn guard(&self, key: (String, Target)) -> BusyGuard {
@@ -553,10 +584,12 @@ impl PrBriefs {
         Ok(text)
     }
 
-    /// `project`'s answer as a lookup reads it, never between an "on" and its marks (`save_answer`).
-    pub(super) fn answer(&self, project: &str) -> PrConsent {
+    /// Who may write `project`'s briefs by itself as a lookup begins, and whether a Map text review may start after one: never read
+    /// between an "on" and its marks (`save_answer`).
+    pub(super) fn alone(&self, project: &str) -> (Option<Chosen>, bool) {
         let _saving = self.startup.lock().unwrap();
-        pr_consent(project)
+        let chosen = (self.chosen().ok()).filter(|chosen| explains_alone(project, chosen.kind));
+        (chosen, reviews_alone(project))
     }
 
     /// After `Startup::allowed` told a lookup what it may write: leaves `ready` as it is when the project was turned on before these
@@ -646,12 +679,20 @@ impl BusyGuard {
     }
 
     /// Replace the claim atomically. A retry can take it immediately.
-    pub(super) fn failed(mut self, not_sent: bool) {
+    pub(super) fn failed(mut self, refused: Option<String>) {
         if let Some(key) = self.key.take() {
             self.busy
                 .lock()
                 .unwrap()
-                .insert(key, Claim::Failed { not_sent });
+                .insert(key, Claim::Failed { refused });
+        }
+    }
+
+    /// Ends the claim, and says whom a press named by then.
+    pub(super) fn pressed(self) -> Option<WriterKind> {
+        match self.release() {
+            Some(Claim::Pressed(named)) => Some(named),
+            _ => None,
         }
     }
 

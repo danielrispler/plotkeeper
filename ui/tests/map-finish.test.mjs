@@ -25,11 +25,11 @@ test("the head says where the checkout map stands in git, including Personal map
     await new Promise((drawn) => askGit(project, () => drawn(undefined)));
     assert.equal(checkoutWords({ project, personal: false })[0], words, name);
   }
-  const personalHint = "system-map.json is in your checkout and out of Git's view. Track with Git in the map's menu to commit it.";
+  const personalHint = "It is in this repository's .git folder. Share with the team is in the map's menu.";
   // Each row uses a fresh checkout state with no prior draft in the page.
   /** @type {[string, string, boolean, boolean, string[]][]} */
   const personalRows = [
-    ["fresh Personal map state after restart", "/w/personal", true, false, ["Kept on this machine", personalHint]],
+    ["fresh Personal map state after restart", "/w/personal", true, false, ["Only you see this map", personalHint]],
     ["exclude write failed", "/w/personal", false, true, ["Map is not kept out of Git", "system-map.json was saved, but plotkeeper could not tell Git to ignore it."]],
     // Committed since: where it stands in git wins.
     ["exclude write failed, then committed", "/w/app3", false, true, ["Map committed on feature", "The map's commit is pushed to feature's upstream; it reaches the default branch once that branch merges"]],

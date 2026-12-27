@@ -2314,7 +2314,7 @@ impl Runner {
             .into_owned();
         let text = fs::read_to_string(&self.config.settings).unwrap_or_default();
         let settings = crate::settings::run_settings_in(&text, &request.project);
-        if settings.harness != "claude" {
+        if crate::settings::run_provider(&settings.harness).is_none() {
             let harness = settings.harness;
             return Err(refuse(format!(
                 "backgroundRuns.harness is `{harness}`: only `claude` runs"

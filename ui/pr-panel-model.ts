@@ -8,7 +8,7 @@
 import { canWrite, needsLine, sendsLine } from "./brief-writer-model.js";
 import { type AlsoRow, alsoRows, commitOnlyLine, RATIFY_ALONE } from "./map-brief-model.js";
 import { counted } from "./map-model.js";
-import { NOT_SENT, removedLine } from "./words.js";
+import { removedLine } from "./words.js";
 import { briefRatify, type LawsInUse, statusWords, stillTrueRows } from "./ratify.js";
 import type { BriefInfo, BriefView, BriefWriters, Figure, MapReview, MapState, PastGh, PastReason, PrPanel, RatifyRow, ReadyPr } from "./types.js";
 
@@ -40,10 +40,11 @@ type PrWait = { kind: "writing" | "behind" | "needs-writer" | "none"; line: stri
 
 /**
  * The block of an open PR with no current story (spec #1485, "The question"): its first button, `label`, with what a press uses and
- * sends; `question` adds the heading and the two choices for the project, while it has no answer. `lead` is said above it: a stale brief,
+ * sends; `question` adds the heading and the two choices for the project, while it has no answer, or, with `again`, while its yes was for
+ * another writer. `lead` is said above it: a stale brief,
  * or a write that `failed`.
  */
-type PrAsk = { question: boolean; lead: string | null; failed: boolean; label: string; cost: Cost | null; sent: string } | null;
+type PrAsk = { question: boolean; again: boolean; lead: string | null; failed: boolean; label: string; cost: Cost | null; sent: string } | null;
 
 /**
  * A merged PR's story (#1422): the button, muted with `why` or not, and `note` of gh before the press (null once it has an account or
@@ -70,7 +71,7 @@ function storyOf({ panel, brief, asking, gh = null, who }: PrPanelInput): PrStor
   if (asking) return { kind: "writing", line: "Writing the story…" };
   const why = past.reason === "no-writer" ? (needsLine(who, "Stories") ?? "Stories need another writer") : past.reason && WHY[past.reason];
   const price = why ? { cost: null, sent: null } : { cost: { figure: past.estimate, ms: past.median_ms }, sent: sendsLine(who, gh === "missing" || gh === "installed" ? COMMIT_TEXT : PR_TEXT) };
-  if (past.state === "failed") return { kind: "failed", line: past.not_sent ? NOT_SENT : "The story could not be written.", why, ...price };
+  if (past.state === "failed") return { kind: "failed", line: past.refused ?? "The story could not be written.", why, ...price };
   if (past.state === "stored") return past.rewrite_with_gh && gh === "account" ? { kind: "button", label: "Write it again with the PR's description", why, note: null, again: true, ...price } : null;
   // A short brief, which code wrote while the PR was open, stays to be read beside the button.
   if (brief && !brief.brief.short) return null;
@@ -92,8 +93,8 @@ export type PrPanelView = {
   story: PrStory;
   whatsNew: NewRow[];
   chapters: ChapterRow[];
-  // The "Since you read" story was not sent, while the brief itself is as it says (`not_sent` with no `failed`).
-  sinceNotSent: string | null;
+  // Why plotkeeper stopped the "Since you read" story, while the brief itself is as it says (`refused` with no `failed`).
+  sinceRefused: string | null;
   // What the secret check took out of the stored brief's requests.
   removed: string | null;
   // "N of M read", null with no stored brief.
@@ -146,12 +147,13 @@ function askOf(input: PrPanelInput): PrAsk {
   if (isWriting(input) || !untold(info, canWrite(who), brief)) return null;
   const stale = !!brief && !!info?.stale;
   const failed = !!info?.failed;
-  const why = info?.not_sent
-    ? [NOT_SENT, ...(stale ? ["The brief below is of an older push."] : [])].join(" ")
+  const why = info?.refused
+    ? [info.refused, ...(stale ? ["The brief below is of an older push."] : [])].join(" ")
     : stale ? "The brief could not be written for the newest push; the one below is of an older push." : "The brief could not be written.";
   const lead = failed ? why : stale ? "This brief is of an older push." : null;
   const cost = panel.usage ? { figure: panel.usage.estimate, ms: panel.usage.median_ms } : null;
-  return { question: consent === "ask", lead, failed, label: failed ? "Try again" : stale ? "Explain it again" : "Explain this PR", cost, sent: sendsLine(who, PR_TEXT) };
+  const again = consent === "again";
+  return { question: consent === "ask" || again, again, lead, failed, label: failed ? "Try again" : stale ? "Explain it again" : "Explain this PR", cost, sent: sendsLine(who, PR_TEXT) };
 }
 
 function waitOf(input: PrPanelInput): PrWait {
@@ -204,7 +206,7 @@ export function prPanelView(input: PrPanelInput): PrPanelView {
     story,
     whatsNew,
     chapters,
-    sinceNotSent: !panel.merged && input.info?.not_sent && !input.info.failed ? NOT_SENT : null,
+    sinceRefused: (!panel.merged && !input.info?.failed && input.info?.refused) || null,
     removed: removedLine(brief?.brief.removed),
     read: brief ? `${chapters.filter((chapter) => chapter.read).length} of ${chapters.length} read` : null,
     next,

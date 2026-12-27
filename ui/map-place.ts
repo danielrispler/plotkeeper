@@ -6,13 +6,14 @@
 // here starts a run. The panel is patched, so its listeners read the row and the project from the node and this module's `placing`.
 
 import { availability, failure, hint, invoke, isUnavailable, messageOf, patch, pressable, text } from "./dom.js";
-import { counted, parseMap } from "./map-model.js";
+import { lawMap } from "./law-draft.js";
+import { counted, parseMap, whichMap } from "./map-model.js";
 import { type PlacedRow, placedEdits, placedRows } from "./map-scan.js";
 import type { MapState } from "./types.js";
 
-// The Place panel of one project: whether it is open, the rows' choices the person changed, by folder, whether Place them is on its way,
+// The Place panel of one of a project's maps (`lawMap`): whether it is open, the rows' choices the person changed, by folder, whether Place them is on its way,
 // and why the last one stopped short.
-type Placing = { project: string; open: boolean; choices: Record<string, string>; busy: boolean; note: string | null };
+type Placing = { project: string; map: string; open: boolean; choices: Record<string, string>; busy: boolean; note: string | null };
 let placing: Placing | null = null;
 // What the draw needs again when a press redraws.
 let last: { chip: HTMLElement; panel: HTMLElement; state: MapState | null; now: boolean; placed: (project: string) => void } | null = null;
@@ -36,7 +37,7 @@ function rowsOf(state: MapState): PlacedRow[] {
 export function drawNewFiles(chip: HTMLElement, panel: HTMLElement, state: MapState | null, now: boolean, placed: (project: string) => void) {
   last = { chip, panel, state, now, placed };
   const loaded = state?.status === "loaded" && now ? state : null;
-  if (placing && placing.project !== loaded?.project && !placing.busy) placing = null;
+  if (placing && !placing.busy && (placing.project !== loaded?.project || placing.map !== lawMap(loaded))) placing = null;
   const rows = loaded ? rowsOf(loaded) : [];
   const count = rows.reduce((sum, row) => sum + row.files.length, 0);
   chip.hidden = count === 0;
@@ -48,10 +49,11 @@ export function drawNewFiles(chip: HTMLElement, panel: HTMLElement, state: MapSt
   }
   const open = placing?.project === loaded.project && placing.open;
   const button = pressable(text("button", "", "btn small map-new-files-chip"), null, () => {
-    const project = last?.state?.project;
-    if (!project) return;
+    const state = last?.state;
+    if (!state) return;
+    const { project } = state;
     const opening = !(placing?.project === project && placing.open);
-    placing = placing?.project === project ? { ...placing, open: opening } : { project, open: opening, choices: {}, busy: false, note: null };
+    placing = placing?.project === project ? { ...placing, open: opening } : { project, map: lawMap(state), open: opening, choices: {}, busy: false, note: null };
     redraw();
     // The rows come in answer to the press, so the focus goes to the first of them.
     if (opening) last?.panel.querySelector<HTMLElement>("select")?.focus();
@@ -111,7 +113,7 @@ function panelNodes(state: MapState, rows: PlacedRow[]): HTMLElement[] {
     if (!isUnavailable(go)) placeThem();
   });
   go.dataset.key = "place go";
-  availability(go, "Put each folder where its row says: a map on the default branch keeps them as pending edits, a checkout map's file is rewritten", busy ? "The folders are being placed" : null);
+  availability(go, "Put each folder where its row says: a map on the default branch keeps them as pending edits, any other map is changed at once", busy ? "The folders are being placed" : null);
   const later = pressable(text("button", "Not now", "btn small quiet"), null, () => {
     if (!placing || placing.busy) return;
     placing.open = false;
@@ -146,7 +148,7 @@ function placeThem() {
   void (async () => {
     for (const edit of edits) {
       try {
-        await invoke("map_edit", { project, edit });
+        await invoke("map_edit", { project, which: whichMap(state), edit });
       } catch (why) {
         failure("map_edit")(why);
         press.note = messageOf(why);

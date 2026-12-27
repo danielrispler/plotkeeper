@@ -715,13 +715,17 @@ impl MicroWorlds {
 }
 
 /// The page's "Explore this" (and Rebuild) on `subject` in `project`: its topic read from the map on the default branch, at that
-/// map's commit; a figure's parts from PR `pr`'s stored brief.
+/// map's commit; a figure's parts from PR `pr`'s stored brief, on the team's map whichever shows.
 pub fn micro_world_explore(
     app: &crate::App,
     project: String,
     subject: Subject,
 ) -> Result<Explored, String> {
-    let map = crate::map::read_map(Path::new(&project));
+    let read = match subject {
+        Subject::Flow { .. } => crate::map::read_map,
+        Subject::Figure { .. } => crate::map::read_team,
+    };
+    let map = read(Path::new(&project));
     let (Some(source), Some(commit)) = (map.source, map.commit) else {
         return Err("The project has no map to read".into());
     };

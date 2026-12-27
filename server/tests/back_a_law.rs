@@ -1041,6 +1041,27 @@ fn without_srt_back_a_law_copies_the_runs_prompt_instead() {
 }
 
 #[test]
+fn a_law_of_a_personal_map_beside_the_teams_gives_a_prompt_and_a_prs_law_still_runs() {
+    let bench = bench("sleep 60");
+    let place = Path::new(&bench.project).join(".git/plotkeeper/system-map.json");
+    fs::create_dir_all(place.parent().unwrap()).unwrap();
+    fs::write(&place, MAP.replace(LAW, "mine")).unwrap();
+    let started = bench.laws.start(&bench.project, "mine");
+    let Ok(Started::Refused { line, prompt }) = started else {
+        panic!("no prompt: {started:?}");
+    };
+    assert!(line.contains("your Personal map"), "{line}");
+    assert!(prompt.contains("@law: mine"), "{prompt}");
+    assert!(bench.runner.runs(&bench.project).runs.is_empty());
+    // Guard with a law of a PR's brief is about the team's map.
+    let started = bench.laws.start_for(&bench.project, LAW, Some(7)).unwrap();
+    let Started::Run { id } = started else {
+        panic!("refused: {started:?}");
+    };
+    bench.runner.cancel(&id).unwrap();
+}
+
+#[test]
 fn a_run_queued_before_the_check_shows_why_it_did_not_start_and_a_new_press_works() {
     let bench = bench(&format!("set -e\n{TEST}{PLANT}{DONE}"));
     let runs = bench.dir.path().canonicalize().unwrap().join("runs");

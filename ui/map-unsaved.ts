@@ -74,14 +74,14 @@ function unsupported(edit: FieldEdit) {
   return null;
 }
 
-async function apply(edit: FieldEdit, refresh: () => Promise<void>) {
+async function apply(edit: FieldEdit, state: MapState, refresh: () => Promise<void>) {
   const { project, part, field, value } = edit;
   if (field === "tier") {
     await setMapTier(project, part, value);
     await refresh().catch(failure("map"));
     return;
   }
-  await applyMapEdit(project, { kind: "set-text", part, [field]: value }, [{ id: part, name: edit.name }], refresh);
+  await applyMapEdit(state, { kind: "set-text", part, [field]: value }, [{ id: part, name: edit.name }], refresh);
 }
 
 // The server's receipt says when this build's draft is gone, so later
@@ -105,7 +105,7 @@ export class BuildEdits {
     const state = await invoke("map_state", { project: edit.project, fetch: false });
     const problem = retryProblem(edit, state);
     if (problem) return this.hold(edit, problem);
-    await apply(edit, refresh);
+    await apply(edit, state, refresh);
   }
 }
 
@@ -123,7 +123,7 @@ async function retry(edit: Held) {
     if (shown !== edit.project) return;
     if (problem) reason = problem;
     else {
-      await apply(edit, reload);
+      await apply(edit, state, reload);
       remove(edit);
       return;
     }

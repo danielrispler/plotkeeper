@@ -17,7 +17,6 @@ import { introduce } from "./introduce.js";
 import { watchSeen } from "./seen.js";
 import { logStop } from "./stop-rules.js";
 import type { BriefWriters, PrToTry, ReadyPr } from "./types.js";
-import { NOT_SENT } from "./words.js";
 
 export type TrayRow = { number: number; title: string; note: string };
 
@@ -30,7 +29,6 @@ export type TrayRow = { number: number; title: string; note: string };
  * after a push, why it is what it is (`note`, #477 part B); a short brief, made by code for a PR that changes the map but fogs
  * nothing (#644), says "map changed" in place of "brief ready".
  */
-const notSent = `${NOT_SENT} Open it to try again`;
 export const trayRows = (ready: ReadyPr[], consent: Consent, who: BriefWriters | null = null): TrayRow[] =>
   ready.flatMap((pr): TrayRow[] => {
     const title = pr.title || `PR #${pr.number}`;
@@ -40,7 +38,7 @@ export const trayRows = (ready: ReadyPr[], consent: Consent, who: BriefWriters |
     if (!brief || brief.chapters.length === 0) {
       if (!canWrite(who)) return row(needsShort(who));
       if (saysWriting(brief, consent)) return brief?.asked ? row("writing the brief…") : [];
-      if (brief?.failed) return row(brief.not_sent ? notSent : "the brief could not be written; open it to try again");
+      if (brief?.failed) return row(brief.refused ? `${brief.refused} Open it to try again` : "the brief could not be written; open it to try again");
       // With "on", opening the row writes the brief (the start writes only a few, newest first).
       return row(consent === "on" ? "the brief is written when you open it" : "not explained yet");
     }
@@ -48,7 +46,7 @@ export const trayRows = (ready: ReadyPr[], consent: Consent, who: BriefWriters |
     const read = brief.chapters_read?.length ?? 0;
     const progress = brief.read || read >= total ? "read" : read > 0 ? `${read} of ${total} chapters read` : brief.short ? "map changed" : "brief ready";
     const behind = consent === "on" ? "a newer push; rewritten when opened" : "explained at an older push";
-    const state = saysWriting(brief, consent) ? "writing it again…" : brief.failed ? (brief.not_sent ? notSent : "it could not be rewritten; open it to try again") : brief.stale ? behind : (brief.note ?? progress);
+    const state = saysWriting(brief, consent) ? "writing it again…" : brief.failed ? (brief.refused ? `${brief.refused} Open it to try again` : "it could not be rewritten; open it to try again") : brief.stale ? behind : (brief.note ?? progress);
     return row(state);
   });
 

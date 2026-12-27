@@ -18,7 +18,9 @@ use studio_server::{
         LandedCheck, Layout, MapState, Mark, MarkWhy, PendingPr, ReadFrom, Status, UserState, View,
     },
     map_edits::PendingEdits,
+    map_import::{Import, ImportState},
     micro_worlds::{Phase, View as WorldView, WorldsState},
+    personal_map::{RootMap, Which},
     pr_briefs::BriefInfo,
     prs::Ready,
     ratify::Pending,
@@ -67,7 +69,7 @@ fn catch_ups() -> BTreeMap<String, studio_server::part_catch_ups::Offer> {
                 ready: true,
                 writing: false,
                 failed: false,
-                not_sent: false,
+                refused: None,
                 stage: None,
                 outline: Some(outline()),
                 older: None,
@@ -80,7 +82,7 @@ fn catch_ups() -> BTreeMap<String, studio_server::part_catch_ups::Offer> {
                 ready: false,
                 writing: true,
                 failed: false,
-                not_sent: true,
+                refused: Some("Not sent: the secret check failed.".into()),
                 stage: Some(studio_understanding::pr_brief_check::Stage::Fixing { claims: 2 }),
                 outline: None,
                 older: Some(studio_server::part_catch_ups::Older {
@@ -228,7 +230,7 @@ fn ready() -> Vec<Ready> {
         asked: true,
         quiet: false,
         failed: true,
-        not_sent: true,
+        refused: Some("Not sent: the secret check failed.".into()),
         note: Some("Rebased onto main, nothing new in the PR".into()),
         since: Some("What changed since you read".into()),
         since_chapters: vec!["The read".into(), "The fog".into()],
@@ -312,10 +314,16 @@ fn misted() -> MapState {
 fn empty(status: Status) -> MapState {
     MapState {
         project: "/repo".into(),
+        main: "/repo".into(),
         status,
         source: None,
         from: None,
+        file: None,
         personal: false,
+        other_map: None,
+        moved: false,
+        root_map: None,
+        import: None,
         ignored_by: None,
         backup: None,
         pending: None,
@@ -331,6 +339,7 @@ fn empty(status: Status) -> MapState {
         ci: None,
         ready: Vec::new(),
         pr_consent: PrConsent::Ask,
+        reviews_alone: false,
         ratify: Vec::new(),
         runs: Runs::default(),
         catch_ups: BTreeMap::new(),
@@ -648,6 +657,7 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
             json(MapState {
                 source: Some("{ \"parts\": [] }".into()),
                 from: Some(ReadFrom::PendingPr),
+                pr_consent: PrConsent::Again,
                 pending: Some(PendingPr {
                     number: 7,
                     closed,
@@ -655,6 +665,49 @@ fn the_wire_samples_of_the_map_view_are_written_for_tsc() {
                     pr_muted,
                 }),
                 ..empty(Status::Loaded)
+            }),
+        ));
+    }
+    // A Personal map beside the team's, then the team's beside it.
+    for (personal, other) in [(true, Which::Team), (false, Which::Mine)] {
+        samples.push((
+            "MapState",
+            json(MapState {
+                source: Some("{ \"parts\": [] }".into()),
+                from: Some(ReadFrom::Checkout),
+                personal,
+                other_map: Some(other),
+                ..empty(Status::Loaded)
+            }),
+        ));
+    }
+    // An earlier version's map moved, beside another one at the root; then a map found there alone.
+    for (moved, root_map) in [(true, RootMap::Differs), (false, RootMap::Found)] {
+        samples.push((
+            "MapState",
+            json(MapState {
+                source: Some("{ \"parts\": [] }".into()),
+                from: Some(ReadFrom::Checkout),
+                personal: moved,
+                moved,
+                root_map: Some(root_map),
+                ..empty(Status::Loaded)
+            }),
+        ));
+    }
+    // The map the user's own agent writes: awaited, then one that does not pass the check.
+    for (state, problems) in [
+        (ImportState::Waiting, vec![]),
+        (
+            ImportState::Problems,
+            vec!["part app: paths: \"gone/\" matches no tracked file".into()],
+        ),
+    ] {
+        samples.push((
+            "MapState",
+            json(MapState {
+                import: Some(Import { state, problems }),
+                ..empty(Status::None)
             }),
         ));
     }
@@ -754,7 +807,7 @@ fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
     use studio_server::{
         WriterTest, Writers,
         plan::Detected,
-        pr_briefs::{BriefWriterRow, BriefWriters},
+        pr_briefs::{BriefWriterRow, BriefWriters, Reviewer},
         run_cost::PlanKind,
         settings::Plan,
     };
@@ -785,6 +838,11 @@ fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
                 by: Some(codex.clone()),
                 needs: Some("Codex, which was not found.".into()),
                 choices: vec![codex.clone()],
+                reviewer: Some(Reviewer {
+                    kind: studio_understanding::WriterKind::Claude,
+                    name: "Claude Code",
+                    provider: "Anthropic",
+                }),
             }),
         ),
         (
@@ -794,6 +852,7 @@ fn the_wire_samples_of_the_writer_section_are_written_for_tsc() {
                 by: None,
                 needs: None,
                 choices: vec![],
+                reviewer: None,
             }),
         ),
         (
@@ -1408,10 +1467,10 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
             }),
         ),
         (
-            // A merged PR's story that the secret check stopped.
+            // A merged PR's story that plotkeeper stopped.
             "PastOffer",
             json(PastOffer {
-                state: PastState::Failed { not_sent: true },
+                state: PastState::Failed { refused: Some("Codex 0.180.0 can't confirm that its tools are off, so nothing was sent. Update Codex, or pick another program.".into()) },
                 reason: None,
                 rewrite_with_gh: false,
                 estimate: Some(figure("$0.19–$0.34", false)),
@@ -1421,7 +1480,7 @@ fn the_wire_samples_of_the_map_replies_are_written_for_tsc() {
         (
             "PastOffer",
             json(PastOffer {
-                state: PastState::Failed { not_sent: false },
+                state: PastState::Failed { refused: None },
                 reason: Some(PastReason::NoPart),
                 rewrite_with_gh: false,
                 estimate: Some(figure("$0.19–$0.34", false)),
@@ -1928,6 +1987,7 @@ fn law_draft() -> studio_server::law_draft::View {
             },
             flag: Some("overreach".into()),
             why: Some("It can retry.".into()),
+            drafted: None,
         }],
         fills: [
             State::Running,
@@ -1953,6 +2013,7 @@ fn law_draft() -> studio_server::law_draft::View {
         all_failed: false,
         muted: Some("Claude Code was not found.".into()),
         muted_parts: BTreeMap::from([("new".into(), "Open the pending edits’ PR first.".into())]),
+        opens_pr: true,
         estimate: figure("$0.25", false),
     }
 }

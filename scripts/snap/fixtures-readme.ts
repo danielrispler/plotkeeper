@@ -228,7 +228,7 @@ const readmeFirstLive = (): Fixture => {
     await land(${JSON.stringify(saved)});
     await wait(600);
     if (body.querySelector(".map-drafting")) return log("snap:fail Ready did not open the README live map");
-    if (!document.querySelector(".map-head")?.textContent.includes("Kept on this machine")) log("snap:fail the README live map is missing its Personal label");
+    if (!document.querySelector(".map-head")?.textContent.includes("Only you see this map")) log("snap:fail the README live map is missing its Personal label");
     const week = document.querySelector("#map-week");
     if (!week?.textContent.includes("3 areas changed this week") || !week.querySelector("button")?.textContent.startsWith("Start with Map engine")) log("snap:fail the README live map is missing its weekly activity or starting part");
     if (document.querySelectorAll(".map-canvas .plate").length !== ${firstRunParts.length}) log("snap:fail the README live map is missing its plates");

@@ -15,7 +15,7 @@ import { availability, closeButton, element, held, hint, isUnavailable, keyed, m
 import { UNREACHABLE } from "./transport.js";
 import { buildTime, counted, frameSize, insideSpots, ignoredFolders, type MapDoc, openAt, own, parseMap, placement, type Point, plateSize, rimPoint, rolledLines, scanPrompt, organicLayout, unrecognisedLine, points, put, zoneOf } from "./map-model.js";
 import { firstSurface, type MapSurface } from "./map-surface.js";
-import { copyButton } from "./copy-button.js";
+import { agentPrompt } from "./map-waits.js";
 import { buildUsage, LARGE_ABOVE, withHover } from "./run-cost.js";
 import type { MapDraft, MapScan, MapState, MapWeek, Placement, ScanEdit } from "./types.js";
 
@@ -389,6 +389,9 @@ export function plateCanvas(body: HTMLElement, doc: Doc, previous: HTMLElement |
 const drawCanvas = (body: HTMLElement, doc: Doc, scan: MapScan, acts: ScanActs, previous: HTMLElement | null = null): HTMLElement =>
   plateCanvas(body, doc, previous, (part) => plateOf(part, own(scan.files, part.id) ?? 0, acts), frameHead);
 
+// Where the map goes, whoever writes it.
+const savedAlone = () => keyed(text("p", "Saved for you alone, outside your project's files.", "map-scan-alone"), "scan alone");
+
 // Explain my map, quiet in the head with what it uses beside it, or muted with `why`; it starts the drafting run (#762) with the skeleton (#763).
 export function draftBlock(
   scan: Pick<MapScan, "ms_per_part" | "estimate" | "ignore_candidates">,
@@ -411,25 +414,17 @@ export function draftBlock(
     const usage = text("p", line, "run-cost map-scan-time");
     usage.dataset.key = "scan usage";
     if (warning) usage.append(text("span", " " + warning, "map-scan-share"));
-    block.append(withHover(usage, share));
+    block.append(withHover(usage, share), savedAlone());
   } else block.append(text("p", why, "map-scan-why"));
   return block;
 }
 
-// The copy-prompt for another agent: the skeleton, where to write the map and the check to pass. The copy reads the prompt as drawn, so a
-// panel kept across an edit copies the edited skeleton.
-function promptBlock(skeleton: string): HTMLElement {
+// The copy-prompt for another agent: the skeleton, where to write the map and the check to pass. A panel kept across an edit copies the
+// edited skeleton.
+function promptBlock(state: MapState, skeleton: string): HTMLElement {
   const block = text("div", "", "map-scan-prompt");
   block.dataset.key = "scan prompt";
-  const prompt = scanPrompt(skeleton);
-  const row = text("div", "", "map-draft-row");
-  const pre = text("pre", prompt, "map-draft");
-  // The prompt is for an agent, with the skeleton's JSON in it: a page translator leaves it as it is.
-  pre.setAttribute("translate", "no");
-  const copy = copyButton("Copy the prompt", "Copy this prompt, to paste into your own agent in the project", () => row.querySelector("pre")?.textContent ?? prompt);
-  copy.dataset.key = "scan copy";
-  row.append(pre, copy);
-  block.append(text("p", "Paste into your agent in the project:", "empty"), row);
+  block.append(text("p", "Paste into your agent in the project:", "empty"), agentPrompt(state.project, scanPrompt(skeleton, state.main), false));
   return block;
 }
 
@@ -589,6 +584,7 @@ function headOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTMLE
   block.append(
     opener(drawerId(state, "own"), "Use your own agent", "Show a prompt to paste into your own agent in the project, instead of Explain my map", "btn small"),
     text("p", scan.run_unavailable, "map-scan-why"),
+    savedAlone(),
   );
   return block;
 }
@@ -604,7 +600,7 @@ function boxOf(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs): HTMLEl
   if (restoring) {
     const restore = pressable(text("button", "Restore your map", "btn primary map-scan-own"), null, acts.restore);
     restore.dataset.key = "restore backup";
-    hint(restore, "Put the last saved copy of system-map.json back in this checkout");
+    hint(restore, "Put the last saved copy of system-map.json back as your Personal map");
     nodes.push(title("Your map is missing"), proposed("Bring back the last saved copy, or explain this map.", "empty", "scan lead"), restore);
   }
   if (!doc.parts.length) {
@@ -646,7 +642,7 @@ function overCanvas(state: MapState, doc: Doc, scan: MapScan, acts: ScanActs, op
     ...(box ? [box] : []),
     status,
     drawer(drawerId(state, "adjust"), "Adjust parts", adjustBody(doc, scan, acts, open), "map-scan-adjust"),
-    drawer(drawerId(state, "own"), "Use your own agent", [promptBlock(scan.map)], "map-scan-own-agent"),
+    drawer(drawerId(state, "own"), "Use your own agent", [promptBlock(state, scan.map)], "map-scan-own-agent"),
   ];
 }
 

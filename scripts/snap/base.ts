@@ -130,28 +130,29 @@ const scanFile = JSON.stringify({
   laws: [],
 });
 
-/** Who writes PR explanations and Catch up (#1774): Claude Code, with Codex beside it; `found` says which are installed. */
-export const briefWritersOf = ({ found = ["claude", "codex"] }: { found?: string[] } = {}): Reply<"brief_writers"> => {
-  const by = { kind: "claude" as const, name: "Claude Code", provider: "Anthropic", model: "opus", effort: "low", found: found.includes("claude") };
+/** Who writes PR explanations and Catch up (#1774): `writer`, Claude Code unless given, with Codex beside it; `found` says which are installed. Claude Code checks the map's text where it is. */
+export const briefWritersOf = ({ found = ["claude", "codex"], writer = "claude" }: { found?: string[]; writer?: "claude" | "codex" } = {}): Reply<"brief_writers"> => {
+  const claude = { kind: "claude" as const, name: "Claude Code", provider: "Anthropic", model: "opus", effort: "low", found: found.includes("claude") };
   const choices = [
-    by,
+    claude,
     { kind: "claude" as const, name: "Claude Code", provider: "Anthropic", model: "sonnet", effort: "medium", found: found.includes("claude") },
     { kind: "codex" as const, name: "Codex", provider: "OpenAI", model: "gpt-6.2-sol", effort: "medium", found: found.includes("codex") },
   ];
-  return { by, needs: by.found ? null : `${by.name}, which was not found. Install it, then restart plotkeeper.`, choices };
+  const by = choices.find((each) => each.kind === writer) ?? claude;
+  const reviewer = claude.found ? { kind: claude.kind, name: claude.name, provider: claude.provider } : null;
+  return { by, needs: by.found ? null : `${by.name}, which was not found. Install it, then restart plotkeeper.`, choices, reviewer };
 };
 
 const setup = {
-  tracked: true,
-  agent: { file: "CLAUDE.md", exists: true, present: false, preview: "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n" },
+  map: "system-map.json",
+  pr_muted: null,
+  agent: { file: "CLAUDE.md", present: false, preview: "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n" },
   ci: {
     file: ".github/workflows/map-check.yml",
-    exists: false,
     present: false,
     preview:
       "name: Map check\non: [pull_request]\njobs:\n  map:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n      - uses: actions/setup-node@v7\n        with:\n          node-version: 22\n      - run: npx -y plotkeeper map check\n",
   },
-  github: true,
 };
 
 export const base = {
@@ -200,7 +201,7 @@ export const base = {
   map_scan_edit: { choices: { placed: {}, own: [] }, map: scanFile, files: { app: 12, cli: 1, lib: 30 }, read_languages: [], unread_languages: [], unrecognised: [], run_unavailable: null, ignore_candidates: [], loose_files: [], loose_tests: [], placements: [], splits: {}, dissolved: [] },
   law_draft_keep: null,
   law_draft_keep_all: null,
-  law_draft: { fills: [], laws: [], dropped: 0, gone: 0, all_failed: false, muted: null, muted_parts: {}, estimate: { text: "$0.05–$0.46", measured: null } },
+  law_draft: { fills: [], laws: [], dropped: 0, gone: 0, all_failed: false, muted: null, muted_parts: {}, opens_pr: false, estimate: { text: "$0.05–$0.46", measured: null } },
   map_draft: null,
   map_draft_stop: null,
   map_draft_start: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json" },
@@ -211,6 +212,7 @@ export const base = {
   map_draft_retry_save: { map: scanFile, groups: [{ parts: ["app", "cli", "lib"], zones: [], state: "writing", why: null, redraft: false, undone: false }], verdicts: {}, rewritten: {}, settled: [], not_written: [], loose: [], ready: false, path: "/w/plotkeeper/system-map.json" },
   map_setup: setup,
   map_setup_agents: setup,
+  map_share_pr: { number: 9, url: "https://github.com/someone/plotkeeper/pull/9" },
   map_git: { in_head: false, changed: true, branch: "main", pushed: false, left_out: [] },
   map_git_commit: { in_head: true, changed: false, branch: "main", pushed: false, left_out: [] },
   map_pending_write: { kind: "written", path: "/w/plotkeeper/system-map.json" },
@@ -222,7 +224,7 @@ export const base = {
   map_update_keep: { map: scanFile, from: "checkout", created: [], reshaped: [], pending: 0 },
   map_edits_write: { kind: "written", path: "/w/plotkeeper/system-map.json" },
   map_edits_pr: { number: 9, url: "https://github.com/someone/plotkeeper/pull/9" },
-  map_state: { history: null, project: "/w/plotkeeper", status: "none", source: null, from: null, personal: false, pending: null, problems: [], reference: "origin/main", commit: null, note: null, user: { positions: {}, tiers: {} }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {}, pr_consent: "on" },
+  map_state: { history: null, project: "/w/plotkeeper", main: "/w/plotkeeper", status: "none", source: null, from: null, personal: false, other_map: null, moved: false, root_map: null, import: null, pending: null, problems: [], reference: "origin/main", commit: null, note: null, user: { positions: {}, tiers: {} }, fog: {}, ci: null, ready: [], ratify: [], runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {}, pr_consent: "on", reviews_alone: true },
   open: noSelection,
   pr_brief: null,
   pr_brief_stored: null,

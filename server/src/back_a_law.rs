@@ -337,7 +337,21 @@ pub enum Opened {
 
 /// The refusal of a map the default branch lacks, whose clone would have no map to read (#1357). Native Windows' sandbox
 /// refusal comes before it: tracking the map would not let the run start there.
-const NOT_IN_GIT: &str = "Back a law reads the map from the default branch, which has no system-map.json yet: use Track with Git in the map's ⋯ menu, then commit and push the map";
+const NOT_IN_GIT: &str = "Back a law reads the map from the default branch, which has no system-map.json yet: use Share with the team in the map's ⋯ menu, then commit and push the map";
+
+const ON_PERSONAL: &str =
+    "Back a law reads the map from the default branch, and this law is on your Personal map";
+
+/// The text of the map of `repo` that no commit holds, `mine` or its team's, which still gives the prompt to copy (#1357).
+fn uncommitted(repo: &Path, mine: bool) -> Option<String> {
+    let team = crate::personal_map::team_file(repo);
+    let file = if !mine && team.is_file() {
+        team
+    } else {
+        crate::personal_map::file(repo)
+    };
+    fs::read_to_string(file).ok()
+}
 
 /// What a click on Back a law did: a run started, or one refused with the prompt to copy instead.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -536,11 +550,12 @@ impl LawRuns {
             repo,
             &["show", &format!("{commit}:{}", system_map::MAP_FILE)],
         );
-        // A map only in the checkout (a Personal map, or one not committed yet) still gives the prompt to copy (#1357).
+        // A law of a PR's brief is on the team's map, whichever map shows.
+        let mine = guards.is_none() && crate::personal_map::on_screen(repo);
         let source = match &committed {
-            Ok(source) => source.clone(),
-            Err(e) => fs::read_to_string(repo.join(system_map::MAP_FILE))
-                .ok()
+            Ok(source) if !mine => source.clone(),
+            Ok(_) => uncommitted(repo, mine).ok_or("your Personal map cannot be read")?,
+            Err(e) => uncommitted(repo, mine)
                 .ok_or_else(|| format!("the default branch has no system-map.json: {e}"))?,
         };
         let source = system_map::convert(&source)?;
@@ -577,6 +592,9 @@ impl LawRuns {
         }
         if committed.is_err() {
             return refuse(NOT_IN_GIT.into());
+        }
+        if mine {
+            return refuse(ON_PERSONAL.into());
         }
         if self.sandbox().is_none() {
             return refuse("`srt` was not found, so plotkeeper cannot prove a patch: install it with `npm install -g @anthropic-ai/sandbox-runtime`".into());
@@ -1125,8 +1143,11 @@ fn not_fetched(said: &str) -> Option<String> {
             "this repository is a partial clone, and its remote no longer has an object it lacks: {object}"
         ));
     }
-    let why = said.lines().find_map(|line| line.split_once("fatal: "));
-    let why = why.map_or("", |(_, why)| why.trim());
+    // The clone's own end, which another process writes: it can come before the reason.
+    let why = (said.lines().filter_map(|line| line.split_once("fatal: ")))
+        .map(|(_, why)| why.trim())
+        .find(|why| !why.starts_with("git upload-pack: "))
+        .unwrap_or_default();
     Some(format!(
         "this repository is a partial clone, and the files it lacks could not be fetched from its remote: {why}"
     ))
@@ -1745,6 +1766,25 @@ fn prove_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// git's `upload-pack` says its own end in a process of its own, so that line comes before or after the reason.
+    #[test]
+    fn a_failed_fetch_says_why_whichever_line_git_wrote_first() {
+        let end = "error: git upload-pack: git-pack-objects died with error.\nfatal: git upload-pack: aborting due to possible repository corruption on the remote side.\n";
+        let reason = "remote: fatal: '/w/origin.git' does not appear to be a git repository        \nremote: fatal: Could not read from remote repository.        \n";
+        let object = "remote: fatal: could not fetch 6178079 from promisor remote        \n";
+        for said in [
+            format!("{reason}{object}{end}"),
+            format!("{end}{reason}{object}"),
+            format!("{reason}{end}{object}"),
+        ] {
+            assert_eq!(
+                not_fetched(&said).unwrap(),
+                "this repository is a partial clone, and the files it lacks could not be fetched from its remote: '/w/origin.git' does not appear to be a git repository",
+                "{said}"
+            );
+        }
+    }
 
     #[test]
     fn a_test_patch_may_touch_tests_folders_and_the_map_only() {

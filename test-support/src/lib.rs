@@ -5,7 +5,10 @@
 
 pub mod fake;
 pub mod mock_api;
-pub use fake::{Behaviour, Call, Helper, calls, fake, helper_pid, running};
+pub use fake::{
+    Behaviour, Call, Helper, calls, codex_answers, codex_calls, fake, fake_codex, helper_pid,
+    running,
+};
 
 #[cfg(unix)]
 use std::time::{Duration, Instant};
@@ -103,6 +106,21 @@ pub fn origin() -> Origin {
         seed,
         main,
         first,
+    }
+}
+
+/// The folder `path` as a `file://` address, which git reads as a local repository on every platform. A bare Windows path will not do:
+/// `canonicalize` gives `\\?\C:\...`, which git reads as `host:path` with the host `\\?\C` ("hostname contains invalid characters").
+pub fn file_url(path: &Path) -> String {
+    let text = path.display().to_string();
+    let text = text
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&text)
+        .replace('\\', "/");
+    if text.starts_with('/') {
+        format!("file://{text}")
+    } else {
+        format!("file:///{text}")
     }
 }
 

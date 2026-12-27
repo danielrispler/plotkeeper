@@ -14,7 +14,8 @@
 // Map changes' Ratify and a decision's press play the Ratify step alone (#963) from the stored brief, writing nothing; when the brief closes
 // the panel reads the PR again, so what was ratified shows.
 
-import { briefWriters, insteadNodes, namedWriter, onBriefWriters } from "./brief-writer.js";
+import { briefWriters, insteadNodes, namedProviders, namedWriter, onBriefWriters } from "./brief-writer.js";
+import { AGAIN, checksLine, goesLine } from "./brief-writer-model.js";
 import { canWrite } from "./brief-writer-model.js";
 import { availability, code, failure, held, hint, invoke, isUnavailable, keyed, listen, messageOf, patch, pressable, statusLine, text } from "./dom.js";
 import { pathLink } from "./editor-link.js";
@@ -31,7 +32,6 @@ import { sessionProjectName } from "./projects.js";
 import { buildUsage, withHover } from "./run-cost.js";
 import { studio } from "./state.js";
 import type { BriefInfo, BriefView, MapReview, PastGh, PrDiffArgs, PrPanel, RatifyRow } from "./types.js";
-import { claudeFound } from "./writers.js";
 
 type Got = { panel: PrPanel; brief: BriefView | null; rows: RatifyRow[] | null; review: MapReview | null };
 // The panel shown: its box (made anew by each draw of the left panel), the PR, what was read of it, why a read failed, the line an editor
@@ -89,8 +89,9 @@ function infoOf(at: Shown): BriefInfo | null {
 function consentOf({ project }: Shown): Consent {
   const view = currentMap();
   const now = view?.project === project ? view.state.pr_consent : "ask";
-  if (now !== "ask") answered.delete(project);
-  return saving.has(project) ? "ask" : (answered.get(project) ?? now);
+  const asks = now === "ask" || now === "again";
+  if (!asks) answered.delete(project);
+  return saving.has(project) ? (asks ? now : "ask") : (answered.get(project) ?? now);
 }
 
 // Writes the PR's full brief in the background, as the brief's own open does, but plays nothing when it lands: the panel fills in. The
@@ -125,11 +126,13 @@ async function answer(at: Shown, on: boolean) {
   pressed.unsaved = null;
   saving.add(project);
   draw();
-  const text = await invoke("set_pr_briefs_auto", { project, on, expected: studio.texts.settings }).catch((e: unknown) => {
+  let text: string | null = null;
+  try {
+    text = await invoke("set_pr_briefs_auto", { project, on, ...(on && { named: namedProviders() }), expected: studio.texts.settings });
+  } catch (e) {
     failure("set_pr_briefs_auto")(e);
     pressed.unsaved = `Your answer could not be saved: ${messageOf(e)}`;
-    return null;
-  });
+  }
   saving.delete(project);
   if (text === null) return draw();
   answered.set(project, on ? "on" : "off");
@@ -289,9 +292,9 @@ function playRow({ key, title, note, playing, play, words, mark, read = false }:
 }
 
 function whatsNewNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
-  if (!sections.whatsNew.length && !sections.sinceNotSent) return [];
+  if (!sections.whatsNew.length && !sections.sinceRefused) return [];
   const box = section("new", "What's new since you read", PR_PANEL.whatsNew);
-  if (sections.sinceNotSent) box.append(keyed(text("p", sections.sinceNotSent, "pr-line"), "since-not-sent"));
+  if (sections.sinceRefused) box.append(keyed(text("p", sections.sinceRefused, "pr-line"), "since-refused"));
   if (!sections.whatsNew.length) return [box];
   const list = listOf();
   const of = sections.whatsNew.length;
@@ -382,9 +385,13 @@ function askNodes(at: Shown, sections: PrPanelView): HTMLElement[] {
   project.translate = false;
   const auto = keyed(text("p", "", "pr-quiet"), "auto");
   auto.id = "pr-auto";
-  auto.append("New PRs in ", project, ", whoever wrote them, and again after each push. Each explanation uses about the same. ", ...(claudeFound() ? ["When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. "] : []), "Change this in Settings.");
+  const who = briefWriters();
+  auto.append("New PRs in ", project, `, whoever wrote them, and again after each push. ${goesLine(who)}Each explanation uses about the same. ${checksLine(who)}Change this in Settings.`);
+  const again = keyed(text("p", AGAIN, "pr-line"), "again");
+  again.id = "pr-ask-again";
+  if (ask.again) block.setAttribute("aria-describedby", again.id);
   block.append(
-    title, sent, explain, ...usage,
+    title, ...(ask.again ? [again] : []), sent, explain, ...usage,
     choice("Explain PRs automatically", "pr-ask-auto", "Write this one now, and this project's new PRs from here on", auto.id, () => void answer(at, true)), auto,
     choice("Not now", "pr-ask-no", "Don't ask again in this project; you can still explain a PR", null, () => void answer(at, false)),
   );
@@ -589,6 +596,8 @@ onDraw(() => {
 onExplanations(() => draw());
 // Another writer has another cost and other words, and may write what the last one could not: the PR is read again.
 onBriefWriters(() => {
+  // An answer the map has not shown yet was for the writer before.
+  answered.clear();
   draw();
   void read();
 });

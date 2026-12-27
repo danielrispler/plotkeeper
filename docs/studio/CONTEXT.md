@@ -260,15 +260,19 @@ A First map field edit the map could not take, kept in the browser for its proje
 _Avoid_: Draft (Daniel's unsent prompt), lost edit
 
 **Personal map**:
-First map saves a `system-map.json` in the main checkout and keeps it out of Git’s view with two marked lines in Git’s common exclude file. The head says “Kept on this machine”, and later commits can show thin **Fog** on its Core parts. **Track with Git** removes the exclude lines. A branch that tracks the file supplies the team’s map. plotkeeper keeps a backup in its data folder for **Restore your map**.
+A map that is its user's alone: `plotkeeper/system-map.json` inside the repository's Git folder, where no commit, branch or tool meets it, and every linked worktree shows it (ADR 0006). Every new map is Personal, whether First map or the user's own agent wrote it. One that an earlier version kept among the project's files moves there when its project is opened. It shows before a team's map until the user chooses that one. Its parts drift when their code changes, and later commits can show thin **Fog** on its Core parts. The head says “Only you see this map”. plotkeeper keeps a backup in its data folder for **Restore your map**.
 _Avoid_: Local map, private map, uncommitted map (a map Git sees but no commit holds)
+
+**Shared map**:
+The team's map: one the repository tracks, or one written into the checkout to be committed. A **Personal map** becomes Shared only at **Share with the team**, which writes it into the checkout or opens a draft PR with it, and offers the agent file's line and the CI check unticked. Until a commit holds it, or once its PR closes unmerged, **Make it Personal again** takes it back.
+_Avoid_: Public map, committed map (one written and not yet committed is Shared too)
 
 **Not verified**:
 The quiet mark on a live part whose text the build left in doubt: a reviewer flag still open when it was saved, a check that did not finish before Stop saved it, or a purpose shortened to fit. **Keep this text** or an edit of the purpose clears it, and Update map rewrites it. Not the same as a **Drifted part**, whose code moved since its text was written.
 _Avoid_: Unverified part, flagged part
 
 **Law draft**:
-The laws plotkeeper drafted for a map’s parts and links. Plotkeeper keeps each until Daniel keeps or drops it. Keeping a law adds it to the map on trust. On a committed map the drafted laws arrive in one draft PR instead. A _fill_ is one drafting of laws, for one part or for a whole accepted map, by one writer per group of parts; the page never says the word.
+The laws plotkeeper drafted for a map’s parts and links, which wait on the page until Daniel keeps or drops each. Drafting them pushes nothing. Keeping a law adds it on trust to the map it was drafted on, at once on a **Personal map** or a map in the checkout. On a map from the default branch a law arrives only in a draft PR, which opens at a press of its own, **Open a draft PR**. A _fill_ is one drafting of laws, for one part or for a whole accepted map, by one writer per group of parts; the page never says the word.
 
 **Loose files**:
 Tracked files that no part owns and no ignored folder holds. The map check refuses a map that leaves any, so each one gets a part or goes off the map.
@@ -409,7 +413,7 @@ The one merged PR the tray offers in a project with a map and no story yet, so D
 _Avoid_: Sample PR, demo, suggested PR
 
 **Explain PRs automatically**:
-A project's answer to whether plotkeeper may explain its PRs without asking. **On**: a **PR brief** is written when a PR is **Ready for review**, after its pushes and on opening it, and a **Map text review** follows a brief. **Off**: only when Daniel presses **Explain this PR**. **Not asked**: as off, and the **PR panel** asks, with **Explain PRs automatically** and **Not now**. The switch in **Settings** changes it.
+A project's answer to whether plotkeeper may explain its PRs without asking. **On**: a **PR brief** is written when a PR is **Ready for review**, after its pushes and on opening it, and a **Map text review** follows a brief. **Off**: only when Daniel presses **Explain this PR**. **Not asked**: as off, and the **PR panel** asks, with **Explain PRs automatically** and **Not now**. A yes holds for the providers it named: once another program writes the explanations, the project is as off and is asked again. The switch in **Settings** changes it.
 _Avoid_: Consent, auto mode, opt-in
 
 **PR panel**:

@@ -54,7 +54,7 @@ const info = (extra = {}) => ({ stale: false, writing: false, chapters: ["Fog"],
 const three = ["Fog", "Broken laws", "Ratify"];
 
 // Each case: the ready PRs, who writes briefs, the project's answer to automatic briefs ("on" unless given), and the rows: [number, title, note]. Every row is a button.
-/** @type {{ name: string, ready: any[], who?: any, consent?: "on" | "off" | "ask", rows: [number, string, string][] }[]} */
+/** @type {{ name: string, ready: any[], who?: any, consent?: "on" | "off" | "ask" | "again", rows: [number, string, string][] }[]} */
 const cases = [
   { name: "no PR ready, no row", ready: [], rows: [] },
   { name: "not written: a row that writes the brief when opened (an untitled PR is named by its number)", ready: [pr(7, "Fog on the map"), pr(9, "")], rows: [[7, "Fog on the map", "#7 · the brief is written when you open it"], [9, "PR #9", "#9 · the brief is written when you open it"]] },
@@ -71,7 +71,7 @@ const cases = [
   { name: "a push that left nothing to explain keeps the row of the older brief", ready: [pr(7, "Docs", info({ stale: true, quiet: true }))], rows: [[7, "Docs", "#7 · nothing to explain at the newest push"]] },
   { name: "a failed write opens to try again", ready: [pr(7, "Fog", info({ chapters: [], failed: true }))], rows: [[7, "Fog", "#7 · the brief could not be written; open it to try again"]] },
   { name: "a failed rewrite of a stale brief opens to try again", ready: [pr(7, "Fog", info({ stale: true, failed: true }))], rows: [[7, "Fog", "#7 · it could not be rewritten; open it to try again"]] },
-  { name: "a write the secret check stopped says so", ready: [pr(7, "Fog", info({ chapters: [], failed: true, not_sent: true })), pr(8, "Laws", info({ stale: true, failed: true, not_sent: true }))], rows: [[7, "Fog", "#7 · Not sent: the secret check failed. Open it to try again"], [8, "Laws", "#8 · Not sent: the secret check failed. Open it to try again"]] },
+  { name: "a write the secret check stopped says so", ready: [pr(7, "Fog", info({ chapters: [], failed: true, refused: "Not sent: the secret check failed." })), pr(8, "Laws", info({ stale: true, failed: true, refused: "Not sent: the secret check failed." }))], rows: [[7, "Fog", "#7 · Not sent: the secret check failed. Open it to try again"], [8, "Laws", "#8 · Not sent: the secret check failed. Open it to try again"]] },
   { name: "without claude, a PR with no stored brief says briefs need Claude and still opens", ready: [pr(7, "Fog")], who: writtenBy("claude", ["codex"]), rows: [[7, "Fog", "#7 · briefs need Claude Code"]] },
   { name: "Codex chosen and missing is the one named", ready: [pr(7, "Fog")], who: writtenBy("codex", ["claude"]), rows: [[7, "Fog", "#7 · briefs need Codex"]] },
   { name: "a writer that writes none asks for another", ready: [pr(7, "Fog")], who: writtenBy("agy"), rows: [[7, "Fog", "#7 · briefs need another writer"]] },
@@ -85,7 +85,7 @@ const cases = [
   { name: "a stale short brief says it is rewritten", ready: [pr(7, "Add beta", info({ chapters: ["Add beta"], short: true, stale: true }))], rows: [[7, "Add beta", "#7 · a newer push; rewritten when opened"]] },
   { name: "two PRs, one row each, the quiet one left out", ready: [pr(7, "A", info({ chapters: three })), pr(8, "B", info({ chapters: [], quiet: true })), pr(9, "C")], rows: [[7, "A", "#7 · brief ready"], [9, "C", "#9 · the brief is written when you open it"]] },
   // Without "on" (#1487) nothing is written by itself: the notes say what was explained, and only his own press is said to write.
-  ...(/** @type {const} */ (["ask", "off"])).flatMap((consent) => [
+  ...(/** @type {const} */ (["ask", "again", "off"])).flatMap((consent) => [
     { name: `${consent}: not written`, consent, ready: [pr(7, "Fog"), pr(8, "Laws", info({ chapters: [] }))], rows: /** @type {[number, string, string][]} */ ([[7, "Fog", "#7 · not explained yet"], [8, "Laws", "#8 · not explained yet"]]) },
     { name: `${consent}: a stale brief`, consent, ready: [pr(7, "Fog", info({ stale: true }))], rows: /** @type {[number, string, string][]} */ ([[7, "Fog", "#7 · explained at an older push"]]) },
     { name: `${consent}: a write nobody pressed for is not said to run`, consent, ready: [pr(7, "Fog", info({ writing: true, chapters: [] })), pr(8, "Laws", info({ writing: true, stale: true }))], rows: /** @type {[number, string, string][]} */ ([[7, "Fog", "#7 · not explained yet"], [8, "Laws", "#8 · explained at an older push"]]) },
@@ -105,7 +105,7 @@ const text = (node) => node.textContent;
 const source = JSON.stringify({ version: 2, zones: [], parts: [{ id: "page", name: "page", caption: "", purpose: "", holds: [], tier: "core", paths: [] }], actors: [], links: [], laws: [] });
 const state = (brief) => ({
     project: "/z", status: "loaded", source, from: "default-branch", pending: null, problems: [], reference: null, commit: null, note: null,
-    user: { tiers: {}, positions: { page: [100, 100] } }, fog: {}, ci: null, runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {}, pr_consent: "on",
+    user: { tiers: {}, positions: { page: [100, 100] } }, fog: {}, ci: null, runs: { paused: null, runs: [] }, stale: {}, stale_why: {}, catch_ups: {}, pr_consent: "on", reviews_alone: true,
     ratify: [], ready: [{ number: 7, title: "Fog", head: "a".repeat(40), brief }],
   });
 startMap({ selectedProject: () => null, removeProject() {}, shown() {}, select() {}, history() {} });

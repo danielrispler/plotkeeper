@@ -947,7 +947,7 @@ fn a_stored_sessions_file_holds_no_text_of_a_secret_named_file() {
     let mut text = String::from_utf8(file[..head].to_vec()).unwrap();
     std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&file[head..]), &mut text)
         .unwrap();
-    text += &std::fs::read_to_string(folder.path("sessions/index.jsonl")).unwrap();
+    text.extend(index(&folder).into_values());
     assert!(text.contains("/w/app/.env.local"), "{text}");
     assert!(!text.contains(PLANTED), "{text}");
     let stored = running.app.session_files().load("a").unwrap();

@@ -427,8 +427,10 @@ fn a_repository_whose_deletion_was_stopped_is_asked_again_until_it_is_answered()
     );
     let held = dir.path().join("held");
     fs::write(&held, "").unwrap();
+    let deletes = dir.path().join("deletes");
     git_that_deletes(bin.path(), |_| Behaviour {
         hold_while: Some(held.clone()),
+        write: Some((deletes.display().to_string(), String::new())),
         ..Behaviour::default()
     });
     let answers = log.with_file_name("saved-diffs.json");
@@ -439,14 +441,14 @@ fn a_repository_whose_deletion_was_stopped_is_asked_again_until_it_is_answered()
             let press =
                 threads.spawn(|| Running::start(&log).call("delete_saved_diffs", args.clone()));
             let until = Instant::now() + Duration::from_secs(20);
-            let stopped = loop {
-                let text = fs::read_to_string(&answers).unwrap();
-                if text.contains("unfinished") {
-                    break text;
-                }
-                assert!(Instant::now() < until, "{text}");
+            // The file is read only once git runs: Windows refuses to replace a file that is being read, and the press would fail.
+            while !deletes.exists() {
+                assert!(Instant::now() < until, "git deletes nothing");
                 std::thread::sleep(Duration::from_millis(20));
-            };
+            }
+            fs::remove_file(&deletes).unwrap();
+            let stopped = fs::read_to_string(&answers).unwrap();
+            assert!(stopped.contains("unfinished"), "{stopped}");
             during();
             fs::remove_file(&held).unwrap();
             (press.join().unwrap(), stopped)

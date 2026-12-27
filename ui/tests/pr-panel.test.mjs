@@ -21,7 +21,7 @@ const decided = (id, status) => ({ pr: 955, kind: "decision", id, text: id, chan
 // `info`: the ready PR's brief info from the map's state, null once merged; `briefs`: whether `claude` writes briefs; `consent`: the
 // project's answer to automatic briefs; `asking`: the panel asked for a write the map has not shown yet.
 // `review`: the PR's Map text review, null when its head changed no map text.
-const view = ({ panel = answer(), brief = stored(), rows = [], review = null, playing = null, info = null, who = writtenBy("claude"), consent = /** @type {"on" | "off" | "ask"} */ ("on"), asking = false, gh = null, map = null } = {}) => prPanelView({ panel, brief, rows, review, playing, nameOf, info, who, consent, asking, gh, map });
+const view = ({ panel = answer(), brief = stored(), rows = [], review = null, playing = null, info = null, who = writtenBy("claude"), consent = /** @type {"on" | "off" | "ask" | "again"} */ ("on"), asking = false, gh = null, map = null } = {}) => prPanelView({ panel, brief, rows, review, playing, nameOf, info, who, consent, asking, gh, map });
 // The live map's state as Guard with a law reads it: its source, with `laws`, and the project's law patches.
 const mapOf = (laws = [], patches = []) => ({ source: JSON.stringify({ parts: [], actors: [], links: [], laws }), law_patches: /** @type {any[]} */ (patches) });
 const elsewhere = { id: "server-law", on: "server", backing: "check", text: "On a part the PR did not touch." };
@@ -87,25 +87,27 @@ const SENT_CODEX = "Sends Codex the PR's description, linked issue and check res
 const SENT_COMMIT = "Sends Claude Code the commit's message, up to 64 KB of its diff, and your map. They go to the provider your Claude Code uses, normally Anthropic.";
 const usage = { text: "1–3% of the 5-hour window", measured: "2026-12-01" };
 const openPr = (extra = {}) => answer({ brief_head: null, usage: { estimate: usage, median_ms: 60000 }, ...extra });
-const block = (extra = {}) => ({ question: true, lead: null, failed: false, label: "Explain this PR", cost: { figure: usage, ms: 60000 }, sent: SENT, ...extra });
+const block = (extra = {}) => ({ question: true, again: false, lead: null, failed: false, label: "Explain this PR", cost: { figure: usage, ms: 60000 }, sent: SENT, ...extra });
 const unwritten = { brief: null, panel: openPr() };
 const behind = { panel: openPr({ brief_head: "h2" }), info: info({ stale: true, chapters: titles }) };
 const loosened = { brief: stored({ chapters: [chapter("The map in this PR", step("Now", ["hook"]))] }, { short: true, loosenings: [{ problem: "p", owners: [] }] }), panel: openPr({ brief_head: "h2" }), info: info({ chapters: ["The map in this PR"], short: true }) };
 /** @type {[string, any, (got: any) => unknown, unknown][]} */
 const askCases = [
   ["not asked: the question, with what it uses and sends", { ...unwritten, info: info(), consent: "ask" }, (got) => [got.ask, got.wait], [block(), null]],
+  ["a yes from before another writer was picked: the question again, and why", { ...unwritten, info: info(), consent: "again" }, (got) => [got.ask, got.wait], [block({ again: true }), null]],
   ["off: the first button alone", { ...unwritten, info: info(), consent: "off" }, (got) => [got.ask, got.wait], [block({ question: false }), null]],
   ["turned on elsewhere while it is open: a press writes it, no question", { ...unwritten, info: info(), consent: "on" }, (got) => [got.ask, got.wait], [block({ question: false }), null]],
   ["stale: above its chapters, which stay readable", { ...behind, consent: "ask" }, (got) => [got.ask, got.wait, got.chapters.length], [block({ lead: "This brief is of an older push.", label: "Explain it again" }), null, 3]],
   ["failed, none stored: it says so, to try again", { ...unwritten, info: info({ failed: true }), consent: "off" }, (got) => [got.ask, got.wait], [block({ question: false, failed: true, lead: "The brief could not be written.", label: "Try again" }), null]],
   ["failed for a newer push: it says so, the older brief readable", { ...behind, info: info({ stale: true, failed: true, chapters: titles }), consent: "ask" }, (got) => [got.ask, got.chapters.length], [block({ failed: true, lead: "The brief could not be written for the newest push; the one below is of an older push.", label: "Try again" }), 3]],
-  ["not sent: the secret check's words in place of the failure's, with the same Try again", { ...unwritten, info: info({ failed: true, not_sent: true }), consent: "off" }, (got) => [got.ask?.lead, got.ask?.label, got.sinceNotSent], ["Not sent: the secret check failed.", "Try again", null]],
-  ["not sent for a newer push: the older brief is said to be of an older push", { ...behind, info: info({ stale: true, failed: true, not_sent: true, chapters: titles }), consent: "off" }, (got) => [got.ask?.lead, got.ask?.label], ["Not sent: the secret check failed. The brief below is of an older push.", "Try again"]],
-  ["only the Since you read story was not sent: said on that story, not on the brief", { info: info({ chapters: titles, not_sent: true }), consent: "on" }, (got) => [got.ask, got.wait, got.sinceNotSent], [null, null, "Not sent: the secret check failed."]],
+  ["not sent: the secret check's words in place of the failure's, with the same Try again", { ...unwritten, info: info({ failed: true, refused: "Not sent: the secret check failed." }), consent: "off" }, (got) => [got.ask?.lead, got.ask?.label, got.sinceRefused], ["Not sent: the secret check failed.", "Try again", null]],
+  ["a Codex that did not confirm its locks: its words, with the same Try again", { ...unwritten, info: info({ failed: true, refused: "Codex 0.180.0 can't confirm that its tools are off, so nothing was sent. Update Codex, or pick another program." }), consent: "off" }, (got) => [got.ask?.lead, got.ask?.label, got.sinceRefused], ["Codex 0.180.0 can't confirm that its tools are off, so nothing was sent. Update Codex, or pick another program.", "Try again", null]],
+  ["not sent for a newer push: the older brief is said to be of an older push", { ...behind, info: info({ stale: true, failed: true, refused: "Not sent: the secret check failed.", chapters: titles }), consent: "off" }, (got) => [got.ask?.lead, got.ask?.label], ["Not sent: the secret check failed. The brief below is of an older push.", "Try again"]],
+  ["only the Since you read story was not sent: said on that story, not on the brief", { info: info({ chapters: titles, refused: "Not sent: the secret check failed." }), consent: "on" }, (got) => [got.ask, got.wait, got.sinceRefused], [null, null, "Not sent: the secret check failed."]],
   ["what the secret check took out of the stored brief's requests", { brief: stored({}, { removed: [{ kind: "GitHub token", count: 1 }, { kind: "private key", count: 1 }] }), info: info({ chapters: titles }) }, (got) => got.removed, "2 secrets removed before sending: GitHub token, private key"],
   ["a law-loosening PR's short brief is not its story: the question above it", { ...loosened, consent: "ask" }, (got) => [got.ask, got.chapters.length], [block(), 1]],
   ["without claude that short brief stands in for the story", { ...loosened, consent: "ask", who: writtenBy("claude", ["codex"]) }, (got) => got.ask, null],
-  ...["on", "off", "ask"].map((consent) => /** @type {any} */ ([`${consent}: nothing to explain at the newest push: it says why and asks nothing, the older brief readable`, { ...behind, info: info({ stale: true, quiet: true, chapters: titles }), consent }, (got) => [got.ask, got.wait, got.chapters.length], [null, { kind: "none", line: "Nothing you track changed in this PR as of the newest push. The brief below is of an older push." }, 3]])),
+  ...["on", "off", "ask", "again"].map((consent) => /** @type {any} */ ([`${consent}: nothing to explain at the newest push: it says why and asks nothing, the older brief readable`, { ...behind, info: info({ stale: true, quiet: true, chapters: titles }), consent }, (got) => [got.ask, got.wait, got.chapters.length], [null, { kind: "none", line: "Nothing you track changed in this PR as of the newest push. The brief below is of an older push." }, 3]])),
   ["a law-loosening PR's short brief of an older push: explained again", { ...loosened, info: { ...loosened.info, stale: true }, consent: "off" }, (got) => got.ask?.label, "Explain it again"],
   ["another short brief is all the PR gets", { ...loosened, brief: { ...loosened.brief, brief: { ...loosened.brief.brief, loosenings: [] } }, consent: "ask" }, (got) => got.ask, null],
   ["a current brief: no question", { info: info({ chapters: titles }), consent: "ask" }, (got) => got.ask, null],
@@ -114,7 +116,7 @@ const askCases = [
   ["Codex writes: the press names it and OpenAI, with no figure", { ...unwritten, info: info(), consent: "ask", who: writtenBy("codex"), panel: openPr({ usage: { estimate: null, median_ms: null } }) }, (got) => got.ask, block({ cost: { figure: null, ms: null }, sent: SENT_CODEX })],
   ["Codex chosen and missing: it is named, and nothing is offered to Claude Code by itself", { ...unwritten, info: info(), who: writtenBy("codex", ["claude"]), consent: "on" }, (got) => [got.ask, got.wait], [null, { kind: "needs-writer", line: "PR explanations need Codex, which was not found. Install it, then restart plotkeeper." }]],
   ["a merged PR: no question", { ...unwritten, panel: openPr({ merged: true }), info: null, consent: "ask" }, (got) => got.ask, null],
-  ...["ask", "off"].map((consent) => /** @type {any} */ ([`${consent}: a write nobody pressed for is not said to run`, { ...unwritten, info: info({ writing: true }), consent }, (got) => [got.wait, got.ask?.label], [null, "Explain this PR"]])),
+  ...["ask", "again", "off"].map((consent) => /** @type {any} */ ([`${consent}: a write nobody pressed for is not said to run`, { ...unwritten, info: info({ writing: true }), consent }, (got) => [got.wait, got.ask?.label], [null, "Explain this PR"]])),
   ["off: a write he pressed for shows as today", { ...unwritten, info: info({ writing: true, asked: true }), consent: "off" }, (got) => [got.wait, got.ask], [{ kind: "writing", line: "Writing the brief…" }, null]],
   ["off: his press waits before the map says so", { ...unwritten, info: info(), consent: "off", asking: true }, (got) => [got.wait?.kind, got.ask], ["writing", null]],
 ];
@@ -146,7 +148,7 @@ const storyCases = [
   ["fixing problems", { ...merged(offer({ state: "writing", stage: { kind: "fixing", claims: 2 } })) }, (got) => got.story?.line, "Fixing 2 problems…"],
   ["a press the server has not answered yet waits at once", { ...merged(offer()), asking: true }, (got) => got.story, { kind: "writing", line: "Writing the story…" }],
   ["failed: it says so, to try again, with what that uses and sends", { ...merged(offer({ state: "failed" })), gh: "account" }, (got) => got.story, { kind: "failed", line: "The story could not be written.", why: null, cost: { figure, ms: null }, sent: SENT }],
-  ["not sent: the secret check's words in place of the failure's", { ...merged(offer({ state: "failed", not_sent: true })), gh: "account" }, (got) => got.story, { kind: "failed", line: "Not sent: the secret check failed.", why: null, cost: { figure, ms: null }, sent: SENT }],
+  ["not sent: the secret check's words in place of the failure's", { ...merged(offer({ state: "failed", refused: "Not sent: the secret check failed." })), gh: "account" }, (got) => got.story, { kind: "failed", line: "Not sent: the secret check failed.", why: null, cost: { figure, ms: null }, sent: SENT }],
   ["failed without gh: Try again sends the commit's message", { ...merged(offer({ state: "failed" })), gh: "missing" }, (got) => got.story?.sent, SENT_COMMIT],
   ["failed, and a reason holds now: Try again is muted with it", merged(offer({ state: "failed", reason: "untracked" })), (got) => got.story, { kind: "failed", line: "The story could not be written.", why: "It changed nothing you track", cost: null, sent: null }],
   ["a stored story offers nothing", { ...merged(offer({ state: "stored" }), stored()) }, (got) => got.story, null],
@@ -849,7 +851,7 @@ const askPage = async (project, { consent = "ask", brief = info(), story = null,
 const EXPLAIN = "Explain this PR", AUTO = "Explain PRs automatically", NOT_NOW = "Not now";
 const shortStory = stored({ chapters: [chapter("The map in this PR", step("Now", ["hook"]))] }, { short: true, loosenings: [{ problem: "p", owners: [] }] });
 const written = (project, press) => ["pr_brief", { project, number: 40, full: true, ...(press && { press: true, writer: "claude" }) }];
-const saved = (project, on, expected = null) => ["set_pr_briefs_auto", { project, on, expected }];
+const saved = (project, on, expected = null, named = ["claude"]) => ["set_pr_briefs_auto", { project, on, ...(on && { named }), expected }];
 
 for (const [name, opts] of /** @type {[string, any][]} */ ([
   ["none stored", {}],
@@ -857,14 +859,14 @@ for (const [name, opts] of /** @type {[string, any][]} */ ([
   ["a failed write", { brief: info({ failed: true }) }],
   ["a law-loosening PR's short brief", { brief: info({ chapters: ["The map in this PR"], short: true }), story: shortStory }],
 ])) test(`opening an open PR sends pr_brief only when the project is on: ${name}`, async () => {
-  for (const consent of ["ask", "off", "on"]) {
+  for (const consent of ["ask", "again", "off", "on"]) {
     const project = `/open-${consent}-${name}`;
     const { sent, box, button, land } = await askPage(project, { ...opts, consent });
     land();
     await later();
     assert.deepEqual(sent(), consent === "on" ? [written(project, false)] : [], consent);
     assert.equal(box().querySelectorAll(".brief-writing").length, consent === "on" ? 1 : 0, consent);
-    assert.equal(!!button(NOT_NOW), consent === "ask", consent);
+    assert.equal(!!button(NOT_NOW), consent === "ask" || consent === "again", consent);
     assert.equal(box().querySelectorAll(".pr-ask").length, consent === "on" ? 0 : 1, consent);
   }
 });
@@ -880,7 +882,7 @@ test("the question says what a press sends, to whom and what it uses, and each b
     EXPLAIN,
     "Uses your Claude subscription · about 1 min",
     AUTO,
-    "New PRs in acme-web, whoever wrote them, and again after each push. Each explanation uses about the same. When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it. Change this in Settings.",
+    "New PRs in acme-web, whoever wrote them, and again after each push. They go to the provider your Claude Code uses, normally Anthropic. Each explanation uses about the same. Change this in Settings.",
     NOT_NOW,
   ]);
   const { hintOf } = await import("../../dist/dom.js");
@@ -896,6 +898,46 @@ test("the question says what a press sends, to whom and what it uses, and each b
   assert.equal(ask.getAttribute("aria-labelledby"), nodes[0].id);
 });
 
+test("after another writer was picked the panel says why it asks again, names every company a yes sends code to, and a yes names them", async () => {
+  const { startBriefWriter } = await import("../../dist/brief-writer.js");
+  const pick = async (...who) => {
+    writers = writtenBy(.../** @type {[string, string[], string]} */ (who));
+    startBriefWriter();
+    await later();
+  };
+  const both = ["claude", "codex"];
+  await pick("codex", both, "claude");
+  const { server, box, button, press, land, sent } = await askPage("/again/acme-web", { consent: "again" });
+  const ask = box().querySelector(".pr-ask");
+  const why = ask.querySelectorAll("p").find((line) => line.textContent.startsWith("You changed"));
+  assert.equal(why?.textContent, "You changed who writes explanations. Nothing runs by itself here until you say yes.");
+  assert.equal(ask.getAttribute("aria-describedby"), why.id, "read with the question's name");
+  const described = button(AUTO).getAttribute("aria-describedby");
+  const says = () => box().querySelectorAll("p").find((line) => line.id === described).textContent;
+  const CHECK = "When your own PR changes the map's text, Claude Code also gets a read-only copy of the project's files to check it";
+  assert.equal(says(), `New PRs in acme-web, whoever wrote them, and again after each push. They go to OpenAI. Each explanation uses about the same. ${CHECK}, and it goes to the provider your Claude Code uses, normally Anthropic. Change this in Settings.`);
+  // A refused yes keeps the question and its reason.
+  server.refuses = "set_pr_briefs_auto";
+  await press(AUTO);
+  assert.match(box().querySelector(".status-error").textContent, /could not be saved/);
+  assert.match(box().textContent, /You changed who writes explanations\./);
+  server.refuses = null;
+  await press(AUTO);
+  const yes = saved("/again/acme-web", true, null, ["codex", "claude"]);
+  assert.deepEqual(sent(), [yes, yes, ["pr_brief", { project: "/again/acme-web", number: 40, full: true, press: true, writer: "codex" }]]);
+
+  // The answer was drawn, and another tab picks Claude Code: the question is back, for its one company.
+  Object.assign(server, { consent: "again", brief: info() });
+  await pick("claude", both, "claude");
+  land();
+  await later();
+  assert.match(box().textContent, /You changed who writes explanations\./);
+  assert.ok(says().includes(`${CHECK}. Change this`), says());
+  await press(AUTO);
+  assert.deepEqual(sent().at(-2), saved("/again/acme-web", true));
+  await pick("claude", both);
+});
+
 test("with only Codex installed the panel offers it, says that OpenAI gets the code, and a press picks it and explains nothing", async () => {
   writers = writtenBy("claude", ["codex"]);
   (await import("../../dist/brief-writer.js")).startBriefWriter();
@@ -904,7 +946,7 @@ test("with only Codex installed the panel offers it, says that OpenAI gets the c
   assert.match(box().textContent, /PR explanations need Claude Code, which was not found\./);
   const use = button("Use Codex instead");
   const says = box().querySelectorAll("p").find((line) => line.id && use.getAttribute("aria-describedby") === line.id);
-  assert.match(says.textContent, /^Codex gets the PR's .* go to OpenAI\. Projects that explain PRs automatically use it too/);
+  assert.match(says.textContent, /^Codex gets the PR's .* go to OpenAI\. Projects that explain PRs automatically stop until you say yes again\./);
   const before = reply;
   reply = (command, args) => {
     if (command !== "set_brief_writer") return before(command, args);
@@ -1043,7 +1085,7 @@ test("a law-loosening PR's short brief plays as stored, and waits on no write", 
   player.close();
 });
 
-for (const consent of /** @type {const} */ (["on", "ask", "off"])) test(`the reader's waiting card says a brief is being written only when it can be, however slow the answer: ${consent}`, async () => {
+for (const consent of /** @type {const} */ (["on", "ask", "again", "off"])) test(`the reader's waiting card says a brief is being written only when it can be, however slow the answer: ${consent}`, async () => {
   const { player } = await import("../../dist/map-brief-player.js");
   const { server, box, land } = await askPage(`/reader-${consent}`, { consent, brief: info({ chapters: titles }), story: stored() });
   const card = () => els.get("map-brief").querySelector(".brief-writing");
