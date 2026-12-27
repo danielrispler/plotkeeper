@@ -1364,6 +1364,8 @@ fn deny_entries(g: &Ground) -> Vec<Entry> {
         ),
         e("gnupg", h.join(".gnupg"), true, true),
         e("kube", h.join(".kube"), true, true),
+        e("codex", h.join(".codex"), true, true),
+        e("gemini", h.join(".gemini"), true, true),
     ]
     .into_iter()
     .chain(if cfg!(target_os = "linux") {

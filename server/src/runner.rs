@@ -312,7 +312,7 @@ impl Harness for Claude {
 
 /// The `sandbox` block a run's `--settings` carries, as spec #378 gives it and the sandbox gate (#395) settled: Claude
 /// Code's OS sandbox on and required, no way out of it, and no reading of plotkeeper's data folder (`data`, which holds
-/// its token) or of a credential folder. `autoAllowBashIfSandboxed` must stay `false`: with `true`,
+/// its token) or of a credential path ([`CREDENTIAL_PATHS`]). `autoAllowBashIfSandboxed` must stay `false`: with `true`,
 /// commands outside the allow list ran. `allowLocalBinding` lets a project's tests serve on loopback, which plotkeeper's
 /// own need; it also lets a run's tools reach any server on the Mac's loopback, a limit v1 accepts.
 ///
@@ -327,6 +327,8 @@ impl Harness for Claude {
 /// The project's `checkouts` are denied too: a run with a shell works in its clone, which lacks what was left out of it. Where
 /// one of them holds `folder`, as a project in the home folder does, the same paths are read back as on Linux.
 pub fn sandbox_settings(data: &Path, folder: &Path, checkouts: &[PathBuf]) -> serde_json::Value {
+    let mut deny = vec![data.to_string_lossy().into_owned()];
+    deny.extend(CREDENTIAL_PATHS.map(|path| format!("~/{path}")));
     let mut block = serde_json::json!({
         "enabled": true,
         "failIfUnavailable": true,
@@ -334,10 +336,7 @@ pub fn sandbox_settings(data: &Path, folder: &Path, checkouts: &[PathBuf]) -> se
         "autoAllowBashIfSandboxed": false,
         "network": { "allowLocalBinding": true },
         "filesystem": {
-            "denyRead": [
-                data.to_string_lossy(), "~/.claude", "~/.claude.json", "~/.ssh", "~/.aws", "~/.config/gh",
-                "~/.npmrc", "~/.netrc", "~/.cargo/credentials.toml", "~/.gnupg", "~/.kube",
-            ],
+            "denyRead": deny,
             "denyWrite": shared_tmp(),
         },
     });
@@ -360,6 +359,23 @@ pub fn sandbox_settings(data: &Path, folder: &Path, checkouts: &[PathBuf]) -> se
     }
     block
 }
+
+/// The paths of the home folder that hold a login or a key, which neither a run nor a proof may read: first Claude Code's,
+/// last Codex's and Antigravity's (#1780). One that is not there changes nothing.
+pub const CREDENTIAL_PATHS: [&str; 12] = [
+    ".claude",
+    ".claude.json",
+    ".ssh",
+    ".aws",
+    ".config/gh",
+    ".npmrc",
+    ".netrc",
+    ".cargo/credentials.toml",
+    ".gnupg",
+    ".kube",
+    ".codex",
+    ".gemini",
+];
 
 /// Whether a sandbox that denies `checkouts` denies a folder above `folder` as well, and so must read `folder` back: on Linux
 /// always, as it denies the home folder.

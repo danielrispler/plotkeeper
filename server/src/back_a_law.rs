@@ -24,8 +24,8 @@ use crate::{
     records::Notice,
     run_copy,
     runner::{
-        self, Costs, End, Ended, HOME_READ_BACK, Kind, Limits, Request, Runner, private_tmp,
-        shared_tmp,
+        self, CREDENTIAL_PATHS, Costs, End, Ended, HOME_READ_BACK, Kind, Limits, Request, Runner,
+        private_tmp, shared_tmp,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -1426,7 +1426,7 @@ pub fn patch_paths(patch: &str) -> Result<Vec<String>, String> {
 }
 
 /// The settings of the `srt` a proof in `clone` runs in, its temp folder `tmp`: it may read neither plotkeeper's data folder
-/// `data`, nor the credential folders of `home`, nor the project's `checkouts`.
+/// `data`, nor the [`CREDENTIAL_PATHS`] of `home`, nor the project's `checkouts`.
 pub fn proof_settings(
     home: &Path,
     data: &Path,
@@ -1435,21 +1435,7 @@ pub fn proof_settings(
     checkouts: &[PathBuf],
 ) -> serde_json::Value {
     let mut deny = vec![data.to_path_buf()];
-    deny.extend(
-        [
-            ".claude",
-            ".claude.json",
-            ".ssh",
-            ".aws",
-            ".config/gh",
-            ".npmrc",
-            ".netrc",
-            ".cargo/credentials.toml",
-            ".gnupg",
-            ".kube",
-        ]
-        .map(|each| home.join(each)),
-    );
+    deny.extend(CREDENTIAL_PATHS.map(|path| home.join(path)));
     deny.extend(checkouts.iter().cloned());
     let mut settings = serde_json::json!({
         "network": { "allowedDomains": [], "deniedDomains": [], "allowLocalBinding": true },

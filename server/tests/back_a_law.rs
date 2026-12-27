@@ -1,7 +1,7 @@
 //! Back a law (spec danielrispler/plotkeeper#378, ticket #398) end to end, against a temporary repository with a bare
 //! `origin`: the clone, the fake agent's test and plant patches, the scope rule, plotkeeper's own proof and Discard. The
 //! agent is a shell script the fake harness runs in the clone, and `srt` is a fake that runs its command as it is, so no
-//! test starts `claude` or the real sandbox; the proof's commands are the project's checks, here Node's test runner.
+//! test starts `claude`, and one alone, on macOS, the real sandbox; the proof's commands are the project's checks, here Node's test runner.
 
 // Unix only: background runs are refused on native Windows (#936); its harness is a shell script and its launcher
 // signals process groups. #941's refusal rows run on every CI.
@@ -681,6 +681,96 @@ fn the_proofs_sandbox_may_not_read_any_checkout_of_the_project() {
     let denied = settings["filesystem"]["denyRead"].as_array().unwrap();
     for checkout in [bench.repo.clone(), bench.repo.with_file_name("linked")] {
         assert!(denied.contains(&serde_json::json!(checkout)), "{denied:?}");
+    }
+}
+
+/// A run's sandbox and its proof's hide the same paths of the home folder: every place a supported agent keeps its login,
+/// and the other credentials (#1780).
+#[test]
+fn a_run_and_its_proof_hide_the_same_credential_paths() {
+    let (home, data) = (std::env::home_dir().unwrap(), Path::new("/data"));
+    let work = Path::new("/runs/r1/work");
+    let run = runner::sandbox_settings(data, work, &[]);
+    let proof = back_a_law::proof_settings(&home, data, work, Path::new("/tmp/pk"), &[]);
+    for (name, filesystem) in [("run", &run["filesystem"]), ("proof", &proof["filesystem"])] {
+        let hidden: Vec<PathBuf> = filesystem["denyRead"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|path| path.as_str().unwrap())
+            .map(|path| match path.strip_prefix("~/") {
+                Some(rest) => home.join(rest),
+                None => path.into(),
+            })
+            // The data folder, and on Linux the whole home folder.
+            .filter(|path| path != data && *path != home)
+            .collect();
+        let expected = [
+            ".claude",
+            ".claude.json",
+            ".ssh",
+            ".aws",
+            ".config/gh",
+            ".npmrc",
+            ".netrc",
+            ".cargo/credentials.toml",
+            ".gnupg",
+            ".kube",
+            ".codex",
+            ".gemini",
+        ]
+        .map(|path| home.join(path));
+        assert_eq!(hidden, expected, "{name}");
+    }
+}
+
+/// A project's check in the real `srt` gets nothing of a file in Codex's or Antigravity's folder, and with neither folder
+/// there the proof runs as before (#1780). The home folder is the bench's own, never the user's.
+// macOS only: Linux hides the whole home folder, and the sandbox gate runs `srt` there.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_proofs_check_reads_nothing_of_another_agents_folder() {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let Some(srt) = std::env::split_paths(&path)
+        .map(|dir| dir.join("srt"))
+        .find(|srt| srt.is_file())
+    else {
+        eprintln!("skipped: `srt` is not installed");
+        return;
+    };
+    for there in [false, true] {
+        let bench = bench(&format!("set -e\n{TEST}{PLANT}{DONE}"));
+        let root = bench.dir.path().canonicalize().unwrap();
+        fs::remove_file(root.join("srt")).unwrap();
+        std::os::unix::fs::symlink(&srt, root.join("srt")).unwrap();
+        let home = root.join("home");
+        fs::create_dir(&home).unwrap();
+        fs::write(home.join("notes.txt"), "a readable file\n").unwrap();
+        if there {
+            for folder in [".codex", ".gemini"] {
+                fs::create_dir(home.join(folder)).unwrap();
+                fs::write(home.join(folder).join("login.json"), "planted-login\n").unwrap();
+            }
+        }
+        let read = format!(
+            "cd '{}' && cat notes.txt .codex/login.json .gemini/login.json; ls .codex .gemini; true",
+            home.display()
+        );
+        let checks = serde_json::json!({ "checks": { &bench.project: [
+            read,
+            "node --test --test-reporter=tap tests/*.test.mjs",
+        ] } });
+        fs::write(root.join("data/settings.json"), checks.to_string()).unwrap();
+
+        let id = bench.start();
+        let patch = bench.settled(&id);
+        assert_eq!(patch.state, PatchState::Proven, "{there}: {patch:?}");
+        let passed = patch.proof.unwrap().passed;
+        assert!(passed.contains("a readable file"), "{there}: {passed}");
+        assert!(!passed.contains("planted-login"), "{there}: {passed}");
+        // Refused, not missing.
+        let refused = passed.matches("Operation not permitted").count();
+        assert_eq!(refused, if there { 4 } else { 0 }, "{there}: {passed}");
     }
 }
 
