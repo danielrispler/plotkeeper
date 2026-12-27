@@ -71,15 +71,38 @@ Object.defineProperty(process, "arch", { value: ${JSON.stringify(arch)} });
   return ["--require", preload, launcher];
 }
 
-// Starts the launcher, Node's arguments `launcher`, with `mode`, waits for the stand-in's "ready", sends `signal` to the launcher alone, and
-// resolves with the launcher's stdout, exit code and signal.
+// Node's arguments `args`, whose last is the launcher, with the launcher held right after it starts plotkeeper, as a busy
+// machine can hold it (#1771), until `signalled` has sent its signal, or for 10s.
+function held(args) {
+  const folder = dirname(args.at(-1));
+  const preload = join(folder, "held.cjs");
+  writeFileSync(
+    preload,
+    `const { existsSync } = require("node:fs");
+const childProcess = require("node:child_process");
+const { spawn } = childProcess;
+childProcess.spawn = (...args) => {
+  const child = spawn(...args);
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  for (let i = 0; i < 1000 && !existsSync(${JSON.stringify(join(folder, "signalled"))}); i++) Atomics.wait(nap, 0, 0, 10);
+  return child;
+};
+`,
+  );
+  return ["--require", preload, ...args];
+}
+
+// Starts the launcher, Node's arguments `launcher`, with `mode`, waits for the stand-in's "ready", sends `signal` to the launcher alone,
+// writes the file `signalled` beside it, which lets a `held` launcher go on, and resolves with its stdout, exit code and signal.
 function signalled(launcher, mode, signal) {
   return new Promise((done, failed) => {
     const child = spawn(process.execPath, [...[launcher].flat(), mode], { stdio: ["ignore", "pipe", "inherit"] });
     let stdout = "";
     child.stdout.on("data", (chunk) => {
       stdout += chunk;
-      if (stdout === "ready\n") child.kill(signal);
+      if (stdout !== "ready\n") return;
+      child.kill(signal);
+      writeFileSync(join(dirname([launcher].flat().at(-1)), "signalled"), "");
     });
     child.on("error", failed);
     child.on("exit", (code, exitSignal) => done({ stdout, code, signal: exitSignal }));
@@ -99,17 +122,14 @@ test("the launcher passes arguments, stdin, stdout, stderr and the exit code thr
   assert.equal(run.status, 3);
 });
 
-test("the launcher passes SIGINT to plotkeeper and exits as plotkeeper does", async (t) => {
-  // @law: launcher-passes-everything-through
-  const result = await signalled(installed(t), "wait", "SIGINT");
-  assert.deepEqual(result, { stdout: "ready\ngot SIGINT\n", code: 0, signal: null });
-});
-
-test("the launcher passes SIGTERM to plotkeeper and exits as plotkeeper does", async (t) => {
-  // @law: launcher-passes-everything-through
-  const result = await signalled(installed(t), "wait", "SIGTERM");
-  assert.deepEqual(result, { stdout: "ready\ngot SIGTERM\n", code: 7, signal: null });
-});
+for (const [signal, code] of [["SIGINT", 0], ["SIGTERM", 7]]) {
+  test(`the launcher passes ${signal} to plotkeeper and exits as plotkeeper does`, async (t) => {
+    // @law: launcher-passes-everything-through
+    const expected = { stdout: `ready\ngot ${signal}\n`, code, signal: null };
+    assert.deepEqual(await signalled(installed(t), "wait", signal), expected);
+    assert.deepEqual(await signalled(held([installed(t)]), "wait", signal), expected, "sent as soon as plotkeeper started");
+  });
+}
 
 for (const arch of ["x64", "arm64"]) {
   test(`on Windows ${arch} the launcher runs its package's plotkeeper.exe`, (t) => {
@@ -129,9 +149,10 @@ for (const arch of ["x64", "arm64"]) {
 for (const signal of ["SIGINT", "SIGHUP"]) {
   test(`on Windows the launcher forwards no ${signal} and waits for plotkeeper to exit`, async (t) => {
     // @law: launcher-passes-everything-through
-    const launcher = installed(t, { holding: "@danielrispler/plotkeeper-win32-x64", binary: "plotkeeper.exe" });
-    const result = await signalled(onWindows(launcher, "x64"), "outlive", signal);
-    assert.deepEqual(result, { stdout: "ready\n", code: 5, signal: null });
+    const launcher = () => onWindows(installed(t, { holding: "@danielrispler/plotkeeper-win32-x64", binary: "plotkeeper.exe" }), "x64");
+    const expected = { stdout: "ready\n", code: 5, signal: null };
+    assert.deepEqual(await signalled(launcher(), "outlive", signal), expected);
+    assert.deepEqual(await signalled(held(launcher()), "outlive", signal), expected, "sent as soon as plotkeeper started");
   });
 }
 
