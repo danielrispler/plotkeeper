@@ -225,7 +225,13 @@ pub fn lookup_later(
                 claim,
                 did,
                 |press| {
-                    pr_brief(&app, project.clone(), pr.number, true, press).ok();
+                    let again = pr_brief(&app, project.clone(), pr.number, true, press);
+                    if let Err(why) = again {
+                        log::warn!(
+                            "pr brief of #{} asked for during a lookup: {why}",
+                            pr.number
+                        );
+                    }
                 },
                 || {
                     app.events

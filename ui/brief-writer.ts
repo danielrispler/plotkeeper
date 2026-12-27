@@ -16,12 +16,13 @@ const hear: (() => void)[] = [];
 /** Who writes, null until the server said. */
 export const briefWriters = (): BriefWriters | null => who;
 /**
- * The writer the words of a press name, which goes with it: the server sends nothing when another one writes by then. A press before the
- * server said who writes is refused here, since its words could name nobody.
+ * The writer the words of a press name, which goes with it: the server sends nothing when another one writes by then. `said`: who wrote when
+ * the words were drawn, for a place that is not drawn again when it changes. Words drawn before the server said who writes named nobody, so
+ * their press is refused here.
  */
-export function namedWriter(): BriefWriterRow["kind"] | null {
-  if (who) return who.by?.kind ?? null;
+export function namedWriter(said: BriefWriters | null = who): BriefWriterRow["kind"] | null {
   if (unread) void refresh();
+  if (said) return said.by?.kind ?? null;
   throw new Error("who writes explanations is not read yet. Try again in a moment.");
 }
 /** Runs `run` each time who writes changed. */

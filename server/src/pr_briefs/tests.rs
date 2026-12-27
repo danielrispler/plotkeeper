@@ -797,6 +797,15 @@ fn a_lookup_that_writes_nothing_while_an_open_waits_on_it_starts_the_opens_write
             "{did:?}: the claim ended"
         );
     }
+    // Of two presses that named different writers, the last one's words count.
+    let briefs = PrBriefs::new(None);
+    let claim = briefs.claim("/p", 7, true).unwrap();
+    for named in [WriterKind::Claude, WriterKind::Codex] {
+        briefs.open_in_background("/p", 7, Some(named), |_| panic!("a second write"));
+    }
+    let again = Cell::new(None);
+    end_lookup(claim, Did::Kept, |press| again.set(press), || {});
+    assert_eq!(again.get(), Some(WriterKind::Codex));
 }
 
 #[test]
