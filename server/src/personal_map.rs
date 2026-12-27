@@ -1,9 +1,12 @@
 //! A Personal map lives inside the repository's shared Git folder (ADR 0006), where no commit, package or linter meets it and every
 //! linked worktree sees it. The copy beside the draft in the data folder is for recovery only.
 //!
-//! A map saved by an earlier version is the root's `system-map.json`, which two lines in Git's common exclude file keep local.
+//! A map saved by an earlier version is the root's `system-map.json`, which two lines in Git's common exclude file keep local, until
+//! [`move_in`] moves it here.
+use crate::map_draft::CheckoutIo;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -85,11 +88,25 @@ pub enum Which {
     Team,
 }
 
-/// What the user chose about a project's maps, in `first-map/<project>.shown.json`. Each field may be missing.
+/// What there is to ask about a map at the main checkout's root that Git does not track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RootMap {
+    /// plotkeeper did not hide it, and the repository has no Personal map.
+    Found,
+    /// The Personal map has another text.
+    Differs,
+}
+
+/// What plotkeeper keeps about a project's maps, in `first-map/<project>.shown.json`. Each field may be missing.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Shown {
     which: Which,
+    /// The map moved from the root, and the page has not said so yet.
+    moved: bool,
+    /// The [`text_id`] of each map at the root the user has answered for.
+    answered: BTreeSet<String>,
 }
 
 fn shown_file(main: &str) -> Option<PathBuf> {
@@ -121,23 +138,159 @@ pub(crate) fn on_screen(folder: &Path) -> bool {
 /// `map_show`: shows `project`'s Personal map or its team's from now on, whenever it has both.
 pub fn map_show(project: &str, which: Which) -> Result<(), String> {
     let main = studio_workbench::main_checkout(Path::new(project))?;
-    let file = shown_file(&main).ok_or("no home folder")?;
     let _guard = crate::map_edits::lock();
+    update_shown(&main, |shown| shown.which = which)
+}
+
+/// `map_moved_seen`: the page said where `project`'s map moved to.
+pub fn map_moved_seen(project: String) -> Result<(), String> {
+    let main = studio_workbench::main_checkout(Path::new(&project))?;
+    let _guard = crate::map_edits::lock();
+    update_shown(&main, |shown| shown.moved = false)
+}
+
+/// Changes what is kept about the maps of the project whose main checkout is `main`; the caller holds the lock.
+fn update_shown(main: &str, change: impl FnOnce(&mut Shown)) -> Result<(), String> {
+    let file = shown_file(main).ok_or("no home folder")?;
     let mut shown = read_shown(&file);
-    shown.which = which;
+    change(&mut shown);
     let saved = file
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
         .and_then(|()| serde_json::to_vec(&shown).map_err(io::Error::other))
         .and_then(|text| studio_workbench::write_atomic(&file, &text));
-    saved.map_err(|e| format!("the choice of map could not be saved: {e}"))
+    saved.map_err(|e| format!("what you chose about the map could not be saved: {e}"))
+}
+
+/// How an answer names the `text` of a map at the root.
+fn text_id(text: &[u8]) -> String {
+    format!("{:016x}", crate::records::fnv1a(text))
+}
+
+/// What there is to ask about the map at the root of the main checkout `main`: nothing for one Git tracks, a link, a file that does not
+/// read as a map, or a text the user has answered for.
+pub(crate) fn root_map(main: &str) -> Option<RootMap> {
+    let root = Path::new(main);
+    let file = team_file(root);
+    let plain = fs::symlink_metadata(&file).is_ok_and(|found| found.is_file());
+    let text = plain.then(|| fs::read_to_string(&file).ok()).flatten()?;
+    if tracked(root) || crate::map::readable(&text).is_err() {
+        return None;
+    }
+    let asked = match held(root) {
+        Some(mine) => (fs::read(mine).ok()? != text.as_bytes()).then_some(RootMap::Differs),
+        // One that plotkeeper or the user's own rule hides is where it was put to stay.
+        None => (visibility(root) == (false, None)).then_some(RootMap::Found),
+    }?;
+    let answered = read_shown(&shown_file(main)?).answered;
+    (!answered.contains(&text_id(text.as_bytes()))).then_some(asked)
+}
+
+/// Whether the map of the repository that holds `folder` moved here from the root and the page has not said so yet.
+pub(crate) fn moved(folder: &Path, main: &str) -> bool {
+    held(folder).is_some() && shown_file(main).is_some_and(|file| read_shown(&file).moved)
+}
+
+/// Moves the map an earlier version hid at the root of `folder`'s main checkout into its [`place`], once. A stop at any step leaves a
+/// whole copy, and the next call finishes: the two exclude lines go last, so while they are there a move may be due. A step that fails
+/// leaves the map at the root as it was. Another map in the place already: both stay.
+pub fn move_in(folder: &Path, checkout: &dyn CheckoutIo) -> Result<(), String> {
+    let main = studio_workbench::main_checkout(folder)?;
+    let root = Path::new(&main);
+    let lines = fs::read(exclude_path(root)?).unwrap_or_default();
+    if entries(&lines).is_empty() {
+        return Ok(());
+    }
+    let _guard = crate::map_edits::lock();
+    let old = team_file(root);
+    let found = match fs::symlink_metadata(&old) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // Stopped before the lines went, or the lines of a map that was removed: the place needs none.
+            return held(root).map_or(Ok(()), |_| track(root));
+        }
+        found => found.map_err(|e| e.to_string())?,
+    };
+    if !found.is_file() || !visibility(root).0 {
+        return Ok(());
+    }
+    let changed = found.modified().map_err(|e| e.to_string())?;
+    let map = fs::read(&old).map_err(|e| e.to_string())?;
+    let new = make_place(root)?;
+    match fs::read(&new) {
+        Ok(there) if there != map => return Ok(()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // An older plotkeeper restores this copy, so it has the text as it is now, also after an edit by hand.
+            if let (Ok(text), Some(file)) = (
+                std::str::from_utf8(&map),
+                crate::pr_briefs::project_path("first-map", &main),
+            ) {
+                backup(&backup_file(&file), text)?;
+            }
+            copy(&map, changed, &new, checkout).map_err(|e| e.to_string())?;
+        }
+        Err(e) => return Err(e.to_string()),
+    }
+    let replaced = replace(&main, &old, &map, &new, checkout);
+    // The map at the root is whole and stays the one edits go to: a second copy would only grow apart from it.
+    if replaced.is_err() && fs::read(&old).is_ok_and(|kept| kept == map) {
+        fs::remove_file(&new).ok();
+    }
+    replaced?;
+    track(root)
+}
+
+/// Writes `map`, last changed at `changed`, as the new file `to`, which has that date too: a Personal map with no drift record is dated
+/// by its file. Never over a file that is there.
+fn copy(map: &[u8], changed: SystemTime, to: &Path, checkout: &dyn CheckoutIo) -> io::Result<()> {
+    let folder = to.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut temp = tempfile::Builder::new()
+        .prefix(".system-map.json.")
+        .tempfile_in(folder)?;
+    checkout.write(temp.as_file_mut(), map)?;
+    temp.as_file().set_modified(changed)?;
+    checkout.sync(temp.as_file())?;
+    temp.persist_noclobber(to)?;
+    Ok(())
+}
+
+/// Removes `old`, which holds `map`, once its copy in `new` is known to be on the disk whole.
+fn replace(
+    main: &str,
+    old: &Path,
+    map: &[u8],
+    new: &Path,
+    checkout: &dyn CheckoutIo,
+) -> Result<(), String> {
+    if checkout.read(new).map_err(|e| e.to_string())? != map {
+        return Err("the copy read back differently".into());
+    }
+    sync_names(new).map_err(|e| e.to_string())?;
+    // Before the removal, so a stop after it still has the page say where the map went.
+    update_shown(main, |shown| shown.moved = true)?;
+    if fs::read(old).map_err(|e| e.to_string())? != map {
+        return Err("the map at the root changed meanwhile".into());
+    }
+    checkout.remove(old).map_err(|e| e.to_string())
+}
+
+/// Puts the names of `file` and of its folder on the disk, so that a power cut after `file`'s original is removed does not lose both.
+#[cfg(unix)]
+fn sync_names(file: &Path) -> io::Result<()> {
+    for folder in file.ancestors().skip(1).take(2) {
+        fs::File::open(folder)?.sync_all()?;
+    }
+    Ok(())
+}
+
+/// Windows opens no folder as a file.
+#[cfg(windows)]
+fn sync_names(_: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 fn exclude_path(root: &Path) -> Result<PathBuf, String> {
-    Ok(root.join(crate::map::git(
-        root,
-        &["rev-parse", "--git-path", "info/exclude"],
-    )?))
+    Ok(studio_workbench::common_dir(root)?.join("info/exclude"))
 }
 
 /// Each pair's rule line number and byte range, in file order. The rest of
@@ -166,7 +319,7 @@ fn entries(bytes: &[u8]) -> Vec<(usize, std::ops::Range<usize>)> {
 
 /// Whether Git tracks the map at `root`. A checkout or pull of a branch that tracks it overwrites the ignored file, so a tracked map
 /// is the team's, never Personal, and never refreshes the backup.
-fn tracked(root: &Path) -> bool {
+pub(crate) fn tracked(root: &Path) -> bool {
     crate::map::git(
         root,
         &["ls-files", "--error-unmatch", "--", system_map::MAP_FILE],
