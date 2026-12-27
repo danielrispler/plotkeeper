@@ -213,6 +213,7 @@ fn a_session_stored_resumed_and_stored_again_is_the_one_never_stored() {
             folder.write(&life.then);
             running.pass_at(MIDNIGHT + 21 * DAY);
             assert_eq!(running.turns(life.id), life.turns, "{name}: resumed");
+            running.written();
             running.pass_at(MIDNIGHT + 30 * DAY);
             assert_eq!(running.in_memory(), [""; 0], "{name}: at a day change");
             drop(running);
@@ -1217,6 +1218,7 @@ fn history_finds_sessions_in_memory_and_in_files() {
     folder.write(&alive(turn("g", "Hidden login", late + 3 * HOUR)));
     folder.write(&[hide("g", late + 4 * HOUR)]);
     running.pass_at(MIDNIGHT + 2 * DAY);
+    running.written();
     running.pass_at(MIDNIGHT + 9 * DAY);
     assert_eq!(folder.stored(), ["a", "b", "c"]);
 

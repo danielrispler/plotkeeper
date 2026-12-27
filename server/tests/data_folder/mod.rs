@@ -159,6 +159,11 @@ impl Running {
         self.follower.pass();
     }
 
+    /// Waits until no job of the writer waits or runs: a session with one stays in memory, whatever its age.
+    pub(crate) fn written(&self) {
+        wait_for("the writer is done", || self.app.writing.queues() == 0);
+    }
+
     /// The sessions in memory, hidden ones too.
     pub(crate) fn in_memory(&self) -> Vec<String> {
         let core = self.app.core();
