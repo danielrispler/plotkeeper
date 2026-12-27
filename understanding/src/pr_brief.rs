@@ -142,7 +142,7 @@ pub fn write_pr_brief_staged(
         model,
         CallKind::Write,
         &facts_block(&facts),
-        &prompt(&facts),
+        &prompt(&facts, writer.asks_coverage()),
     )?;
     let mut brief = parse_reply(&reply.text)?;
     assign_decision_ids(&mut brief, &source.earlier_decisions);

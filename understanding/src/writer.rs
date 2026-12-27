@@ -147,6 +147,38 @@ impl WriterKind {
         }
     }
 
+    /// The models it may write PR explanations and part catch-ups with, each at its effort, the default first: those that
+    /// passed a trial (#1675). A writer with none writes none.
+    pub fn brief_models(self) -> &'static [BriefModel] {
+        match self {
+            WriterKind::Claude => &[
+                BriefModel {
+                    model: "opus",
+                    effort: "low",
+                },
+                BriefModel {
+                    model: "sonnet",
+                    effort: "medium",
+                },
+            ],
+            WriterKind::Codex => &[BriefModel {
+                model: "gpt-6.2-sol",
+                effort: "medium",
+            }],
+            _ => &[],
+        }
+    }
+
+    /// Whether explanations may be written with `model`. `claude` takes any id, as it does for summaries.
+    pub(crate) fn briefs_with(self, model: &str) -> bool {
+        self == WriterKind::Claude || self.brief_models().iter().any(|m| m.model == model)
+    }
+
+    /// Whether its explanations' prompt asks for coverage first (`pr_brief::prompt`): what Codex's trial passed with (#1675).
+    pub(crate) fn asks_coverage(self) -> bool {
+        self == WriterKind::Codex
+    }
+
     /// The model a call asked for `asked`, as this writer takes it. Every program writer but `claude` takes only its own
     /// list, so a model one does not know (the default `haiku` after `summaries.writer` moved to it) is its first one.
     /// `claude` takes any id, a full one included. The API takes any full model id, so an alias such as `haiku` is its
@@ -163,7 +195,7 @@ impl WriterKind {
                 self.models()[0]
             }
             WriterKind::OpenAI => asked,
-            _ if !self.models().contains(&asked) => self.models()[0],
+            _ if !self.models().contains(&asked) && !self.briefs_with(asked) => self.models()[0],
             _ => asked,
         }
     }
@@ -212,6 +244,13 @@ impl WriterKind {
             WriterKind::OpenAI => "card-writer-openai",
         }
     }
+}
+
+/// A model explanations may be written with, and the effort of its calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct BriefModel {
+    pub model: &'static str,
+    pub effort: &'static str,
 }
 
 /// A writer as the page's writer section lists it (spec #320, "Writer settings on the page").

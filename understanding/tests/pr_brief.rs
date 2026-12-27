@@ -703,7 +703,7 @@ fn a_core_chapter_carries_a_one_sentence_gist_and_a_chapter_of_no_core_part_carr
     let mut b = good_brief_without_overview();
     b["chapters"][0]["gist"] = json!("Alpha now keeps the order it was given.");
     b["chapters"][1]["gist"] = json!("Gamma is reached.");
-    let p = prompt(&facts);
+    let p = prompt(&facts, false);
     assert!(
         p.contains("\"gist\": \"only on a chapter that lights a Core part"),
         "the writer's reply schema asks for the gist"

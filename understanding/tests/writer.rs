@@ -323,7 +323,7 @@ fn failed_call(stdout: &str) -> Behaviour {
     }
 }
 
-fn prints(stdout: &str) -> Behaviour {
+pub(crate) fn prints(stdout: &str) -> Behaviour {
     Behaviour {
         stdout: stdout.into(),
         ..Default::default()

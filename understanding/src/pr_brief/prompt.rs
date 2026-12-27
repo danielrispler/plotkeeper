@@ -16,11 +16,46 @@ pub fn facts_block(facts: &Facts) -> String {
     )
 }
 
-/// The writer's own prompt for `facts`: its rules, without the facts, which go as `facts_block`.
-pub fn prompt(facts: &Facts) -> String {
-    facts
-        .instructions
-        .as_deref()
-        .unwrap_or(INSTRUCTIONS)
-        .to_string()
+/// The writer's own prompt for `facts`: its rules, without the facts, which go as `facts_block`. `coverage`: the rules ask for
+/// coverage first (`with_coverage`).
+pub fn prompt(facts: &Facts, coverage: bool) -> String {
+    let rules = facts.instructions.as_deref().unwrap_or(INSTRUCTIONS);
+    if coverage {
+        with_coverage(rules, facts.instructions.is_some())
+    } else {
+        rules.to_string()
+    }
 }
+
+/// `rules` that ask for what the part does now before how it works, which GPT models left out in #1675's trial. The words are the
+/// trial's; `coverage_is_asked_in_the_trials_words` fails when a sentence they hang on is reworded.
+fn with_coverage(rules: &str, catch_up: bool) -> String {
+    let rest = if catch_up {
+        "What is left goes to \"also\", biggest first."
+    } else {
+        "What is left out is what the owner would miss least."
+    };
+    let rules = rules.replacen("Choose, do not list.", &format!("{COVERAGE} {rest}"), 1);
+    if catch_up {
+        return rules
+            .replacen(ALSO, &format!("{ALSO} {ALSO_COVERAGE}"), 1)
+            .replacen(
+                ONE_CHAPTER,
+                &format!("{ONE_CHAPTER} The third step {RULE_OR_RISK_RANGE}"),
+                1,
+            );
+    }
+    let ladder = "EVIDENCE LADDER.";
+    let limits =
+        format!("{LIMITS}\n\nA Must stay true or Could break step {RULE_OR_RISK_PR}\n\n{ladder}");
+    rules.replacen(ladder, &limits, 1)
+}
+
+const COVERAGE: &str = "COVERAGE. Before you write, name for yourself what the part does that it did not do before, what it no longer does, what now happens in another part, and which of its rules changed. The story takes the central ones. \"Now\" names each new thing the part does before it says how any one of them works.";
+const LIMITS: &str = "LIMITS. Say the PR's own limits: what it leaves out, what it does not change when the app runs, and what may break for others.";
+const RULE_OR_RISK_PR: &str = "is about a rule or a risk that this PR changed. An edge case goes there only when nothing central is left out.";
+const RULE_OR_RISK_RANGE: &str = "is about a rule or a risk that this range changed. An edge case goes there only when nothing central is left out.";
+/// The two sentences of a catch-up's rules that coverage follows.
+const ALSO: &str = "The evidence rules above hold for each.";
+const ONE_CHAPTER: &str = "The one chapter is 2 or 3 steps: Before, Now, and at most one of Must stay true / Could break / Your turn.";
+const ALSO_COVERAGE: &str = "\"also\" has 5 lines; fewer only when the entries hold fewer changes to this part. Each line names the change itself; tell a detail of a thing only when the story has said that the thing exists. Leave out a change that belongs to another part.";

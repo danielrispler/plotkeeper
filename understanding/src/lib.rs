@@ -70,9 +70,9 @@ pub use turn_trees::{
 };
 pub use turn_writing::{Core, Effects, TurnWriting, Writer};
 pub use writer::{
-    AGY_LOGIN_WAIT, CallError, ClearedRequest, FailureKind, FoundWriter, Usage, WriterError,
-    WriterKind, WriterReply, WriterRequest, Written, build_command, found_writers, login_or_quota,
-    read_reply,
+    AGY_LOGIN_WAIT, BriefModel, CallError, ClearedRequest, FailureKind, FoundWriter, Usage,
+    WriterError, WriterKind, WriterReply, WriterRequest, Written, build_command, found_writers,
+    login_or_quota, read_reply,
 };
 
 /// Lines `from` to `to`, counted from 1 and both included, of a file in a card's end tree, as a card stored before
@@ -1099,6 +1099,35 @@ impl ClaudeWriter {
             add_up(&mut removed, facts.removed());
         }
         Ok(((command, stdin), removed))
+    }
+
+    /// What writer `kind`, not Claude, replied to an explanation's call at `model` and `effort`, with `facts` as its system text.
+    /// It tells no notice, which speaks of summaries.
+    pub(crate) fn brief_from(
+        &self,
+        kind: WriterKind,
+        model: &str,
+        effort: &str,
+        facts: Option<&str>,
+        prompt: &str,
+    ) -> Result<WriterReply, CallError> {
+        // A summary would run on the writer's cheapest model instead.
+        if !kind.briefs_with(model) {
+            let program = kind.program();
+            return Err(
+                format!("`{program}` writes no explanations with the model {model:?}").into(),
+            );
+        }
+        let request = WriterRequest {
+            system: facts.map(Into::into),
+            user: prompt.into(),
+            model: Some(model.into()),
+            effort: Some(effort.into()),
+            // Claude's 5 minutes, which the trial gave every writer: an explanation is longer than a summary.
+            timeout: self.timeout.unwrap_or(WriterKind::Claude.timeout()),
+            ..WriterRequest::default()
+        };
+        Ok(self.reply(kind, request.clear()?, false)?)
     }
 
     /// The contract's one call: `request` made and its reply read, or why not.
