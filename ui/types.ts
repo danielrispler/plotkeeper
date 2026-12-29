@@ -1158,10 +1158,10 @@ export type MapEdited = { map: string; from: "checkout" | "default-branch"; crea
 export type MapSetupFile = { file: string; present: boolean; preview: string };
 /**
  * What sharing the map and setting up its agents would write (`Setup` in `server/src/map_setup.rs`, #1098, #1749): the map's own file;
- * why a map not shared yet cannot go by a draft PR, null when it can or when it is shared; the agent file, CLAUDE.md when Claude Code is wired (by plotkeeper install's
- * record) or CLAUDE.md exists, else AGENTS.md, to be made when it is not there; the CI workflow, null when `origin` is not on GitHub.
+ * why a map not shared yet cannot go by a draft PR, null when it can or when it is shared; the agent files, the ones the connected agents read
+ * (by plotkeeper install's record), each to be made when it is not there, under one tick; the CI workflow, null when `origin` is not on GitHub.
  */
-export type MapSetup = { map: string; pr_muted: string | null; agent: MapSetupFile; ci: MapSetupFile | null };
+export type MapSetup = { map: string; pr_muted: string | null; agents: MapSetupFile[]; ci: MapSetupFile | null };
 /** The setup files ticked (`Ticked` in `server/src/map_setup.rs`). */
 export type MapTicked = { agent: boolean; ci: boolean };
 /**

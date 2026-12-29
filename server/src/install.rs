@@ -1157,6 +1157,20 @@ impl Harness {
         }
     }
 
+    /// The file at a repository's root that it reads its instructions from.
+    fn agent_file(self) -> &'static str {
+        match self {
+            Harness::Claude => CLAUDE,
+            Harness::Agy
+            | Harness::Codex
+            | Harness::Cursor
+            | Harness::Copilot
+            | Harness::Qwen
+            | Harness::Opencode
+            | Harness::Cline => AGENTS,
+        }
+    }
+
     /// The agent a user calls `name`, in any case: by its command, or by its name in full.
     fn named(name: &str) -> Option<Harness> {
         let name = name.to_lowercase();
@@ -1420,14 +1434,23 @@ pub fn wiring(home: &Path) -> (bool, Vec<ConnectedAgent>) {
     (wired().next().is_some(), agents.collect())
 }
 
-/// Whether install's own record in `record` ([`record_folder`]) says Claude Code is wired (#1098): First map's Finish then adds
-/// the map line to `CLAUDE.md`. Only this record is read, never Claude Code's settings (AGENTS.md, Hard rules). A record that
-/// cannot be read counts as not wired.
-pub fn claude_wired(record: &Path) -> bool {
-    load_from(record)
-        .ok()
-        .flatten()
-        .is_some_and(|state| Harness::Claude.answer(&state) == Some(Answer::Wired))
+/// The instruction file Claude Code reads at a repository's root.
+pub(crate) const CLAUDE: &str = "CLAUDE.md";
+
+/// The one every other agent reads.
+pub(crate) const AGENTS: &str = "AGENTS.md";
+
+/// The instruction files that the agents wired by install's own record in `record` ([`record_folder`]) read, each once (#1789): the
+/// map's line goes into them. Only this record is read, never an agent's settings (AGENTS.md, Hard rules). A record that cannot be
+/// read counts as nothing wired.
+pub fn agent_files(record: &Path) -> Vec<&'static str> {
+    let state = load_from(record).ok().flatten().unwrap_or_default();
+    let wired = (HARNESSES.into_iter()).filter(|h| h.answer(&state) == Some(Answer::Wired));
+    let read: Vec<_> = wired.map(Harness::agent_file).collect();
+    [CLAUDE, AGENTS]
+        .into_iter()
+        .filter(|file| read.contains(file))
+        .collect()
 }
 
 /// The wiring step of a bare `plotkeeper` start (#434). First it rewires, without asking, each wired harness whose

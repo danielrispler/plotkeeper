@@ -119,22 +119,26 @@ export function openShare(project: string, personal: boolean) {
 
 const path = (file: string) => Object.assign(text("span", file, "share-path"), { translate: false });
 
-// A setup file's row, with its box unless the file has what the box would add.
-function ticked(file: MapSetupFile, name: string): [HTMLElement, HTMLInputElement | null] {
-  const row = text("li", "", "share-file");
-  const written = Object.assign(text("pre", file.preview, "share-written"), { translate: false });
-  if (file.present) {
+// The rows of setup files that take the same text: one box naming every file it changes, and each file that has the text already.
+function ticked(files: MapSetupFile[], name: string): [HTMLElement[], HTMLInputElement | null] {
+  const rows = files.filter((file) => file.present).map((file) => {
+    const row = text("li", "", "share-file");
     row.append(path(file.file), text("p", "Already there", "share-words"));
-    return [row, null];
-  }
+    return row;
+  });
+  const [first, ...more] = files.filter((file) => !file.present);
+  if (!first) return [rows, null];
   const box = document.createElement("input");
   box.type = "checkbox";
   box.checked = false;
   box.name = name;
+  const names = text("span", "");
+  names.append(path(first.file), ...more.flatMap((file) => [" and ", path(file.file)]));
   const label = text("label", "");
-  label.append(box, path(file.file));
-  row.append(label, written);
-  return [row, box];
+  label.append(box, names);
+  const row = text("li", "", "share-file");
+  row.append(label, Object.assign(text("pre", first.preview, "share-written"), { translate: false }));
+  return [[...rows, row], box];
 }
 
 function fill(mine: Opening, found: MapSetup) {
@@ -148,13 +152,13 @@ function fill(mine: Opening, found: MapSetup) {
     map.append(path(found.map), text("p", mine.form === "root" ? "Your map, in your checkout already" : "Your map, as it is now", "share-words"));
     rows.push(map);
   }
-  const [agent, agentBox] = ticked(found.agent, "share-agent");
+  const [agents, agentBox] = ticked(found.agents, "share-agent");
   mine.agent = agentBox;
-  rows.push(agent);
+  rows.push(...agents);
   if (found.ci) {
-    const [ci, ciBox] = ticked(found.ci, "share-ci");
+    const [ci, ciBox] = ticked([found.ci], "share-ci");
     mine.ci = ciBox;
-    rows.push(ci);
+    rows.push(...ci);
   }
   element("share-files").replaceChildren(...rows);
   paint();
