@@ -420,3 +420,17 @@ pub mod agy_plugin {
         Ok(())
     }
 }
+
+/// [DEBUG-oc7e] Appends one line to the throwaway trace: time, program, pid, `text`.
+pub fn debug_trace(text: &str) {
+    use std::io::Write;
+    static PARENT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    let _ = &PARENT;
+    let path = if cfg!(windows) { "C:\\pk-trace\\trace.log" } else { "/tmp/claude/pk-trace.log" };
+    let exe = std::env::current_exe().ok();
+    let exe = exe.as_ref().and_then(|e| e.file_stem()).map(|e| e.to_string_lossy().into_owned());
+    let line = format!("[DEBUG-oc7e] {} {} {} {}\n", clock::now_ms(), exe.unwrap_or_default(), std::process::id(), text.replace(['\n', '\r'], " | "));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        f.write_all(line.as_bytes()).ok();
+    }
+}

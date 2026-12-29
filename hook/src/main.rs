@@ -121,7 +121,12 @@ fn append() -> Result<(), Box<dyn Error>> {
     let started = Instant::now();
     let rollout = rollout_reader(&event);
     let (mut given_up, mut held) = (None, None);
-    match trees(&mut event, data, timed.then_some(budget), &mut given_up) {
+    let who = |k: &str| event.get(k).map(ToString::to_string).unwrap_or_default();
+    let parent = parent_pid();
+    studio_workbench::debug_trace(&format!("hook start {} session={} parent={parent}", who("hook_event_name"), who("session_id")));
+    let had = trees(&mut event, data, timed.then_some(budget), &mut given_up);
+    studio_workbench::debug_trace(&format!("hook trees err={:?} parent_alive={} end={:?} start={:?}", had.as_ref().err(), studio_hook::sys::pid_alive(parent), event.get("studio_turn_end"), event.get("studio_turn_start")));
+    match had {
         Ok(lock) => held = lock,
         Err(e) => eprintln!("plotkeeper-hook: record the trees: {e}"),
     }
@@ -152,6 +157,7 @@ fn append() -> Result<(), Box<dyn Error>> {
     if !studio_hook::append(&path, &event, patience)? {
         studio_hook::drop_event(&path, received_ms, name.as_deref().unwrap_or("-"))?;
     }
+    studio_workbench::debug_trace("hook line appended");
     // An OpenCode or agy line's session record lock stays held until the line is in the log, so the log
     // holds a session's lines in the order the hook took them (#744, #861). OpenCode's plugin never
     // waits for its hooks and agy's run in the background (its wrapper's, or on Windows the hook's own

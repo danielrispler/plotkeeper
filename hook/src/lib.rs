@@ -717,6 +717,7 @@ fn write_tree(root: &Path, scratch: &Path, files: usize, bytes: u64) -> Option<S
     let untracked = match untracked_within(root, scratch, files, bytes) {
         Ok(named) => named,
         Err(why) => {
+            studio_workbench::debug_trace(&format!("untracked_within FAILED {why}"));
             eprintln!("plotkeeper-hook: no tree of {}: {why}", root.display());
             return None;
         }
@@ -938,7 +939,16 @@ fn git_with(
     }
     use studio_workbench::run::{RunError, run_until_unless};
     let mut command = command(folder, args, index);
+    let t0 = Instant::now();
     let ran = run_until_unless(&mut command, input, GIT_TIMEOUT, &abandoned);
+    {
+        let how = match &ran {
+            Ok(o) => format!("ok out={}b err={:?}", o.stdout.len(), String::from_utf8_lossy(&o.stderr)),
+            Err(RunError::Failed(o)) => format!("FAILED {:?} code={:?} out={:?} err={:?}", o.status, o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
+            Err(e) => format!("FAILED {e:?}"),
+        };
+        studio_workbench::debug_trace(&format!("git {:?} {}ms {how}", args.iter().take(5).collect::<Vec<_>>(), t0.elapsed().as_millis()));
+    }
     if matches!(ran, Err(RunError::TimedOut(_))) && !abandoned() {
         let args = args.join(" ");
         eprintln!(
@@ -1628,7 +1638,10 @@ fn claude_trees(
             let (before, was_ended) = (turn.prompt_id.clone(), turn.ended);
             // When the harness sent the line, for one whose lines land in any order (`opencode_shaped`).
             let sent = event.get("studio_sent_ms").and_then(Value::as_u64);
-            let Some((ended, in_turn)) = turn.take_at(name, text("prompt_id"), idle, sent) else {
+            let was = format!("{turn:?}");
+            let took = turn.take_at(name, text("prompt_id"), idle, sent);
+            studio_workbench::debug_trace(&format!("take session={session} name={name} sent={sent:?} was={was} took={took:?}"));
+            let Some((ended, in_turn)) = took else {
                 event.insert(LATE.into(), true.into());
                 return Ok(Some(file));
             };
@@ -1636,6 +1649,7 @@ fn claude_trees(
                 began = Some(now);
             }
             end = ended.iter().filter_map(|root| record(root)).collect();
+            studio_workbench::debug_trace(&format!("end trees {end:?}"));
             if in_turn {
                 touches = touched(&mut known);
                 let mut firsts = touches.clone();
@@ -1697,7 +1711,9 @@ fn claude_trees(
         "worktrees": known,
     });
     // Whole, through a temporary file and a rename, so a hook killed mid-write leaves the old record or the new one.
-    answer::write_private(&state, &kept)?;
+    let wrote = answer::write_private(&state, &kept);
+    studio_workbench::debug_trace(&format!("write record {:?}", wrote));
+    wrote?;
     // The roots the call touched, which the core reads for the session's own touches.
     if !touches.is_empty() {
         event.insert("studio_touched_roots".into(), touches.into());
