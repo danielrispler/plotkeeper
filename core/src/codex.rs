@@ -27,8 +27,8 @@ const ANSWER_END: &str = "</send_user_message_question_reply>";
 const BLOCKING_QUESTION_TOOL: &str = "request_user_input";
 
 /// What Codex reports. Its `PermissionRequest` waits on Daniel, and every turn's event names the
-/// permission mode and the model. Its transcript (a rollout file) has no reader here, so no version or
-/// model comes from it; its context size comes on a `Stop` line, which the hook adds from the
+/// permission mode and the model. Of its session file (a rollout) only the ends of its turns, Codex's version and a count of
+/// unknown lines are read (`codex_session.rs`, #1783), so its transcript is `Unread`; its context size comes on a `Stop` line, which the hook adds from the
 /// rollout (#856). No call durations and no background task ids. The hook maps
 /// its turns, so they have trees (#426; spec #320, "Turn trees and pruning per harness").
 pub const CAPABILITIES: Capabilities = Capabilities {
@@ -44,6 +44,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     turn_trees: true,
     empty_window_starts: false,
     repeats_prompt_ids: false,
+    turn_ends_in_file: true,
     transcript_format: TranscriptFormat::Unread,
 };
 
@@ -96,7 +97,12 @@ struct Raw {
 
 /// The event of Codex hook line `line`; an error when it has no Codex payload's shape.
 pub(crate) fn parse(line: &str) -> Result<Event, serde_json::Error> {
-    serde_json::from_str::<Raw>(line).map(adapt)
+    let mut raw = serde_json::from_str::<Raw>(line)?;
+    // A subagent's line names the subagent's own file, not its session's (#1783).
+    if raw.agent_id.is_some() {
+        raw.transcript_path.clear();
+    }
+    Ok(adapt(raw))
 }
 
 /// The first file a patch names (`*** Update File: …`, `*** Add File: …`, `*** Delete File: …`), in

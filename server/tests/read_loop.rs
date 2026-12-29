@@ -1643,3 +1643,126 @@ fn a_session_that_waits_for_the_usage_limit_gives_no_your_turn_notice() {
     let told: Vec<_> = sent.iter().map(|n| n["session"].as_str()).collect();
     assert_eq!(told, [Some("stops")], "{sent:?}");
 }
+
+/// `ms` as Codex writes a time.
+fn codex_time(ms: u64) -> String {
+    let (seconds, date) = (ms / 1000, studio_workbench::clock::utc_date(ms));
+    let clock = [seconds / 3600 % 24, seconds / 60 % 60, seconds % 60].map(|n| format!("{n:02}"));
+    format!("{date}T{}.{:03}Z", clock.join(":"), ms % 1000)
+}
+
+/// The text of every file in `folder` and the folders in it.
+fn text_in(folder: &Path) -> String {
+    let entries = std::fs::read_dir(folder).unwrap();
+    let texts = entries.map(|entry| {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            text_in(&path)
+        } else {
+            String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned()
+        }
+    });
+    texts.collect()
+}
+
+/// Codex's session file, made by hand with a marker in every field that holds text, tells a turn's error (#1783): only that
+/// error, on one line and with its secret out, gets into the data folder, the log and the page, and a start finds it there
+/// once Codex's file is gone.
+#[test]
+fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
+    struct Everything(Mutex<Vec<String>>);
+    impl log::Log for Everything {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record) {
+            self.0.lock().unwrap().push(record.args().to_string());
+        }
+        fn flush(&self) {}
+    }
+    static LOGGED: Everything = Everything(Mutex::new(Vec::new()));
+    const MARKER: &str = "xyzzy";
+    isolated_home::set();
+    log::set_logger(&LOGGED).unwrap();
+    log::set_max_level(log::LevelFilter::Trace);
+    let sessions = std::env::home_dir().unwrap().join(".codex/sessions/2026");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let rollout = sessions.join("rollout-made-up.jsonl");
+    let now = studio_workbench::clock::now_ms();
+    let record = |kind: &str, payload: serde_json::Value| {
+        serde_json::json!({ "timestamp": codex_time(now), "type": kind, "payload": payload, "ordinal": MARKER })
+            .to_string()
+    };
+    let secret = format!("sk-ant-{}", "a1B2".repeat(10));
+    let error = format!("the request was refused\nfor key {secret}");
+    let records = [
+        record(
+            "session_meta",
+            serde_json::json!({ "id": MARKER, "session_id": MARKER, "cwd": MARKER, "originator": MARKER, "source": MARKER,
+                "model_provider": MARKER, "base_instructions": { "text": MARKER }, "git": { "branch": MARKER },
+                "cli_version": "0.181.0" }),
+        ),
+        record(
+            "turn_context",
+            serde_json::json!({ "turn_id": MARKER, "cwd": MARKER, "model": MARKER }),
+        ),
+        record(
+            "response_item",
+            serde_json::json!({ "type": "message", "content": [{ "type": "output_text", "text": MARKER }] }),
+        ),
+        record(
+            "event_msg",
+            serde_json::json!({ "type": "user_message", "message": MARKER, "images": [MARKER] }),
+        ),
+        record(
+            "event_msg",
+            serde_json::json!({ "type": "error", "message": MARKER, "codex_error_info": MARKER }),
+        ),
+        record("event_msg", serde_json::json!({ "type": MARKER })),
+        record(MARKER, serde_json::json!({ "message": MARKER })),
+        MARKER.to_owned(),
+        record(
+            "event_msg",
+            serde_json::json!({ "type": "task_complete", "turn_id": "t-1", "last_agent_message": MARKER, "note": MARKER,
+                "error": { "message": error, "codex_error_info": MARKER } }),
+        ),
+    ];
+    std::fs::write(&rollout, records.join("\n") + "\n").unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("events");
+    std::fs::create_dir(&log).unwrap();
+    let prompt = serde_json::json!({ "session_id": "thr", "studio_agent": "codex", "hook_event_name": "UserPromptSubmit",
+        "prompt": "go", "turn_id": "t-1", "cwd": "/nowhere", "transcript_path": rollout, "studio_received_ms": now });
+    studio_server::append_to(&log, &[prompt]).unwrap();
+    let said = Some("the request was refused for key [secret removed]");
+    let page = |sink: &FakeSink| format!("{:?}", sink.events.lock().unwrap());
+
+    let mut shown = String::new();
+    for start in ["the first start", "a restart with Codex's file gone"] {
+        std::fs::remove_file(studio_hook::state_file(&log)).ok();
+        let (app, sink) = app(&log);
+        let mut follower = Follower::start_at(&app, &log, now);
+        for _ in 0..3 {
+            follower.pass();
+        }
+        let core = app.core();
+        let session = core.session("thr").unwrap();
+        assert_eq!(session.turns[0].error.as_deref(), said, "{start}");
+        assert_eq!(session.state, studio_core::State::YourTurn, "{start}");
+        drop(core);
+        shown += &page(&sink);
+        wait_for("the state is saved", || {
+            studio_hook::state_file(&log).exists()
+        });
+        std::fs::remove_file(&rollout).ok();
+    }
+
+    let logged = LOGGED.0.lock().unwrap().join("\n");
+    let kept = [logged, shown, text_in(dir.path())].concat();
+    assert_eq!(kept.matches("StudioTurnEnded").count(), 1, "logged once");
+    for (what, text) in [("a marker", MARKER), ("the secret", &secret)] {
+        let at = kept.find(text).map(|at| &kept[at.saturating_sub(200)..at]);
+        assert_eq!(at, None, "{what} was kept, after this");
+    }
+}

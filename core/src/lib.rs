@@ -1,8 +1,8 @@
 //! The studio core (danielrispler/Falinks#328, module 3): plain Rust with no I/O but the transcript reader
-//! (`transcript.rs`), which reads the sessions' transcripts. It takes hook events one at a time, in
-//! event log order, and keeps the state the app shows. App start replays the whole log through
-//! `replay`; live events go through `apply`, which updates state the same way and also returns what
-//! the shell must do.
+//! (`transcript.rs`), which reads the sessions' transcripts, and the reader of Codex's session files (`codex_session.rs`).
+//! It takes hook events one at a time, in event log order, and keeps the state the app shows. App start replays the whole
+//! log through `replay`; live events go through `apply`, which updates state the same way and also returns what the shell
+//! must do.
 
 mod agy;
 mod ask;
@@ -10,6 +10,7 @@ mod checks;
 mod claude;
 mod cline;
 mod codex;
+mod codex_session;
 mod copilot;
 mod cursor;
 mod event;
@@ -45,7 +46,8 @@ pub use opencode::CAPABILITIES as OPENCODE_CAPABILITIES;
 pub use output::{
     Asker, Base, CLEAR, CardRequest, CatchUp, Change, DELETE, ERASE, FactFile, Facts, Fingerprint,
     INTERRUPTED, LiveFacts, NameRequest, Output, PROMPT_NAME, Purpose, RENAME, ROUND, RoundRequest,
-    STUDIO_ANSWER, STUDIO_WAIT_ENDED, SeenTurns, SummaryRequest, UNHIDE, WaitingOn, wants_summary,
+    STUDIO_ANSWER, STUDIO_WAIT_ENDED, SeenTurns, SummaryRequest, TURN_ENDED, UNHIDE, WaitingOn,
+    wants_summary,
 };
 pub use qwen::CAPABILITIES as QWEN_CAPABILITIES;
 pub use saved::whole_json;

@@ -187,6 +187,9 @@ pub struct Session {
     pub transcript: Transcript,
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) transcript_file: transcript::TranscriptFile,
+    /// How far its session file was read, and what it said (#1783). Not saved: a start reads the file again.
+    #[serde(skip)]
+    pub(crate) session_file: crate::codex_session::SessionFile,
     /// Its first event started it as a resume or a fork, so its transcript is read from its first prompt on
     /// (`Session::reads_since`, #1537). `false` in a state saved before the field, so `FORMAT` stays.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
@@ -1946,6 +1949,14 @@ impl Session {
             }
         }
         turn.ask_again_if_last(!ends.is_empty());
+    }
+
+    /// [`Session::keep_end_trees`] for a latest turn that has no end tree yet.
+    pub(crate) fn fill_end_trees(&mut self, ends: &BTreeMap<String, String>) {
+        let ended = |t: &Turn| t.trees.values().any(|(_, end)| end.is_some());
+        if !self.turns.last().is_some_and(ended) {
+            self.keep_end_trees(ends);
+        }
     }
 
     /// Keeps the trees the hook recorded on worker `event` in the turn that spawned the worker, as

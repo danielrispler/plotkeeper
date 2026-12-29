@@ -1,0 +1,685 @@
+//! A Codex turn's end and error from Codex's own session file (#1783). Every file here is written by hand from the format in
+//! Codex's public source (`codex-rs/protocol/src/protocol.rs`, December 2026), none from a real session.
+
+use crate::common;
+use serde_json::{Value, json};
+use std::{fs, io::Write, path::PathBuf};
+use studio_core::{Output, Session, State, Studio};
+
+const ID: &str = "thr_made_up";
+/// 2026-12-29T10:00:00Z.
+const T0: u64 = 1_798_538_400_000;
+const REFUSED: &str = "stream disconnected before completion: the request was refused";
+
+/// `T0` and `seconds`, as the file writes a time.
+fn time(seconds: u64) -> String {
+    format!("2026-12-29T10:{:02}:{:02}.000Z", seconds / 60, seconds % 60)
+}
+
+/// One line of a session file, `seconds` after `T0`.
+fn record(seconds: u64, kind: &str, payload: Value) -> String {
+    json!({ "timestamp": time(seconds), "type": kind, "payload": payload }).to_string() + "\n"
+}
+
+fn event(seconds: u64, kind: &str, turn: &str, extra: Value) -> String {
+    let base = json!({ "type": kind, "turn_id": turn });
+    let payload: Value = serde_json::from_str(&common::with(base, extra)).unwrap();
+    record(seconds, "event_msg", payload)
+}
+
+fn started(seconds: u64, turn: &str) -> String {
+    event(seconds, "task_started", turn, json!({}))
+}
+
+fn done(seconds: u64, turn: &str) -> String {
+    let extra = json!({ "last_agent_message": "done", "duration_ms": 5 });
+    event(seconds, "task_complete", turn, extra)
+}
+
+fn failed(seconds: u64, turn: &str, message: &str) -> String {
+    let extra = json!({ "last_agent_message": null, "error": { "message": message } });
+    event(seconds, "task_complete", turn, extra)
+}
+
+fn aborted(seconds: u64, turn: &str) -> String {
+    event(
+        seconds,
+        "turn_aborted",
+        turn,
+        json!({ "reason": "interrupted" }),
+    )
+}
+
+/// A session and its file, in a sessions folder that lasts as long as it. The studio's clock is `now`.
+struct Trial {
+    dir: tempfile::TempDir,
+    file: PathBuf,
+    studio: Studio,
+    now: u64,
+}
+
+impl Trial {
+    fn new() -> Trial {
+        let dir = tempfile::tempdir().unwrap();
+        let day = dir.path().join("sessions/2026/12/29");
+        fs::create_dir_all(&day).unwrap();
+        let mut studio = Studio::default();
+        studio.set_codex_sessions(dir.path().join("sessions"));
+        Trial {
+            file: day.join("rollout-made-up.jsonl"),
+            dir,
+            studio,
+            now: T0,
+        }
+    }
+
+    /// [`Trial::new`] with turn `t-1` started at `T0`.
+    fn prompted() -> Trial {
+        let mut trial = Trial::new();
+        trial.hook("UserPromptSubmit", 0, "t-1", json!({ "prompt": "go" }));
+        trial
+    }
+
+    /// Codex's hook line `name`, `seconds` after `T0`.
+    fn hook(&mut self, name: &str, seconds: u64, turn: &str, extra: Value) -> Vec<Output> {
+        let mut base = common::base(ID, name, "/w/repo", T0 + seconds * 1000);
+        base["studio_agent"] = "codex".into();
+        base["transcript_path"] = json!(self.file);
+        base["turn_id"] = turn.into();
+        self.studio.apply(&common::with(base, extra))
+    }
+
+    fn write(&self, text: &str) {
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.file)
+            .unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+    }
+
+    /// One pass of the server's loop `seconds` after `T0`: the lines the files gave, taken from the event log.
+    fn pass(&mut self, seconds: u64) -> (Vec<Value>, Vec<Output>) {
+        self.now = T0 + seconds * 1000;
+        self.studio.tick(self.now);
+        let lines = self
+            .studio
+            .follow_session_files(self.now, |said| Some(said.to_owned()));
+        let outputs = (lines.iter())
+            .flat_map(|line| self.studio.apply(&line.to_string()))
+            .collect();
+        (lines, outputs)
+    }
+
+    fn session(&self) -> &Session {
+        self.studio.session(ID).unwrap()
+    }
+
+    fn errors(&self) -> Vec<Option<&str>> {
+        let turns = self.session().turns.iter();
+        turns.map(|t| t.error.as_deref()).collect()
+    }
+}
+
+/// How many of `outputs` say that the session is at your turn.
+fn told(outputs: &[Output]) -> usize {
+    let told = |o: &&Output| matches!(o, Output::YourTurn { .. });
+    outputs.iter().filter(told).count()
+}
+
+/// A row: the case, what the session's file holds after the prompt, and what it is long after with no `Stop`: when its turn
+/// ended, in seconds after the prompt, and the turn's error. A turn with no end is running.
+#[test]
+fn a_turn_with_no_stop_ends_as_its_session_file_says() {
+    type Row = (&'static str, String, Option<(u64, Option<&'static str>)>);
+    let go = started(1, "t-1");
+    let half = |line: String| line[..line.len() / 2].to_owned();
+    let unended = |line: String| line.trim_end().to_owned();
+    let unknown = record(3, "telepathy", json!({ "type": "task_complete" }));
+    let (split, joined) = ("status 503\n  Unavailable", "status 503 Unavailable");
+    let failure = failed(5, "t-1", REFUSED);
+    let rows: [Row; 11] = [
+        (
+            "a normal end",
+            go.clone() + &done(5, "t-1"),
+            Some((5, None)),
+        ),
+        ("an error", go.clone() + &failure, Some((5, Some(REFUSED)))),
+        (
+            "an error over two lines",
+            failed(5, "t-1", split),
+            Some((5, Some(joined))),
+        ),
+        (
+            "an error with no words",
+            failed(5, "t-1", " "),
+            Some((5, Some("no details"))),
+        ),
+        (
+            "an interrupt",
+            go.clone() + &aborted(5, "t-1"),
+            Some((5, None)),
+        ),
+        ("no end yet", go.clone(), None),
+        ("an unknown record", unknown.clone(), None),
+        (
+            "an end after an unknown record",
+            unknown + &done(5, "t-1"),
+            Some((5, None)),
+        ),
+        ("half a last line", go + &half(done(5, "t-1")), None),
+        ("a last line with no newline yet", unended(failure), None),
+        ("another turn's end", failed(5, "t-0", REFUSED), None),
+    ];
+    for (case, text, end) in rows {
+        let mut trial = Trial::prompted();
+        trial.write(&text);
+        trial.pass(6);
+        trial.pass(1800);
+        let state = if end.is_some() {
+            State::YourTurn
+        } else {
+            State::Running
+        };
+        assert_eq!(trial.session().state, state, "{case}");
+        assert_eq!(trial.errors(), [end.and_then(|(_, error)| error)], "{case}");
+        let at = end.map(|(seconds, _)| T0 + seconds * 1000);
+        assert_eq!(trial.session().turns[0].ended_at, at, "{case}");
+        assert!(trial.pass(1801).0.is_empty(), "{case}: said once");
+    }
+}
+
+/// A row: the case, what happens after the prompt, in order, and how many lines the file gives, the turn's reply, its error
+/// and its end. Either word of an end can come first, and the turn ends once.
+#[test]
+fn a_turn_that_ends_in_the_file_and_by_its_hook_ends_once() {
+    enum Then {
+        File(String),
+        Hook(&'static str, u64),
+        Pass(u64),
+    }
+    use Then::{File, Hook, Pass};
+    let rows = [
+        (
+            "the hook soon after",
+            vec![File(done(5, "t-1")), Pass(5), Hook("Stop", 6), Pass(60)],
+            (0, "All done.", None, 6),
+        ),
+        (
+            "the hook first",
+            vec![Hook("Stop", 5), File(done(5, "t-1")), Pass(6), Pass(60)],
+            (0, "All done.", None, 5),
+        ),
+        (
+            "the hook after the file's end was taken",
+            vec![File(done(5, "t-1")), Pass(20), Hook("Stop", 21), Pass(60)],
+            (1, "All done.", None, 5),
+        ),
+        (
+            "an error, then a hook",
+            vec![
+                File(failed(5, "t-1", REFUSED)),
+                Pass(5),
+                Hook("Stop", 6),
+                Pass(60),
+            ],
+            (1, "All done.", Some(REFUSED), 5),
+        ),
+        (
+            "a hook, then an error",
+            vec![
+                Hook("Stop", 5),
+                File(failed(6, "t-1", REFUSED)),
+                Pass(6),
+                Pass(60),
+            ],
+            (1, "All done.", Some(REFUSED), 5),
+        ),
+        (
+            "an interrupt and its hook",
+            vec![
+                File(aborted(5, "t-1")),
+                Pass(5),
+                Hook("Interrupt", 6),
+                Pass(60),
+            ],
+            (0, "", None, 6),
+        ),
+    ];
+    for (case, steps, (given, reply, error, ended)) in rows {
+        let mut trial = Trial::prompted();
+        let (mut lines, mut ends) = (0, 0);
+        for step in steps {
+            let outputs = match step {
+                File(text) => {
+                    trial.write(&text);
+                    Vec::new()
+                }
+                Hook(name, at) => {
+                    let extra = match name {
+                        "Stop" => json!({ "last_assistant_message": "All done." }),
+                        _ => json!({}),
+                    };
+                    trial.hook(name, at, "t-1", extra)
+                }
+                Pass(at) => {
+                    let (gave, outputs) = trial.pass(at);
+                    lines += gave.len();
+                    outputs
+                }
+            };
+            ends += told(&outputs);
+        }
+        assert_eq!((lines, ends), (given, 1), "{case}: lines, notices");
+        assert_eq!(trial.errors(), [error], "{case}");
+        let session = trial.session();
+        assert_eq!(session.state, State::YourTurn, "{case}");
+        let turn = &session.turns[0];
+        assert_eq!(turn.reply, reply, "{case}");
+        assert_eq!(turn.ended_at, Some(T0 + ended * 1000), "{case}");
+    }
+}
+
+/// A subagent's hook line names the subagent's own file, which is not its session's.
+#[test]
+fn a_subagents_line_does_not_move_its_session_to_the_subagents_file() {
+    let mut trial = Trial::prompted();
+    let workers = trial.file.with_file_name("rollout-worker.jsonl");
+    fs::write(&workers, failed(3, "t-1", "the worker's own")).unwrap();
+    let call = json!({ "transcript_path": workers, "agent_id": "a-1", "tool_name": "Bash", "tool_use_id": "c",
+        "tool_input": { "command": "ls" } });
+    trial.hook("PreToolUse", 2, "t-9", call);
+    trial.write(&failed(5, "t-1", REFUSED));
+    trial.pass(6);
+    assert_eq!(trial.errors(), [Some(REFUSED)]);
+}
+
+/// The hook gives a turn it saw no end of its end trees on the next prompt's line, so the turn's files are found then.
+#[test]
+fn a_turn_the_file_ended_takes_its_end_trees_from_the_next_prompts_line() {
+    let mut trial = Trial::new();
+    let start = json!({ "prompt": "go", "studio_turn_start": { "/w/repo": "tree-1" } });
+    trial.hook("UserPromptSubmit", 0, "t-1", start);
+    trial.write(&failed(5, "t-1", REFUSED));
+    trial.pass(6);
+    let next = json!({ "prompt": "again", "studio_turn_end": { "/w/repo": "tree-2" },
+        "studio_turn_start": { "/w/repo": "tree-2" } });
+    trial.hook("UserPromptSubmit", 60, "t-2", next);
+
+    let trees: Vec<_> = trial.session().turns.iter().map(|t| &t.trees).collect();
+    let tree = |start: &str, end: Option<&str>| {
+        let trees = (start.to_owned(), end.map(str::to_owned));
+        std::collections::BTreeMap::from([("/w/repo".to_owned(), trees)])
+    };
+    assert_eq!(
+        trees,
+        [&tree("tree-1", Some("tree-2")), &tree("tree-2", None)]
+    );
+}
+
+/// An end found long after it happened, as by a start of plotkeeper, tells no one: a row is how long after, and the notices.
+#[test]
+fn an_end_found_long_after_it_happened_raises_no_notice() {
+    for (after, notices) in [(5, 1), (3600, 0)] {
+        let mut trial = Trial::prompted();
+        trial.write(&failed(5, "t-1", REFUSED));
+        let (_, outputs) = trial.pass(5 + after);
+        assert_eq!(trial.session().state, State::YourTurn, "{after} s after");
+        assert_eq!(told(&outputs), notices, "{after} s after: {outputs:?}");
+    }
+}
+
+/// A file that lost what was read is read from its start again: what it said once is not said twice, and what it gains is.
+#[test]
+fn a_file_that_shrank_is_read_again_and_repeats_nothing() {
+    let mut trial = Trial::prompted();
+    trial.write(&(started(1, "t-1") + &failed(5, "t-1", REFUSED)));
+    assert_eq!(trial.pass(6).0.len(), 1);
+    fs::write(&trial.file, failed(5, "t-1", REFUSED)).unwrap();
+    assert!(trial.pass(7).0.is_empty());
+
+    trial.hook("UserPromptSubmit", 60, "t-2", json!({ "prompt": "again" }));
+    trial.write(&failed(65, "t-2", "and refused again"));
+    assert_eq!(trial.pass(66).0.len(), 1);
+    assert_eq!(trial.errors(), [Some(REFUSED), Some("and refused again")]);
+}
+
+/// A row: how plotkeeper first meets the session, the time of its file's older lines in seconds before `T0`, and the turn they
+/// name. The older turns' errors are not the session's; its own next one is.
+#[test]
+fn an_older_turns_error_is_not_taken_by_a_session_plotkeeper_first_meets_later() {
+    let rows = [
+        ("running before plotkeeper", None, 600, "t-1"),
+        ("a resume", Some("resume"), 600, "t-1"),
+        (
+            "a resume whose old turn ended a moment ago",
+            Some("resume"),
+            5,
+            "t-1",
+        ),
+        ("a fork", Some("fork"), 600, "t-0"),
+        (
+            "a fork that wrote its copied lines anew",
+            Some("fork"),
+            0,
+            "t-0",
+        ),
+    ];
+    for (case, source, before, turn) in rows {
+        let mut trial = Trial::new();
+        let at = |seconds: u64| {
+            let old = failed(0, turn, "an old error");
+            let early = format!("2026-12-29T09:{:02}:{:02}.000Z", 59 - seconds / 60, 59);
+            if seconds == 0 {
+                old
+            } else {
+                old.replace(&time(0), &early)
+            }
+        };
+        trial.write(&(at(before) + "\n"));
+        if let Some(source) = source {
+            trial.hook(
+                "SessionStart",
+                0,
+                "",
+                json!({ "source": source, "turn_id": null }),
+            );
+            trial.pass(1);
+        }
+        trial.hook("UserPromptSubmit", 10, "t-1", json!({ "prompt": "go" }));
+        assert!(trial.pass(11).0.is_empty(), "{case}");
+        assert_eq!(trial.session().state, State::Running, "{case}");
+        trial.write(&failed(15, "t-1", REFUSED));
+        trial.pass(16);
+        assert_eq!(trial.errors(), [Some(REFUSED)], "{case}");
+    }
+}
+
+/// A row: the case, and what the hook's path is made to be. None is opened, and the hooks' word stands.
+#[test]
+fn only_a_regular_file_in_codexs_sessions_folder_is_read() {
+    type Make = fn(&mut Trial);
+    let text = || started(1, "t-1") + &failed(5, "t-1", REFUSED);
+    let rows: Vec<(&str, bool, Make)> = vec![
+        ("in the folder", true, |_| {}),
+        ("outside the folder", false, |t| {
+            t.file = t.dir.path().join("elsewhere.jsonl");
+        }),
+        ("outside through `..`", false, |t| {
+            t.file = t.dir.path().join("sessions/../elsewhere.jsonl");
+        }),
+        ("a folder whose name starts like it", false, |t| {
+            let near = t.dir.path().join("sessions-old");
+            fs::create_dir(&near).unwrap();
+            t.file = near.join("rollout.jsonl");
+        }),
+        ("not a .jsonl file", false, |t| {
+            t.file = t.dir.path().join("sessions/auth.json");
+        }),
+        ("no sessions folder known", false, |t| {
+            t.studio = Studio::default();
+        }),
+        ("a sessions folder that is not there", false, |t| {
+            t.studio.set_codex_sessions(t.dir.path().join("none"));
+        }),
+    ];
+    // Unix only: a link needs a right on Windows that a test run may not have.
+    #[cfg(unix)]
+    let linked: Vec<(&str, bool, Make)> = vec![
+        (
+            "a sessions folder that is itself a link",
+            true,
+            (|t| {
+                let link = t.dir.path().join("linked");
+                std::os::unix::fs::symlink(t.dir.path().join("sessions"), &link).unwrap();
+                t.studio.set_codex_sessions(link);
+            }) as Make,
+        ),
+        ("a link to a file elsewhere", false, |t| {
+            let real = t.dir.path().join("elsewhere.jsonl");
+            fs::write(&real, "").unwrap();
+            std::os::unix::fs::symlink(real, &t.file).unwrap();
+        }),
+        ("a link to a file in the folder", false, |t| {
+            let real = t.dir.path().join("sessions/other.jsonl");
+            fs::write(&real, "").unwrap();
+            std::os::unix::fs::symlink(real, &t.file).unwrap();
+        }),
+        ("a file in a linked folder", false, |t| {
+            let real = t.dir.path().join("elsewhere");
+            fs::create_dir(&real).unwrap();
+            let link = t.dir.path().join("sessions/linked");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            t.file = link.join("rollout.jsonl");
+        }),
+    ];
+    #[cfg(not(unix))]
+    let linked: Vec<(&str, bool, Make)> = Vec::new();
+    for (case, read, make) in rows.into_iter().chain(linked) {
+        let mut trial = Trial::new();
+        make(&mut trial);
+        trial.write(&text());
+        trial.hook("UserPromptSubmit", 0, "t-1", json!({ "prompt": "go" }));
+        trial.pass(6);
+        let error = read.then_some(REFUSED);
+        assert_eq!(trial.errors(), [error], "{case}");
+        // The hooks' own end still counts.
+        trial.hook(
+            "Stop",
+            8,
+            "t-1",
+            json!({ "last_assistant_message": "All done." }),
+        );
+        assert_eq!(trial.session().state, State::YourTurn, "{case}");
+        assert_eq!(trial.session().turns[0].reply, "All done.", "{case}");
+    }
+
+    // A folder under a file's name.
+    let mut trial = Trial::prompted();
+    fs::create_dir(&trial.file).unwrap();
+    assert!(trial.pass(6).0.is_empty());
+    assert_eq!(trial.session().state, State::Running);
+}
+
+/// With no word from the file, a session is what its hooks make it: a row is what is wrong with the file.
+#[test]
+fn a_file_that_cannot_be_read_leaves_what_the_hooks_said() {
+    let run = include_str!("fixtures/codex/run.jsonl");
+    let sessions = |studio: &Studio| {
+        let list = studio.sessions();
+        serde_json::to_value(list.iter().collect::<Vec<_>>()).unwrap()
+    };
+    let hooks_alone = sessions(&Studio::replayed(run.lines()));
+    let dir = tempfile::tempdir().unwrap();
+    for case in ["gone", "refused", "garbage"] {
+        let file = dir.path().join(format!("{case}.jsonl"));
+        match case {
+            "gone" => {}
+            "refused" => fs::write(&file, failed(5, "turn_1", REFUSED)).unwrap(),
+            _ => fs::write(&file, b"\xff\xfe\n{\n[]\n\n{}\n").unwrap(),
+        }
+        // Unix only: Windows has no mode; the two other rows run there.
+        #[cfg(unix)]
+        if case == "refused" {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        #[cfg(not(unix))]
+        if case == "refused" {
+            continue;
+        }
+        let mut studio = Studio::default();
+        studio.set_codex_sessions(dir.path().to_owned());
+        for line in run.lines() {
+            let mut line: Value = serde_json::from_str(line).unwrap();
+            line["transcript_path"] = json!(file);
+            studio.apply(&line.to_string());
+            let lines = studio.follow_session_files(u64::MAX, |said| Some(said.to_owned()));
+            assert!(lines.is_empty(), "{case}: {lines:?}");
+        }
+        assert_eq!(sessions(&studio), hooks_alone, "{case}");
+    }
+}
+
+/// Codex's version and the lines of no known shape, for the drift notice: a row is a file's lines and what is kept of them.
+#[test]
+fn the_reader_keeps_codexs_version_and_counts_the_lines_it_does_not_know() {
+    let meta = |version: Value| {
+        record(
+            0,
+            "session_meta",
+            json!({ "id": ID, "cli_version": version }),
+        )
+    };
+    let rows: [(&str, Vec<String>, Option<&str>, u64); 9] = [
+        (
+            "a version",
+            vec![meta(json!("0.181.0-alpha.2"))],
+            Some("0.181.0-alpha.2"),
+            0,
+        ),
+        (
+            "the first of two",
+            vec![meta(json!("0.181.0")), meta(json!("0.150.0"))],
+            Some("0.181.0"),
+            0,
+        ),
+        (
+            "a version that is some other text",
+            vec![meta(json!("my prompt"))],
+            None,
+            1,
+        ),
+        ("no version", vec![meta(json!(null))], None, 1),
+        (
+            "known lines",
+            vec![
+                started(1, "t-1"),
+                record(
+                    1,
+                    "response_item",
+                    json!({ "type": "message", "error": "text" }),
+                ),
+                record(1, "turn_context", json!({})),
+                event(2, "token_count", "t-1", json!({})),
+                record(
+                    3,
+                    "event_msg",
+                    json!({ "type": "turn_aborted", "reason": "interrupted" }),
+                ),
+            ],
+            None,
+            0,
+        ),
+        (
+            "an unknown record",
+            vec![record(1, "telepathy", json!({}))],
+            None,
+            1,
+        ),
+        (
+            "an unknown event",
+            vec![event(1, "turn_exploded", "t-1", json!({}))],
+            None,
+            1,
+        ),
+        (
+            "an end of another shape",
+            vec![event(1, "task_complete", "t-1", json!({ "error": "text" }))],
+            None,
+            1,
+        ),
+        (
+            "no line at all",
+            vec!["not json\n".into(), "{\"type\":\"event_msg\"}\n".into()],
+            None,
+            2,
+        ),
+    ];
+    for (case, lines, version, unknown) in rows {
+        let mut trial = Trial::prompted();
+        trial.write(&lines.concat());
+        trial.pass(6);
+        trial.pass(7);
+        let session = trial.session();
+        assert_eq!(session.file_version(), version, "{case}");
+        assert_eq!(session.unknown_file_lines(), unknown, "{case}");
+        assert_eq!(session.state, State::Running, "{case}");
+    }
+}
+
+/// A day of passes over a file that grows now and then leaves its bytes and times as Codex left them.
+#[test]
+fn a_day_of_reading_changes_neither_the_files_bytes_nor_its_times() {
+    let mut trial = Trial::prompted();
+    let facts = |file: &PathBuf| {
+        let found = fs::metadata(file).unwrap();
+        let times = (found.modified().unwrap(), found.created().ok());
+        (fs::read(file).unwrap(), times, found.permissions())
+    };
+    // Every 5 minutes: the loop's own beat is 200 ms, and a pass over a file with nothing new does the same each time.
+    for pass in 0..288 {
+        if pass % 48 == 0 {
+            trial.write(&(started(pass, "t-1") + "{\"half\":"));
+        }
+        let before = facts(&trial.file);
+        trial.pass(pass * 300);
+        assert_eq!(facts(&trial.file), before, "pass {pass}");
+    }
+    let beside = fs::read_dir(trial.file.parent().unwrap()).unwrap();
+    assert_eq!(beside.count(), 1, "nothing was put beside it");
+}
+
+/// A `codex exec` that fails exits at once: its error is found though the session has ended.
+#[test]
+fn a_session_that_ended_with_no_word_of_its_turn_still_says_the_error() {
+    let mut trial = Trial::prompted();
+    let gone = common::event(
+        ID,
+        "SessionEnd",
+        "",
+        T0 + 6000,
+        json!({ "reason": "process_gone" }),
+    );
+    trial.studio.apply(&gone);
+    trial.write(&failed(5, "t-1", REFUSED));
+    trial.pass(7);
+    assert_eq!(trial.session().state, State::Ended);
+    assert_eq!(trial.errors(), [Some(REFUSED)]);
+}
+
+/// The lines the file gave are in the event log, so a start gives the same session, also once Codex's file is gone.
+#[test]
+fn a_restart_keeps_the_end_when_the_file_is_gone() {
+    let mut trial = Trial::prompted();
+    trial.write(&failed(5, "t-1", REFUSED));
+    let (lines, _) = trial.pass(6);
+    let prompt = common::event(
+        ID,
+        "UserPromptSubmit",
+        "/w/repo",
+        T0,
+        json!({ "studio_agent": "codex", "transcript_path": trial.file, "turn_id": "t-1", "prompt": "go" }),
+    );
+    let log = [prompt, lines[0].to_string()];
+    let again = Studio::replayed(&log);
+    assert_eq!(again.session(ID).unwrap().turns, trial.session().turns);
+    assert_eq!(again.session(ID).unwrap().state, State::YourTurn);
+    // Its session deleted for good, the line makes no new one.
+    assert!(Studio::replayed(&log[1..]).session(ID).is_none());
+}
+
+/// A resume can move the session to another file, which is read from its start.
+#[test]
+fn a_session_that_moves_to_another_file_reads_that_one_from_its_start() {
+    let mut trial = Trial::prompted();
+    trial.write(&failed(5, "t-1", REFUSED));
+    trial.pass(6);
+    trial.file.set_file_name("rollout-moved.jsonl");
+    // Longer than the first, with the end where that one was read.
+    let after = record(66, "response_item", json!({ "text": "x".repeat(500) }));
+    trial.write(&(failed(65, "t-2", "and refused again") + &after));
+    trial.hook("UserPromptSubmit", 60, "t-2", json!({ "prompt": "again" }));
+    trial.pass(66);
+    assert_eq!(trial.errors(), [Some(REFUSED), Some("and refused again")]);
+}

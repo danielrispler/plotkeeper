@@ -378,6 +378,11 @@ pub const ROUND: &str = "StudioRound";
 /// restart; it ends no later turn.
 pub const INTERRUPTED: &str = "StudioInterrupted";
 
+/// The line the server appends when a session's own file says that its turn ended and no hook did (#1783,
+/// `Studio::follow_session_files`): the turn's `prompt_id`, the file's time as `studio_received_ms`, and as `error` why it
+/// failed, on one line, when it did. The log is what a restart replays, so the end outlives the agent's file.
+pub const TURN_ENDED: &str = "StudioTurnEnded";
+
 /// The event the shell appends to the log when Daniel deletes a session: its row leaves the list,
 /// at once and after a restart, until a `SessionStart` of it or an unhide (`UNHIDE`) brings it back. Its cards stay.
 pub const DELETE: &str = "StudioDelete";

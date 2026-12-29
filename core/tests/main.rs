@@ -10,6 +10,7 @@ mod clear;
 mod cline;
 mod close_rename;
 mod codex;
+mod codex_session;
 mod common;
 mod copilot;
 mod cursor;

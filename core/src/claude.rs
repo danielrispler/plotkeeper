@@ -27,6 +27,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     turn_trees: true,
     empty_window_starts: false,
     repeats_prompt_ids: false,
+    turn_ends_in_file: false,
     transcript_format: TranscriptFormat::Claude,
 };
 
@@ -40,7 +41,7 @@ pub(crate) const PLAN_TOOL: &str = "ExitPlanMode";
 /// (`crate::INTERRUPTED`), and the one that says a turn's round holds questions (`crate::ROUND`).
 use crate::{
     CLEAR, DELETE, INTERRUPTED, PROMPT_NAME, RENAME, ROUND, STUDIO_ANSWER, STUDIO_WAIT_ENDED,
-    UNHIDE,
+    TURN_ENDED, UNHIDE,
 };
 
 /// The four fields of a tool response the core reads (danielrispler/Falinks#410, decision 20). The rest, file contents
@@ -321,6 +322,13 @@ fn adapt(raw: Raw) -> Event {
         UNHIDE => happened.push(Happened::Unhidden),
         CLEAR => happened.push(Happened::TakenOffList(raw.studio_last_event_at)),
         INTERRUPTED => happened.push(Happened::Interrupted),
+        TURN_ENDED => {
+            happened.push(Happened::EndedInFile);
+            happened.push(Happened::TurnEnd);
+            if !raw.error.is_empty() {
+                happened.push(Happened::Failed(raw.error.clone()));
+            }
+        }
         "PermissionDenied" if tool(&raw).kind == ToolKind::Command => {
             happened.push(Happened::CommandBlocked {
                 tool: tool(&raw),
@@ -345,7 +353,7 @@ fn adapt(raw: Raw) -> Event {
     }
     if matches!(
         raw.hook_event_name.as_str(),
-        INTERRUPTED | STUDIO_ANSWER | STUDIO_WAIT_ENDED
+        INTERRUPTED | TURN_ENDED | STUDIO_ANSWER | STUDIO_WAIT_ENDED
     ) {
         happened.push(Happened::WrittenByStudio);
     }
