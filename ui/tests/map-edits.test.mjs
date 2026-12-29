@@ -78,6 +78,23 @@ test("the bar's presses act on the project and edits it shows now, and dropped e
   assert.deepEqual(all(box).filter((node) => node.tag === "button").map((node) => node.text), ["Discard"]);
 });
 
+test("the bar names the path of each older map that Write to checkout replaced", async () => {
+  const { drawEdits } = await import("../../dist/map-edits.js");
+  const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
+  const lines = (kept) => {
+    const box = /** @type {any} */ (document.createElement("div"));
+    const edits = { count: 1, notes: [], pr: null, written: true, committed: false, kept };
+    drawEdits(box, /** @type {any} */ ({ project: "/w/app", status: "loaded", from: "default-branch", edits }), () => {});
+    return all(box).filter((node) => node.tag === "p").map((node) => node.text).filter((words) => words.includes("is kept"));
+  };
+  assert.deepEqual(lines(["/data/one.json", "/data/two.json"]), [
+    "The system-map.json that was in your checkout is kept at /data/one.json",
+    "The system-map.json that was in your checkout is kept at /data/two.json",
+  ]);
+  // With nothing replaced, and from a payload that says nothing of it, there is no line.
+  for (const none of [[], undefined]) assert.deepEqual(lines(none), []);
+});
+
 test("Discard deletes the edits of the project the bar showed when it was pressed, whatever it shows once the ask is answered", async () => {
   const { drawEdits } = await import("../../dist/map-edits.js");
   const all = (node) => [node, ...node.childNodes.filter((child) => child instanceof El).flatMap(all)];
