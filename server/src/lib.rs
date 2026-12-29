@@ -377,6 +377,9 @@ impl App {
         );
         let mut studio = Studio::with_roots(studio_understanding::worktree_root);
         studio.know_roots(saved_roots(log));
+        if let Some(folder) = codex_sessions() {
+            studio.set_codex_sessions(folder);
+        }
         let core: Core = Arc::new(Mutex::new(studio));
         let writing = TurnWriting::new(core.clone(), cards.clone(), writer.clone(), effects);
         let events: Arc<Events> = Arc::default();
@@ -789,6 +792,14 @@ pub fn save_state(log: &Path, state: &[u8]) -> bool {
         log::error!(target: SAVE_TARGET, "keep the replayed state: {e}");
     }
     saved.is_ok()
+}
+
+/// The folder Codex keeps its session files in: `sessions` in `$CODEX_HOME`, `~/.codex` by default. Nothing here looks into it.
+fn codex_sessions() -> Option<PathBuf> {
+    let set = std::env::var_os("CODEX_HOME").filter(|home| !home.is_empty());
+    let home = set.map(PathBuf::from);
+    let home = home.or_else(|| Some(std::env::home_dir()?.join(".codex")));
+    Some(home?.join("sessions"))
 }
 
 /// Keeps `roots` beside the log, through a new file that takes the old one's place.

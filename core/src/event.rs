@@ -134,6 +134,8 @@ pub(crate) enum Happened {
     NotFound(Vec<String>),
     /// The shell's line for a turn Daniel interrupted, by its prompt id (`crate::INTERRUPTED`).
     Interrupted,
+    /// The turn's end is the one its agent's session file told, by its prompt id (`crate::TURN_ENDED`).
+    EndedInFile,
     /// Any other notice.
     OtherNotice,
     /// The server wrote the line itself, in Claude's shape whatever the session's agent: an end by
@@ -305,6 +307,10 @@ pub struct Capabilities {
     /// Qwen Code's ends in a count of prompts. The page is not sent it.
     #[serde(skip_serializing)]
     pub repeats_prompt_ids: bool,
+    /// Its session file says that a turn ended, and on what error, which its hooks can leave out (`codex_session.rs`,
+    /// #1783). The page is not sent it.
+    #[serde(skip_serializing)]
+    pub turn_ends_in_file: bool,
     /// How its transcript's lines read.
     pub transcript_format: TranscriptFormat,
 }
@@ -502,6 +508,7 @@ impl Event {
                     | Happened::PermissionNotice
                     | Happened::IdlePrompt
                     | Happened::Interrupted
+                    | Happened::EndedInFile
                     | Happened::OtherNotice
             ) || matches!(h, Happened::CallNotice { .. }) && !self.tool_starts()
         })

@@ -25,8 +25,8 @@ use studio_core::{
     KeptTurnFiles, Output, Position, State::NeedsYou, compute_turn_files, line_session,
 };
 use studio_understanding::{
-    AGY_FIXTURE_VERSION, AgyVersions, Effects, Fingerprints, MapParts, PartGroup, TurnPaths,
-    Versions, diff_turn, fingerprint_changes, found_files, millis,
+    AGY_FIXTURE_VERSION, AgyVersions, Cleared, Effects, Fingerprints, MapParts, PartGroup,
+    TurnPaths, Versions, diff_turn, fingerprint_changes, found_files, millis,
 };
 
 /// What the read loop last sent, so it sends each again only when it changes.
@@ -359,6 +359,8 @@ pub struct Follower {
     sent: Sent,
     /// When the sessions' agent processes were last checked (#330).
     checked: Option<Instant>,
+    /// The turn ends an agent's session file told that are not in the log yet (#1783).
+    file_ends: Vec<serde_json::Value>,
 }
 
 impl Follower {
@@ -417,6 +419,7 @@ impl Follower {
             agy_versions: AgyVersions::beside(log),
             sent: Sent::default(),
             checked: None,
+            file_ends: Vec::new(),
         }
     }
 
@@ -442,7 +445,8 @@ impl Follower {
         }
         let read = self.read_log();
         // A session whose agent is gone ends within about 30 s (#330); the lines are read on the next pass.
-        if self.live && self.checked.is_none_or(|at| at.elapsed() >= PROCESS_CHECK) {
+        let check = self.live && self.checked.is_none_or(|at| at.elapsed() >= PROCESS_CHECK);
+        if check {
             self.checked = Some(Instant::now());
             let ends = process_ends(&app.core, studio_hook::sys::session_pid_alive, millis());
             if !ends.is_empty()
@@ -453,6 +457,9 @@ impl Follower {
         }
         // Reads the transcripts' lines and nothing else (`AGENTS.md`).
         let transcripts_changed = app.core().follow_transcripts(report);
+        if self.live {
+            self.end_turns_by_file(app, check);
+        }
         let list_changed = app.list_changed.swap(false, Ordering::AcqRel);
         let (files_changed, held) = turn_files(app, &kept_file(&self.log));
         for output in held {
@@ -473,6 +480,22 @@ impl Follower {
         erase::rest_later(&shared);
         // Also when the log did not open, so its replay block never ran.
         app.events.replayed();
+    }
+
+    /// Writes the turn ends that only an agent's session file told (#1783) to the log, which the next pass reads. `retry` writes
+    /// again what the log did not take before.
+    fn end_turns_by_file(&mut self, app: &App, retry: bool) {
+        let clean = |said: &str| Some(Cleared::check(said).ok()?.text().to_owned());
+        let found = app.core().follow_session_files(millis(), clean);
+        let retry = retry && !self.file_ends.is_empty();
+        if found.is_empty() && !retry {
+            return;
+        }
+        self.file_ends.extend(found);
+        match append_to(&self.log, &self.file_ends) {
+            Ok(()) => self.file_ends.clear(),
+            Err(e) => log::warn!("end the turns their session file ended: {e}"),
+        }
     }
 
     /// Reads what the log gained and applies it: replayed before the first pass ends, live after,

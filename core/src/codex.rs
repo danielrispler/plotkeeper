@@ -27,8 +27,8 @@ const ANSWER_END: &str = "</send_user_message_question_reply>";
 const BLOCKING_QUESTION_TOOL: &str = "request_user_input";
 
 /// What Codex reports. Its `PermissionRequest` waits on Daniel, and every turn's event names the
-/// permission mode and the model. Its transcript (a rollout file) has no reader here, so no version or
-/// model comes from it; its context size comes on a `Stop` line, which the hook adds from the
+/// permission mode and the model. Of its session file (a rollout) only the ends of its turns, Codex's version and a count of
+/// unknown lines are read (`codex_session.rs`, #1783), so its transcript is `Unread`; its context size comes on a `Stop` line, which the hook adds from the
 /// rollout (#856). No call durations and no background task ids. The hook maps
 /// its turns, so they have trees (#426; spec #320, "Turn trees and pruning per harness").
 pub const CAPABILITIES: Capabilities = Capabilities {
@@ -44,6 +44,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     turn_trees: true,
     empty_window_starts: false,
     repeats_prompt_ids: false,
+    turn_ends_in_file: true,
     transcript_format: TranscriptFormat::Unread,
 };
 
@@ -295,7 +296,9 @@ fn adapt(raw: Raw) -> Event {
         agent_id: None,
         agent_type: None,
         cwd: raw.cwd,
-        transcript_path: raw.transcript_path,
+        // A subagent's line names the subagent's own file (#1783).
+        transcript_path: (raw.agent_id.is_none().then_some(raw.transcript_path))
+            .unwrap_or_default(),
         prompt_id: raw.turn_id.filter(|_| raw.agent_id.is_none()),
         studio_received_ms: raw.studio_received_ms,
         studio_pid: raw.studio_pid,

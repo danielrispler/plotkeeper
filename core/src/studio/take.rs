@@ -8,7 +8,9 @@ use crate::{
     NameRequest, Output, PlanMode, Prompt, Purpose, Question, RoundRequest, Sender, Session,
     Source, Span, State, Step, Stopped, Transcript, Turn, WaitingOn, agy,
     checks::{self, matched},
-    claude, copilot,
+    claude,
+    codex_session::SessionFile,
+    copilot,
     event::{Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat},
     ledger::file_of,
     output::{Call, is_bare_command},
@@ -18,6 +20,9 @@ use crate::{
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+
+/// How old a line that plotkeeper wrote can be and still tell the user something.
+const FOUND_LATE_MS: u64 = 60_000;
 
 impl Studio {
     /// Whether `event`, whose line names `own_id`, is of the row a worker had until it joined its session (#1786): a name, a
@@ -89,7 +94,9 @@ impl Studio {
         let known = self.sessions.get(&event.session_id);
         // An end of a session the core does not have, such as one begun before plotkeeper was installed or one deleted
         // for good, makes none (spec #1521, decision 9). A stored session is brought back before its line gets here.
-        if known.is_none() && event.has(|h| matches!(h, Happened::SessionEnd)) {
+        if known.is_none()
+            && event.has(|h| matches!(h, Happened::SessionEnd | Happened::EndedInFile))
+        {
             return Vec::new();
         }
         let past = known.and_then(|s| s.past_turn(&event));
@@ -143,7 +150,12 @@ impl Studio {
         for happened in &event.happened {
             take.happened(happened);
         }
-        let (outputs, phase_started) = take.settle(touches, &before);
+        let (mut outputs, phase_started) = take.settle(touches, &before);
+        // The file's word of an end from while plotkeeper was not running is no news (#1783).
+        let late = self.now.saturating_sub(event.studio_received_ms) > FOUND_LATE_MS;
+        if late && event.written_by_studio() {
+            outputs.retain(|o| !matches!(o, Output::YourTurn { .. }));
+        }
         if phase_started {
             self.estimate(&event.session_id);
         }
@@ -408,6 +420,7 @@ impl Take<'_> {
                 .clone_from(&event.transcript_path);
             session.transcript_file.format = event.capabilities.transcript_format;
             session.transcript = Transcript::default();
+            session.session_file = SessionFile::default();
         }
     }
 
@@ -435,6 +448,10 @@ impl Take<'_> {
         // and the hook has forgotten the worktrees it touched so far, so a later end may not name them again.
         if self.past.is_some() && self.in_turn && event.capabilities.turn_trees {
             session.keep_end_trees(&event.studio_turn_end);
+        }
+        // The hook saw no end of a turn that its session file ended, so it gives the turn's end trees now (#1783).
+        if opens && !ends_early && event.capabilities.turn_ends_in_file {
+            session.fill_end_trees(&event.studio_turn_end);
         }
         if self.starts {
             session.turn.clone_from(&event.prompt_id);
@@ -677,6 +694,7 @@ impl Take<'_> {
             {
                 self.reply(reply);
             }
+            Happened::TurnEnd if self.ends_again() => self.second_end(),
             Happened::TurnEnd => self.turn_end(),
             Happened::SessionEnd => self.session_end(),
             Happened::SessionStart => self.session_start(),
@@ -1114,6 +1132,38 @@ impl Take<'_> {
             }
             _ => reply.clone_into(&mut session.reply),
         }
+    }
+
+    /// Whether the event ends the latest turn a second time (#1783): its agent's session file tells an end the hooks told, or
+    /// the hook's own line lands after the end the file told, which has no reply.
+    fn ends_again(&self) -> bool {
+        let (session, event) = (&*self.session, self.event);
+        let ended = session.turns.last().filter(|_| !self.in_turn);
+        event.has(|h| matches!(h, Happened::EndedInFile)) && !self.in_turn
+            || event.capabilities.turn_ends_in_file
+                && ended.is_some_and(|t| {
+                    t.prompt_id.is_some()
+                        && t.prompt_id == event.prompt_id
+                        && t.id.is_some()
+                        && t.reply.is_empty()
+                })
+    }
+
+    /// A turn's second end adds what the first did not know, and ends nothing: the file's its error, the hook's its reply and
+    /// its end trees.
+    fn second_end(&mut self) {
+        let (session, event) = (&mut *self.session, self.event);
+        if event.has(|h| matches!(h, Happened::EndedInFile)) {
+            let turn = (session.turns.last_mut()).filter(|t| t.prompt_id == event.prompt_id);
+            if let Some(turn) = turn {
+                turn.error = event.failed().map(Into::into);
+            }
+            return;
+        }
+        if event.capabilities.turn_trees {
+            session.keep_end_trees(&event.studio_turn_end);
+        }
+        self.reply(event.reply());
     }
 
     /// The turn's end: its card, its summary, its name, and the version of the agent.
