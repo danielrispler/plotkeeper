@@ -1,6 +1,6 @@
 //! The files a patch in `apply_patch`'s grammar names (#1784), which Codex, Cline and Copilot CLI send:
 //! `*** Add File: <path>`, `*** Delete File: <path>`, and `*** Update File: <path>`, which a `*** Move to: <path>` may follow.
-// `patched_files` in hook/src/lib.rs is a copy, as the hook does not depend on core.
+// `patched_files` in hook/src/lib.rs reads the same grammar, as the hook does not depend on core.
 
 use crate::event::{Tool, ToolKind};
 use crate::ledger::file_in;

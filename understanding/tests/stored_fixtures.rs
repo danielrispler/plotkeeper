@@ -1112,3 +1112,33 @@ fn the_saved_state_of_format_19_with_an_agy_worker_loads() {
     studio.replay(line);
     assert_eq!(studio.session("worker-11").unwrap().agent.id, "sess-11");
 }
+
+// @law: old-stored-files-load
+#[test]
+fn the_saved_state_of_format_19_with_a_patch_of_several_files_loads() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stored/state-v19-7/studio-state.json");
+    let mut studio = Studio::default();
+
+    let at = studio.resume(&fs::read(sample).unwrap(), |file| {
+        (file == "2026-12-29.jsonl").then_some(u64::MAX)
+    });
+
+    assert!(at.is_some(), "the sample is taken");
+    let ledger = &studio.session("thr_7").unwrap().ledger;
+    let files = |call: &str| -> Vec<String> {
+        let row = ledger.row(None, call).unwrap();
+        row.files().map(String::from).collect()
+    };
+    assert_eq!(
+        files("p-1"),
+        [
+            "/w/app/src/a.ts",
+            "/w/app/src/b.ts",
+            "/w/app/old.ts",
+            "/w/app/new.ts"
+        ]
+    );
+    // A row written before the field, or with none.
+    assert!(files("b-1").is_empty());
+}
