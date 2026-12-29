@@ -38,6 +38,7 @@ pub use checks::{
 pub use claude::CAPABILITIES as CLAUDE_CAPABILITIES;
 pub use cline::CAPABILITIES as CLINE_CAPABILITIES;
 pub use codex::CAPABILITIES as CODEX_CAPABILITIES;
+pub use codex_session::FileSaid;
 pub use copilot::CAPABILITIES as COPILOT_CAPABILITIES;
 pub use cursor::CAPABILITIES as CURSOR_CAPABILITIES;
 pub use event::{Capabilities, ToolKind, TranscriptFormat, empty_window};

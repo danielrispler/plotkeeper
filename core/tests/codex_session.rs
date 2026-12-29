@@ -574,7 +574,7 @@ fn the_reader_keeps_codexs_version_and_counts_the_lines_it_does_not_know() {
             json!({ "id": ID, "cli_version": version }),
         )
     };
-    let rows: [(&str, Vec<String>, Option<&str>, u64); 9] = [
+    let rows: [(&str, Vec<String>, Option<&str>, u64); 10] = [
         (
             "a version",
             vec![meta(json!("0.181.0-alpha.2"))],
@@ -638,17 +638,60 @@ fn the_reader_keeps_codexs_version_and_counts_the_lines_it_does_not_know() {
             None,
             2,
         ),
+        (
+            "a version from before plotkeeper knew the session",
+            vec![
+                meta(json!("0.181.0")).replace(&time(0), "2026-12-29T09:00:00.000Z"),
+                record(1, "telepathy", json!({})),
+            ],
+            None,
+            1,
+        ),
     ];
     for (case, lines, version, unknown) in rows {
         let mut trial = Trial::prompted();
         trial.write(&lines.concat());
         trial.pass(6);
-        trial.pass(7);
-        let session = trial.session();
-        assert_eq!(session.file_version(), version, "{case}");
-        assert_eq!(session.unknown_file_lines(), unknown, "{case}");
-        assert_eq!(session.state, State::Running, "{case}");
+        let said = said(&mut trial.studio);
+        let expected = (version.is_some() || unknown > 0)
+            .then(|| ("codex", version.map(String::from), unknown));
+        assert_eq!(said, Vec::from_iter(expected), "{case}");
+        assert_eq!(trial.session().state, State::Running, "{case}");
     }
+}
+
+/// What the session files newly say of their agent.
+fn said(studio: &mut Studio) -> Vec<(&'static str, Option<String>, u64)> {
+    let said = studio.session_files_said().into_iter();
+    said.map(|f| (f.agent, f.version, f.unknown_lines))
+        .collect()
+}
+
+#[test]
+fn a_session_file_says_its_version_once_and_that_it_has_unknown_lines_once_until_a_restart() {
+    let mut trial = Trial::prompted();
+    let version = Some("0.181.0".to_owned());
+    let unknown = || record(1, "telepathy", json!({}));
+    let mut passes = Vec::new();
+    for lines in [
+        record(0, "session_meta", json!({ "cli_version": "0.181.0" })),
+        started(1, "t-1"),
+        unknown() + &unknown(),
+        unknown(),
+    ] {
+        trial.write(&lines);
+        trial.pass(2);
+        passes.push(said(&mut trial.studio));
+    }
+    let known = ("codex", version.clone(), 0);
+    let changed = ("codex", version.clone(), 2);
+    assert_eq!(passes, [vec![known], vec![], vec![changed], vec![]]);
+
+    // A start reads the file again, whole.
+    let mut again = Trial::prompted();
+    fs::copy(&trial.file, &again.file).unwrap();
+    again.pass(3);
+    assert_eq!(said(&mut again.studio), [("codex", version, 3)]);
 }
 
 /// A day of passes over a file that grows now and then leaves its bytes and times as Codex left them.

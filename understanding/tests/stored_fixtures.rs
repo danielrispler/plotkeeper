@@ -12,6 +12,7 @@ use studio_core::CheckStatus as Status;
 use studio_core::{Outcome, PlanMode, Source, State, Studio};
 use studio_understanding::{AnswerSource, CardStore, Level, Pick, PromptFrom, Reason, RoundStatus};
 use studio_understanding::{CheckResult, RiskLevel, RiskNotes, RiskView, Surface, Tag, Tap, You};
+use studio_understanding::{Versions, drift};
 
 const FILES: [&str; 7] = [
     "cards-v2.json",
@@ -1141,4 +1142,46 @@ fn the_saved_state_of_format_19_with_a_patch_of_several_files_loads() {
     );
     // A row written before the field, or with none.
     assert!(files("b-1").is_empty());
+}
+
+/// The agents' versions beside the event log, before Codex's were kept and since: a start on either tells nothing again.
+// @law: old-stored-files-load
+#[test]
+fn the_samples_of_the_agents_versions_load_and_what_they_hold_is_not_told_again() {
+    let claude = "Claude Code changed from 2.1.309 to 2.1.310 on 2025-10-27\n";
+    let agy = "Antigravity CLI changed from 1.5.9 to 1.6.0 on 2025-10-27\n";
+    let codex = "Codex changed from 0.180.0 to 0.181.0 on 2025-10-27\n\
+        unknown Codex session file lines, first seen on 2025-10-27 with 0.181.0: 3\n\
+        unknown Codex session file lines, first seen on 2025-10-27 with a version not known: 1\n";
+    for (sample, codex_kept) in [("versions-v1", ""), ("versions-v2", codex)] {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/stored")
+            .join(sample);
+        let data = tempfile::tempdir().unwrap();
+        for file in fs::read_dir(from).unwrap() {
+            let file = file.unwrap();
+            fs::copy(file.path(), data.path().join(file.file_name())).unwrap();
+        }
+        let versions = Versions::beside(&data.path().join("events"));
+        let now = 1_761_600_000_000;
+        assert_eq!(
+            drift(&Studio::default(), &versions, now).to_string(),
+            format!("unrecognised wake-ups: 0\n{claude}{agy}{codex_kept}"),
+            "{sample}"
+        );
+        for (agent, version) in [
+            ("claude", "2.1.309"),
+            ("claude", "2.1.310"),
+            ("agy", "1.6.0"),
+        ] {
+            assert_eq!(
+                versions.check(agent, version, now).unwrap(),
+                None,
+                "{sample}"
+            );
+        }
+        let told = |version| versions.unknown_lines("codex", version, 5, now).unwrap();
+        let again = [told(Some("0.181.0")), told(None)].map(|told| told.is_some());
+        assert_eq!(again, [codex_kept.is_empty(); 2], "{sample}");
+    }
 }

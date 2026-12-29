@@ -6,7 +6,7 @@ use super::{Roots, Studio};
 use crate::{
     Agent, Answer, BlockedCommand, BlockedStatus, Change, CheckLists, Decision, Fingerprint, Kind,
     NameRequest, Output, PlanMode, Prompt, Purpose, Question, RoundRequest, Sender, Session,
-    Source, Span, State, Step, Stopped, Transcript, Turn, WaitingOn, agy,
+    Source, Span, State, Step, Stopped, Transcript, Turn, WaitingOn,
     checks::{self, matched},
     claude,
     codex_session::SessionFile,
@@ -1290,24 +1290,21 @@ impl Take<'_> {
         session.stopped = Some(stopped);
     }
 
-    /// The agent's version, asked once: from the transcript where it has one, from `agy
-    /// --version` for agy; another agent with no transcript version has none to ask for.
+    /// The agent's version, asked once: from the transcript where that has it, else from the agent's own `--version` where
+    /// only that says it. An agent with neither has none to ask for.
     fn ask_version(&mut self) {
         let (session, event) = (&mut *self.session, self.event);
-        if !session.versioned
-            && event.capabilities.transcript_version
-            && !event.transcript_path.is_empty()
-        {
-            session.versioned = true;
-            self.outputs.push(Output::Version {
-                transcript_path: event.transcript_path.clone(),
-            });
+        let from_transcript =
+            event.capabilities.transcript_version && !event.transcript_path.is_empty();
+        let from_program = event.capabilities.program_version && !self.replay;
+        if session.versioned || !(from_transcript || from_program) {
+            return;
         }
-        if !self.replay && !session.versioned && event.capabilities.agent == agy::CAPABILITIES.agent
-        {
-            session.versioned = true;
-            self.outputs.push(Output::AgyVersion);
-        }
+        session.versioned = true;
+        self.outputs.push(Output::Version {
+            agent: event.capabilities.agent,
+            transcript: from_transcript.then(|| event.transcript_path.clone()),
+        });
     }
 
     /// The session ended, and its subagents with it.

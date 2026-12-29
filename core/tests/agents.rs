@@ -74,9 +74,9 @@ fn a_claude_shaped_line_named_agy_is_read_by_agys_parser() {
     assert_eq!(kinds, [AgyDriftKind::HookEvent]);
 }
 
-/// Only agy's version comes from running it: no other agent's session asks for `agy --version`.
+/// Only agy's version comes from running it, and none of these agents' transcripts has one: their sessions ask for none.
 #[test]
-fn only_an_agy_session_asks_for_agys_version() {
+fn a_session_of_an_agent_with_no_version_to_ask_for_asks_for_none() {
     for (agent, run) in [
         ("codex", include_str!("fixtures/codex/run.jsonl")),
         ("copilot", include_str!("fixtures/copilot/run.jsonl")),
@@ -89,7 +89,7 @@ fn only_an_agy_session_asks_for_agys_version() {
         let asked = run
             .lines()
             .flat_map(|line| studio.apply(line))
-            .filter(|o| matches!(o, studio_core::Output::AgyVersion))
+            .filter(|o| matches!(o, studio_core::Output::Version { .. }))
             .count();
         assert_eq!(asked, 0, "{agent}");
     }
