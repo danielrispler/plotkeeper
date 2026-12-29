@@ -721,6 +721,9 @@ pub struct Subagent {
     pub(crate) file: String,
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) file_turn: Option<String>,
+    /// When the first line of that turn came, which started this run of it.
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) file_turn_at: u64,
     /// How far that file was read, and what it said. Not saved: a start reads the file again.
     #[serde(skip)]
     pub(crate) session_file: crate::codex_session::SessionFile,
@@ -840,6 +843,12 @@ impl Subagent {
             self.status = Status::Running;
             self.ended_at = None;
         }
+    }
+
+    /// Whether it began the turn it is in after `at`, so an end from then is an earlier turn's that landed late (#1785).
+    /// Never for one with no turns of its own.
+    fn began_after(&self, at: u64) -> bool {
+        at < self.file_turn_at
     }
 
     /// It ended with a status other than `completed`, such as `killed`.
@@ -1293,7 +1302,9 @@ impl Session {
                 }
                 // A wake-up names the task it reports on, and how it ended (danielrispler/Falinks#370 note).
                 Happened::TasksReported(tasks) => {
-                    tasks.iter().for_each(|(id, s)| end(id, Some(s), at));
+                    let late = |id: &str| self.subagent(id).is_some_and(|a| a.began_after(at));
+                    let tasks = tasks.iter().filter(|(id, _)| !late(id));
+                    tasks.for_each(|(id, s)| end(id, Some(s), at));
                 }
                 // A foreground spawn's response comes at its end.
                 Happened::SubagentSpawned(spawned) if spawned.finished => {
@@ -1342,14 +1353,16 @@ impl Session {
             let children = calls.flat_map(spawned_by);
             children.for_each(|a| end(&a.agent.id, Some("interrupted"), at));
         }
-        // An agent that ends other than completed ends its running descendants too.
+        // An agent that ends other than completed ends its running descendants too, but none that has a session file of its
+        // own, which says how that one ended (#1785).
         let mut index = 0;
         while let Some((id, status, at)) = ends.get(index).cloned() {
             index += 1;
             let Some(status) = status.filter(|s| s != "completed") else {
                 continue;
             };
-            let children = self.agents.iter().filter(|a| self.spawner(a) == Some(&id));
+            let ends_with_it = |a: &&Subagent| a.file.is_empty() && self.spawner(a) == Some(&id);
+            let children = self.agents.iter().filter(ends_with_it);
             let children: Vec<String> = children.map(|a| a.agent.id.clone()).collect();
             for child in children {
                 if !ends.iter().any(|(ended, ..)| *ended == child) {
@@ -1475,7 +1488,11 @@ impl Session {
                 || kind == Some(&ToolKind::Command) && worktree_changed && event.ran();
             // Sent before its end and landed after, a line runs it no more.
             let over = left && own_thread;
-            let late = over || agent.ended_at.is_some_and(|end| at < end);
+            // So does one stamped after the end of its own turn, which its session file told (#1785).
+            let of_its_turn = event.happened.iter().any(|happened| {
+                matches!(happened, Happened::OwnThread { turn, .. } if turn.is_some() && *turn == agent.file_turn)
+            });
+            let late = over || agent.ended_at.is_some_and(|end| at < end || of_its_turn);
             for happened in &event.happened {
                 match happened {
                     // A step after its end means its parent continued it (`SendMessage`).
@@ -1487,7 +1504,11 @@ impl Session {
                     Happened::WorksForSession { starts } => agent.runs(*starts && !late),
                     Happened::OwnThread { file, turn } => {
                         agent.file.clone_from(file);
-                        agent.file_turn.clone_from(turn);
+                        // A line of the turn before can land after this one's first.
+                        if agent.file_turn != *turn && !agent.began_after(at) {
+                            agent.file_turn.clone_from(turn);
+                            agent.file_turn_at = at;
+                        }
                     }
                     Happened::ToolEnd { id, .. } => {
                         agent.agent.step_done(id, at);
@@ -1564,7 +1585,9 @@ impl Session {
                 // A wake-up's status overrides how another signal ended its task.
                 Happened::TasksReported(tasks) => {
                     for (id, status) in tasks {
-                        if let Some(agent) = self.agents.iter_mut().find(|a| a.agent.id == *id) {
+                        let mut agents = self.agents.iter_mut();
+                        let agent = agents.find(|a| a.agent.id == *id && !a.began_after(at));
+                        if let Some(agent) = agent {
                             agent.end(Some(status), at);
                         }
                     }

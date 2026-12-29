@@ -342,7 +342,8 @@ impl Session {
             file.ends.retain(|end| {
                 let own = agent.file_turn.as_ref() == Some(&end.turn);
                 if own {
-                    ends.push(ended(child, &end.how, end.at));
+                    // The hook can stamp the turn's first line after the turn's end.
+                    ends.push(ended(child, &end.how, end.at.max(agent.file_turn_at)));
                 }
                 !own && waits(end.at)
             });
@@ -390,7 +391,8 @@ impl Studio {
     }
 
     /// Reads what was added to the session files of the agents whose turns can end with no hook
-    /// (`Capabilities::turn_ends_in_file`), and returns the event log lines, each once, that end the turns no hook ended by
+    /// (`Capabilities::turn_ends_in_file`), which today is Codex alone: the folder, the reader and the lines on subagents are
+    /// Codex's. Returns the event log lines, each once, that end the turns no hook ended by
     /// `now`, and say what became of the subagents (`Session::follow_subagents`). An error's words go through `clean` first,
     /// which takes their secrets out, or gives `None` when it cannot.
     pub fn follow_session_files(

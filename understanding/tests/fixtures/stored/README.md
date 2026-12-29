@@ -179,6 +179,10 @@ that started one and name only its task (`spawns`), and on a subagent its own se
 that started two, of which one is known. `FORMAT` stayed 19: the older samples read with none, and an older build passes over the fields.
 `understanding/tests/stored_fixtures.rs` loads it.
 
+`state-v19-9/` holds `studio-state.json`, the saved state at format 19 as written once a subagent keeps when the turn of its own that it is
+in began (`file_turn_at`, #1785): `state-v19-8/`'s session, whose known subagent is in its second turn. `FORMAT` stayed 19: in the older
+samples, with no such time, no end counts as one of an earlier turn. `understanding/tests/stored_fixtures.rs` loads it.
+
 `pr-brief-v14/` holds a stored PR brief and a stored part catch-up as written once each keeps what the secret check removed from its
 requests (`removed`, left out when empty). `understanding/tests/pr_brief.rs` loads both; the older samples read with none.
 

@@ -1175,6 +1175,29 @@ fn the_saved_state_of_format_19_with_a_codex_subagent_loads() {
     assert!(session.ledger.row(Some("worker-8"), "w-1").is_some());
 }
 
+/// An end from before the turn that a subagent is in, in the log's lines since: the state says when that turn began.
+// @law: old-stored-files-load
+#[test]
+fn the_saved_state_of_format_19_with_the_start_of_a_subagents_turn_loads() {
+    let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stored");
+    for (sample, id, worker, ended) in [
+        ("state-v19-8", "thr_8", "worker-8", true),
+        ("state-v19-9", "thr_9", "worker-9", false),
+    ] {
+        let state = fs::read(stored.join(sample).join("studio-state.json")).unwrap();
+        let mut studio = Studio::default();
+        let at = studio.resume(&state, |file| {
+            (file == "2026-12-29.jsonl").then_some(u64::MAX)
+        });
+        assert!(at.is_some(), "{sample} is taken");
+        let line = serde_json::json!({ "studio_agent": "codex", "session_id": id, "hook_event_name": "StudioSubagentEnded",
+            "studio_subagent": worker, "studio_status": "completed", "studio_received_ms": 1_798_542_002_500_u64 });
+        studio.replay(&line.to_string());
+        let agent = &studio.session(id).unwrap().agents[0];
+        assert_eq!(agent.ended_at.is_some(), ended, "{sample}");
+    }
+}
+
 /// The agents' versions beside the event log, before Codex's were kept and since: a start on either tells nothing again.
 // @law: old-stored-files-load
 #[test]

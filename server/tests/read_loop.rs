@@ -1683,25 +1683,33 @@ fn everything_logged() -> &'static Mutex<Vec<String>> {
     &LOGGED.0
 }
 
-/// Codex's session file, made by hand with a marker in every field that holds text, tells a turn's error (#1783): only that
-/// error, on one line and with its secret out, and Codex's version with a count of the lines not known (#1787), get into the
-/// data folder, the log and the page. A start finds the error there once Codex's file is gone, and tells no count again.
-#[test]
-fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
-    const MARKER: &str = "xyzzy";
-    isolated_home::set();
-    let logged = everything_logged();
-    let sessions = std::env::home_dir().unwrap().join(".codex/sessions/2026");
-    std::fs::create_dir_all(&sessions).unwrap();
-    let rollout = sessions.join("rollout-made-up.jsonl");
-    let now = studio_workbench::clock::now_ms();
+/// Stands in every field that holds text in the session files that [`marked_files`] makes.
+const MARKER: &str = "xyzzy";
+
+/// The lines of a session's file, whose turn `t-1` fails on `error`, and of the file of its subagent `caller`, which fails too.
+/// Its subagent `silent` has no file.
+fn marked_files(now: u64, error: &str) -> [Vec<String>; 2] {
     let record = |kind: &str, payload: serde_json::Value| {
         serde_json::json!({ "timestamp": codex_time(now), "type": kind, "payload": payload, "ordinal": MARKER })
             .to_string()
     };
-    let secret = format!("sk-ant-{}", "a1B2".repeat(10));
-    let error = format!("the request was refused\nfor key {secret}");
-    let records = [
+    // What the session's file says of a subagent, as an event and as an item.
+    let activity = |event: &str, child: &str, kind: &str| {
+        record(
+            "event_msg",
+            serde_json::json!({ "type": "sub_agent_activity", "event_id": event, "agent_thread_id": child,
+                "agent_path": MARKER, "kind": kind, "turn_id": MARKER, "prompt": MARKER, "note": MARKER }),
+        )
+    };
+    let item = |id: &str, child: &str, kind: &str| {
+        record(
+            "event_msg",
+            serde_json::json!({ "type": "item_completed", "thread_id": MARKER, "turn_id": MARKER, "note": MARKER,
+                "item": { "type": "SubAgentActivity", "id": id, "agent_thread_id": child, "agent_path": MARKER, "kind": kind,
+                    "result": MARKER } }),
+        )
+    };
+    let session = vec![
         record(
             "session_meta",
             serde_json::json!({ "id": MARKER, "session_id": MARKER, "cwd": MARKER, "originator": MARKER, "source": MARKER,
@@ -1727,20 +1735,87 @@ fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
         record("event_msg", serde_json::json!({ "type": MARKER })),
         record(MARKER, serde_json::json!({ "message": MARKER })),
         MARKER.to_owned(),
+        activity("c-1", "silent", "started"),
+        item("c-2", "caller", "started"),
+        item(MARKER, "silent", "completed"),
+        activity(MARKER, MARKER, "started"),
+        item(MARKER, MARKER, "completed"),
         record(
             "event_msg",
             serde_json::json!({ "type": "task_complete", "turn_id": "t-1", "last_agent_message": MARKER, "note": MARKER,
                 "error": { "message": error, "codex_error_info": MARKER } }),
         ),
     ];
+    let worker = vec![
+        record(
+            "session_meta",
+            serde_json::json!({ "id": MARKER, "cwd": MARKER, "source": { "subagent": MARKER }, "agent_nickname": MARKER,
+                "agent_path": MARKER, "cli_version": "0.181.0" }),
+        ),
+        record(
+            "event_msg",
+            serde_json::json!({ "type": "user_message", "message": MARKER }),
+        ),
+        record(MARKER, serde_json::json!({ "message": MARKER })),
+        activity(MARKER, MARKER, "started"),
+        record(
+            "event_msg",
+            serde_json::json!({ "type": "task_complete", "turn_id": "t-w", "last_agent_message": MARKER, "note": MARKER,
+                "error": { "message": MARKER, "codex_error_info": MARKER } }),
+        ),
+    ];
+    [session, worker]
+}
+
+/// The hook's lines of that session, whose calls `c-1` and `c-2` start the two, and of `caller`.
+fn marked_hook_lines(now: u64, rollout: &Path, workers: &Path) -> Vec<serde_json::Value> {
+    let prompt = serde_json::json!({ "session_id": "thr", "studio_agent": "codex", "hook_event_name": "UserPromptSubmit",
+        "prompt": "go", "turn_id": "t-1", "cwd": "/nowhere", "transcript_path": rollout, "studio_received_ms": now });
+    let call = |name: &str, id: &str, tool: &str, extra: serde_json::Value| {
+        let mut line = serde_json::json!({ "session_id": "thr", "studio_agent": "codex", "hook_event_name": name, "turn_id": "t-1",
+            "cwd": "/nowhere", "transcript_path": rollout, "studio_received_ms": now, "tool_use_id": id, "tool_name": tool });
+        let fields = line.as_object_mut().unwrap();
+        fields.extend(extra.as_object().unwrap().clone());
+        line
+    };
+    let spawn = |id: &str, task: &str| {
+        let extra = serde_json::json!({ "tool_input": { "message": "sealed", "task_name": task },
+            "tool_response": format!(r#"{{"task_name":"/root/{task}"}}"#) });
+        ["PreToolUse", "PostToolUse"]
+            .map(|name| call(name, id, "collaborationspawn_agent", extra.clone()))
+    };
+    let of_worker = serde_json::json!({ "agent_id": "caller", "agent_type": "default", "turn_id": "t-w",
+        "transcript_path": workers, "tool_input": { "command": "ls" } });
+    let mut lines = vec![prompt];
+    lines.extend(spawn("c-1", "think"));
+    lines.extend(spawn("c-2", "fix_tests"));
+    lines.push(call("PreToolUse", "w-1", "Bash", of_worker));
+    lines
+}
+
+/// Codex's session file, made by hand with a marker in every field that holds text, tells a turn's error (#1783): only that
+/// error, on one line and with its secret out, Codex's version with a count of the lines not known (#1787), and of its
+/// subagents, one with a session file of its own, the ids and how they ended (#1785), get into the data folder, the log and
+/// the page. A start finds the error there once Codex's file is gone, and tells no count again.
+#[test]
+fn of_codexs_session_files_only_the_error_and_the_subagents_ends_are_kept() {
+    isolated_home::set();
+    let logged = everything_logged();
+    let sessions = std::env::home_dir().unwrap().join(".codex/sessions/2026");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let rollout = sessions.join("rollout-made-up.jsonl");
+    let workers = sessions.join("rollout-worker.jsonl");
+    let now = studio_workbench::clock::now_ms();
+    let secret = format!("sk-ant-{}", "a1B2".repeat(10));
+    let error = format!("the request was refused\nfor key {secret}");
+    let [records, theirs] = marked_files(now, &error);
     std::fs::write(&rollout, records.join("\n") + "\n").unwrap();
+    std::fs::write(&workers, theirs.join("\n") + "\n").unwrap();
 
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("events");
     std::fs::create_dir(&log).unwrap();
-    let prompt = serde_json::json!({ "session_id": "thr", "studio_agent": "codex", "hook_event_name": "UserPromptSubmit",
-        "prompt": "go", "turn_id": "t-1", "cwd": "/nowhere", "transcript_path": rollout, "studio_received_ms": now });
-    studio_server::append_to(&log, &[prompt]).unwrap();
+    studio_server::append_to(&log, &marked_hook_lines(now, &rollout, &workers)).unwrap();
     let said = Some("the request was refused for key [secret removed]");
     let page = |sink: &FakeSink| format!("{:?}", sink.events.lock().unwrap());
 
@@ -1752,6 +1827,7 @@ fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
     ] {
         if start.ends_with("gone") {
             std::fs::remove_file(&rollout).unwrap();
+            std::fs::remove_file(&workers).unwrap();
         }
         std::fs::remove_file(studio_hook::state_file(&log)).ok();
         let (app, sink) = app(&log);
@@ -1763,6 +1839,16 @@ fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
         let session = core.session("thr").unwrap();
         assert_eq!(session.turns[0].error.as_deref(), said, "{start}");
         assert_eq!(session.state, studio_core::State::YourTurn, "{start}");
+        let mut agents: Vec<_> = (session.agents.iter())
+            .map(|a| (a.name.as_str(), a.status.to_string()))
+            .collect();
+        agents.sort();
+        let ended = [("fix_tests", "failed"), ("think", "completed")];
+        assert_eq!(
+            agents,
+            ended.map(|(name, how)| (name, how.to_owned())),
+            "{start}"
+        );
         drop(core);
         shown += &page(&sink);
         wait_for("the state is saved", || {
@@ -1784,7 +1870,13 @@ fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
     assert_eq!(kept("codex-versions.txt"), ["0.181.0"]);
     assert_eq!(kept("codex-unknown-lines.txt"), ["0.181.0 3"]);
     let kept = [logged, shown, text_in(dir.path())].concat();
-    assert_eq!(kept.matches("StudioTurnEnded").count(), 1, "logged once");
+    for (line, times) in [
+        ("StudioTurnEnded", 1),
+        ("StudioSubagentStarted", 2),
+        ("StudioSubagentEnded", 2),
+    ] {
+        assert_eq!(kept.matches(line).count(), times, "{line}: logged once");
+    }
     for (what, text) in [("a marker", MARKER), ("the secret", &secret)] {
         let at = kept.find(text).map(|at| &kept[at.saturating_sub(200)..at]);
         assert_eq!(at, None, "{what} was kept, after this");

@@ -35,8 +35,8 @@ const BLOCKING_QUESTION_TOOL: &str = "request_user_input";
 const SPAWN_TOOL: &str = "collaborationspawn_agent";
 
 /// What Codex reports. Its `PermissionRequest` waits on Daniel, and every turn's event names the
-/// permission mode and the model. Of its session file (a rollout) only the ends of its turns, Codex's version and a count of
-/// unknown lines are read (`codex_session.rs`, #1783), so its transcript is `Unread`; its context size comes on a `Stop` line, which the hook adds from the
+/// permission mode and the model. Of its session file (a rollout) only the ends of its turns, which subagents started and how they
+/// ended, Codex's version and a count of unknown lines are read (`codex_session.rs`, #1783, #1785), so its transcript is `Unread`; its context size comes on a `Stop` line, which the hook adds from the
 /// rollout (#856). No call durations and no background task ids. The hook maps
 /// its turns, so they have trees (#426; spec #320, "Turn trees and pruning per harness").
 pub const CAPABILITIES: Capabilities = Capabilities {
