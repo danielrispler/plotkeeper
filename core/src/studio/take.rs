@@ -12,7 +12,7 @@ use crate::{
     codex_session::SessionFile,
     copilot,
     event::{Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat},
-    ledger::file_of,
+    ledger::file_in,
     output::{Call, is_bare_command},
     session::{Block, Cause, STALE_AFTER_MS, card_id, claimed},
     shell_reads, transcript, wants_summary,
@@ -524,18 +524,19 @@ impl Take<'_> {
         let (session, event) = (&mut *self.session, self.event);
         if let Some(agent) = &event.agent_id
             && event.tool_succeeds()
-            && let Some(path) = event.tool().and_then(|t| t.path.as_deref())
+            && let Some(tool) = event.tool()
         {
             let (owner, root) = session
                 .subagent(agent)
                 .map_or_default(|a| (a.owner.clone(), a.root.clone()));
+            if owner == *agent || root.is_empty() {
+                return;
+            }
             // Only a path inside the owner's worktree (danielrispler/Falinks#434, decision 15).
-            let inside = self.roots.inside(&root, path);
-            if owner != *agent
-                && let Some(inside) = inside.filter(|_| !root.is_empty())
-            {
+            let inside = (tool.paths.iter()).filter_map(|path| self.roots.inside(&root, path));
+            for path in inside {
                 let by = &mut session.record_mut(&owner).since.by;
-                by.entry(agent.clone()).or_default().insert(inside.into());
+                by.entry(agent.clone()).or_default().insert(path.into());
             }
         }
     }
@@ -1371,7 +1372,7 @@ impl Take<'_> {
         }
         if self.own && self.past.is_none() {
             session.returned = None;
-            let step = Step::new(&tool.name, &tool.input, &event.cwd);
+            let step = Step::new(tool, &event.cwd);
             session.agent.step(step, event.call_id(), at);
             session
                 .work
@@ -1547,7 +1548,7 @@ impl Take<'_> {
     /// A call of turn `turn` that succeeded puts its agent on the file it changed or read (spec #1556, "What the server
     /// says"); a command reads the last file it names to a program that prints one, and one that `failed` still did when that
     /// read surely ran (#1670). A file outside the session's
-    /// repository moves nobody on the page, so it touches nothing.
+    /// repository moves nobody on the page, so it touches nothing. Of a patch's files its agent is on the first inside.
     fn touch(&mut self, tool: &Tool, turn: Option<usize>, failed: bool) {
         let (session, event) = (&mut *self.session, self.event);
         let inside = |path: &str| session.places(path, &event.cwd, self.roots);
@@ -1560,12 +1561,12 @@ impl Take<'_> {
                 inside,
             )
         };
-        let path = tool.path.clone().or_else(|| tool.read.clone());
-        let Some(path) = path.or_else(shell_read).map(|path| file_of(event, &path)) else {
-            return;
-        };
-        if inside(&path) {
-            let file = (path, tool.path.is_some());
+        let edited = (tool.paths.iter().map(|path| file_in(&event.cwd, path))).find(|p| inside(p));
+        let changes = !tool.paths.is_empty();
+        let read = || Some(file_in(&event.cwd, &tool.read.clone().or_else(shell_read)?));
+        let path = if changes { edited } else { read() };
+        if let Some(path) = path.filter(|path| inside(path)) {
+            let file = (path, changes);
             session.touch(event.agent_id.as_deref(), turn, file, self.at);
         }
     }

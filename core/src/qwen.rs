@@ -116,7 +116,11 @@ fn tool(raw: &Raw) -> Tool {
     let kind = kind(&name);
     let file = || input["file_path"].as_str().map(Into::into);
     Tool {
-        path: (kind == ToolKind::Edit).then(file).flatten(),
+        paths: (kind == ToolKind::Edit)
+            .then(file)
+            .flatten()
+            .into_iter()
+            .collect(),
         read: (name == "read_file").then(file).flatten(),
         command: (kind == ToolKind::Command)
             .then(|| input["command"].as_str().map(Into::into))

@@ -11,6 +11,7 @@
 
 use crate::event::{Capabilities, Event, Happened, Start, Tool, ToolKind, TranscriptFormat};
 use crate::ledger::Bytes;
+use crate::patch;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -105,18 +106,6 @@ pub(crate) fn parse(line: &str) -> Result<Event, serde_json::Error> {
     Ok(adapt(raw))
 }
 
-/// The first file a patch names (`*** Update File: …`, `*** Add File: …`, `*** Delete File: …`), in
-/// a Codex or Copilot CLI `apply_patch`.
-// shortcut: a patch that changes several files is taken as touching its first.
-// hook/src/lib.rs's `codex_shaped` keeps a copy, as the hook does not depend on core.
-pub(crate) fn patched_file(patch: &str) -> Option<String> {
-    patch.lines().find_map(|line| {
-        let line = line.trim_start().strip_prefix("*** ")?;
-        let (_, path) = line.split_once(" File: ")?;
-        Some(path.trim().into())
-    })
-}
-
 /// What a call of tool `name` is.
 pub(crate) fn kind(name: &str) -> ToolKind {
     match name {
@@ -135,9 +124,11 @@ fn tool(raw: &Raw) -> Tool {
     let command = input["command"].as_str();
     let kind = kind(&name);
     Tool {
-        path: (kind == ToolKind::Edit)
-            .then(|| command.and_then(patched_file))
-            .flatten(),
+        paths: if kind == ToolKind::Edit {
+            patch::paths_of(input)
+        } else {
+            Vec::new()
+        },
         // Codex has no read tool: it reads through the shell (`shell_reads`).
         read: None,
         command: (kind == ToolKind::Command)

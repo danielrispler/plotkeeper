@@ -159,27 +159,29 @@ fn a_prompt_loses_cline_s_tag() {
     }
 }
 
-/// `apply_patch` takes its patch as `input` or as its whole input; either names the file it edits.
+/// `apply_patch` takes its patch as `input` or as its whole input; either names the files it edits (#1784).
 #[test]
-fn an_apply_patch_edits_the_first_file_its_patch_names() {
-    let patch = "*** Begin Patch\n*** Update File: /Users/me/work/hello/hello.txt\n@@\n-hi\n+bye\n*** End Patch";
+fn an_apply_patch_edits_each_file_its_patch_names() {
+    let patch = "*** Begin Patch\n*** Update File: /Users/me/work/hello/hello.txt\n@@\n-hi\n+bye\n*** Add File: b.txt\n+b\n*** End Patch";
     for input in [json!({ "input": patch }), json!(patch)] {
         let mut lines: Vec<String> = fixture()[..1].iter().map(ToString::to_string).collect();
         let call = json!({ "tool_name": "apply_patch", "tool_use_id": "toolu_patch", "tool_input": input });
         lines.push(changed(3, call.clone()));
         lines.push(changed(5, call));
         let studio = Studio::replayed(&lines);
-        let row = studio
-            .session(HELLO)
-            .unwrap()
-            .ledger
-            .row(None, "toolu_patch")
-            .unwrap();
+        let session = studio.session(HELLO).unwrap();
+        let row = session.ledger.row(None, "toolu_patch").unwrap();
+        let files: Vec<&str> = row.files().collect();
         assert_eq!(
-            row.file.as_deref(),
-            Some("/Users/me/work/hello/hello.txt"),
+            files,
+            [
+                "/Users/me/work/hello/hello.txt",
+                "/Users/me/work/hello/b.txt"
+            ],
             "{input}"
         );
+        let step = session.agent.last_step.as_ref().unwrap();
+        assert_eq!(step.detail.as_deref(), Some("hello.txt and 1 more"));
     }
 }
 

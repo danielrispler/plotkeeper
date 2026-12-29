@@ -219,6 +219,11 @@ fn a_named_things_facts_list_its_reads_searches_and_mentions_and_an_unknown_name
     assert_eq!(labels(&said), ["Named in Daniel's prompt"]);
     let changed = named("parse.rs");
     assert_eq!(labels(&changed), ["Changed it"]);
+    let (_dir, patched) = crate::common::day_files(&[(DAY, &codex_patch())]);
+    let changed = patched.ask_named(SESSION, 0, "src/b.ts").unwrap();
+    let changed = changed.read(&log, |_| true);
+    let step = "Changed it:\napply_patch /w/repo/a.ts, /w/repo/src/b.ts";
+    assert_eq!(changed.text(), step);
     let never = named("lexer.rs");
     assert!(never.sections.is_empty());
     assert!(studio.ask_named(SESSION, 9, "x").is_none());
@@ -291,6 +296,17 @@ fn claude_edit(tool: &str, input: Value) -> Vec<String> {
     lines
 }
 
+/// A Codex session whose one turn patches `a.ts` and `src/b.ts` in `/w/repo` (#1784).
+fn codex_patch() -> Vec<String> {
+    let codex = |line: String| {
+        let line: Value = serde_json::from_str(&line).unwrap();
+        common::with(line, json!({ "studio_agent": "codex", "turn_id": "t-1" }))
+    };
+    let patch = "*** Update File: a.ts\n@@\n-a\n+b\n*** Update File: src/b.ts\n@@\n-a\n+b\n";
+    let lines = claude_edit("apply_patch", json!({ "command": patch }));
+    lines.into_iter().map(codex).collect()
+}
+
 /// What edits a file is the kind of call each agent's adapter records, not a list of tool names
 /// (#723): every agent's edit is a step that edited the file.
 #[test]
@@ -333,6 +349,13 @@ fn a_files_facts_list_every_agents_edit_as_a_step_that_edited_it() {
             SESSION,
             (CWD, "src/parse.ipynb"),
             "NotebookEdit by the session's agent",
+        ),
+        (
+            "the second file of a codex apply_patch",
+            codex_patch(),
+            SESSION,
+            (CWD, "src/b.ts"),
+            "apply_patch by the session's agent",
         ),
     ];
     for (case, lines, session, (root, path), step) in cases {

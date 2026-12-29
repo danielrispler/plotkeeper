@@ -119,6 +119,11 @@ fn a_session_s_calls_are_sent_with_their_kind_turn_agent_time_and_outcome() {
         json!({ "file_path": "/repo/core/src/lib.rs", "old_string": "a", "new_string": "b" });
     let read = json!({ "file_path": "/repo/ui/map.ts" });
     let check = json!({ "command": "npm run check" });
+    let patch =
+        "*** Update File: ui/map.ts\n@@\n-a\n+b\n*** Update File: core/src/lib.rs\n@@\n-a\n+b\n";
+    let fields = json!({ "studio_agent": "codex", "tool_name": "apply_patch", "tool_use_id": "p1",
+        "tool_input": { "command": patch } });
+    let patched = line("s1", "PreToolUse", 2_000, fields);
     let cases: Vec<(&str, Vec<String>, &str, Value)> = vec![
         (
             "an edit: its fields and kind",
@@ -176,6 +181,15 @@ fn a_session_s_calls_are_sent_with_their_kind_turn_agent_time_and_outcome() {
             "s1",
             json!([{ "call": "b2", "tool": "Bash", "kind": "Command", "file": null, "command": "npm run check",
                 "turn": 0, "agent": null, "at": 4_000, "duration_ms": null, "failed": false }]),
+        ),
+        (
+            "a Codex patch of two files: its call once for each (#1784)",
+            session("s1", vec![patched]),
+            "s1",
+            json!([{ "call": "p1", "tool": "apply_patch", "kind": "Edit", "file": "/repo/ui/map.ts", "command": null,
+                "turn": 0, "agent": null, "at": 2_000, "duration_ms": null, "failed": false },
+                { "call": "p1", "tool": "apply_patch", "kind": "Edit", "file": "/repo/core/src/lib.rs", "command": null,
+                "turn": 0, "agent": null, "at": 2_000, "duration_ms": null, "failed": false }]),
         ),
         (
             "a session with no calls",

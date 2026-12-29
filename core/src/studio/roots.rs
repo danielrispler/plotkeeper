@@ -102,18 +102,18 @@ impl Studio {
         roots
     }
 
-    /// The worktree roots that the call of `event` names: its folder's, an `Edit` or `Write` path's,
-    /// and those the hook found a command touched (danielrispler/plotkeeper#203).
+    /// The worktree roots that the call of `event` names: its folder's, those of the
+    /// files it edits, and those the hook found a command touched (danielrispler/plotkeeper#203).
     pub(super) fn named_roots(&self, event: &Event) -> Vec<String> {
-        let path = event.tool().and_then(|t| t.path.as_deref());
-        let path = path.filter(|p| paths::absolute(p));
-        let folder = path.and_then(|p| std::path::Path::new(p).parent()?.to_str());
+        let paths = event.tool().into_iter().flat_map(|t| &t.paths);
+        let paths = paths.filter(|p| paths::absolute(p));
+        let folders = paths.filter_map(|p| std::path::Path::new(p).parent()?.to_str());
         // With no lookup, a path under the event's folder is in its worktree.
         let below = |f: &&str| paths::inside(f, &event.cwd).is_some();
-        let folder = folder.filter(|f| self.roots.find.is_some() || !below(f));
+        let folders = folders.filter(|f| self.roots.find.is_some() || !below(f));
         let mut roots: Vec<String> = Vec::new();
         let listed = event.studio_touched_roots.iter().flatten();
-        let folders = [Some(event.cwd.as_str()), folder].into_iter().flatten();
+        let folders = std::iter::once(event.cwd.as_str()).chain(folders);
         // The hook's list holds roots already, so they need no lookup.
         let found = folders.map(|f| self.roots.of(f));
         for root in found.chain(listed.cloned()) {

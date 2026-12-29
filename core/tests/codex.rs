@@ -74,6 +74,115 @@ fn a_codex_turn_that_patches_a_file_lists_it_and_its_summarys_facts_carry_it() {
     assert_eq!(carried, Some(vec!["calc.py".to_owned()]));
 }
 
+/// #1784: a row is what a patch does, its folder, its lines, the files its call is on and what its step says.
+#[test]
+fn a_patch_is_on_every_file_it_names_and_its_step_names_them() {
+    let four = "*** Begin Patch\n*** Update File: app.ts\n@@\n-a\n+b\n*** Add File: src/new.ts\n+x\n\
+        *** Update File: old.ts\n*** Move to: lib/moved.ts\n@@\n-a\n+b\n*** Delete File: gone.ts\n*** End Patch";
+    let rows: [(&str, &str, &str, &[&str], &str); 10] = [
+        (
+            "changes a file",
+            "/w/repo",
+            "*** Begin Patch\n*** Update File: app.ts\n@@\n-a\n+b\n*** End Patch",
+            &["/w/repo/app.ts"],
+            "app.ts",
+        ),
+        (
+            "changes, adds, moves and deletes files",
+            "/w/repo",
+            four,
+            &[
+                "/w/repo/app.ts",
+                "/w/repo/src/new.ts",
+                "/w/repo/old.ts",
+                "/w/repo/lib/moved.ts",
+                "/w/repo/gone.ts",
+            ],
+            "app.ts and 3 more",
+        ),
+        (
+            "moves a file",
+            "/w/repo",
+            "*** Update File: a.ts\n*** Move to: src/b.ts",
+            &["/w/repo/a.ts", "/w/repo/src/b.ts"],
+            "src/b.ts",
+        ),
+        (
+            "names files by their whole path, one outside the folder",
+            "/w/repo",
+            "*** Add File: /w/repo/src/a.ts\n+x\n*** Add File: /w/other/b.ts\n+x",
+            &["/w/repo/src/a.ts", "/w/other/b.ts"],
+            "src/a.ts and 1 more",
+        ),
+        (
+            "is outside the folder",
+            "/w/repo",
+            "*** Add File: /w/other/b.ts\n+x",
+            &["/w/other/b.ts"],
+            "/w/other/b.ts",
+        ),
+        (
+            "is from Windows",
+            r"C:\w\repo",
+            "*** Update File: src\\app.ts\r\n@@\r\n-a\r\n+b\r\n*** Delete File: c:\\w\\repo\\b.ts\r\n",
+            &["C:/w/repo/src/app.ts", "C:/w/repo/b.ts"],
+            "src/app.ts and 1 more",
+        ),
+        (
+            "is on a secret-named file, whose text the hook left out (#1737)",
+            "/w/repo",
+            "*** Update File: .env.local\n*** Update File: app.ts",
+            &["/w/repo/.env.local", "/w/repo/app.ts"],
+            ".env.local and 1 more",
+        ),
+        (
+            "changes a file that holds a patch",
+            "/w/repo",
+            "*** Update File: a.md\n@@\n *** Update File: b.ts\n-*** Delete File: c.ts\n+*** Add File: d.ts\n",
+            &["/w/repo/a.md"],
+            "a.md",
+        ),
+        (
+            "changes one file twice",
+            "/w/repo",
+            "*** Update File: a.ts\n@@\n+x\n*** Add File: b.ts\n+x\n*** Update File: a.ts\n@@\n+y\n",
+            &["/w/repo/a.ts", "/w/repo/b.ts"],
+            "a.ts and 1 more",
+        ),
+        (
+            "names no file",
+            "/w/repo",
+            "*** Begin Patch\n*** End Patch",
+            &[],
+            "*** Begin Patch",
+        ),
+    ];
+    for (case, cwd, patch, files, step) in rows {
+        let call = |name: &str, at: u64| {
+            let mut base = common::base(FIRST, name, cwd, at);
+            base["studio_agent"] = "codex".into();
+            base["turn_id"] = "t-1".into();
+            let input = json!({ "command": patch });
+            let extra = json!({ "prompt": "Go.", "tool_name": "apply_patch", "tool_use_id": "p-1", "tool_input": input });
+            common::with(base, extra)
+        };
+        let lines = [
+            ("UserPromptSubmit", 1),
+            ("PreToolUse", 2),
+            ("PostToolUse", 3),
+        ];
+        let studio = Studio::replayed(lines.map(|(name, at)| call(name, at)));
+        let session = studio.session(FIRST).unwrap();
+        let row = session.ledger.row(None, "p-1").unwrap();
+        assert_eq!(row.files().collect::<Vec<_>>(), files, "{case}");
+        for file in files {
+            assert_eq!(session.ledger.file(file).count(), 1, "{case}: {file}");
+        }
+        let said = session.agent.last_step.as_ref().unwrap();
+        assert_eq!(said.detail.as_deref(), Some(step), "{case}");
+    }
+}
+
 const QUESTION: &str = include_str!("fixtures/codex/question.jsonl");
 const ASKING: &str = "01a29c30-ee2b-7100-b5e5-67acc3bc703c";
 

@@ -180,7 +180,10 @@ fn tool(name: &str, input: &Value, cwd: &str) -> Tool {
     }
     Tool {
         read: path.clone().filter(|_| name == "read"),
-        path: path.filter(|_| kind == ToolKind::Edit),
+        paths: path
+            .filter(|_| kind == ToolKind::Edit)
+            .into_iter()
+            .collect(),
         command: (kind == ToolKind::Command)
             .then(|| input["command"].as_str().map(Into::into))
             .flatten(),

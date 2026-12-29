@@ -628,7 +628,7 @@ pub(crate) fn tool_of(name: &str, args: &Value) -> Tool {
         input: input.into(),
         kind,
         command,
-        path,
+        paths: path.into_iter().collect(),
         read,
     }
 }

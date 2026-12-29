@@ -506,7 +506,7 @@ fn is_worked_on(app: &App, main: &str) -> bool {
         .filter(|session| {
             let turn = session.turns.len().saturating_sub(1);
             let mut calls = session.ledger.turn(turn);
-            calls.any(|call| names(&call.file) || names(&call.command))
+            calls.any(|call| call.files().any(|file| file.contains(FOLDER)) || names(&call.command))
         })
         .map(|session| session.cwd.clone())
         .collect();

@@ -176,9 +176,9 @@ fn tool(raw: &Raw) -> Tool {
         .as_str()
         .or(input["notebook_path"].as_str());
     Tool {
-        path: (kind == ToolKind::Edit)
-            .then(|| path.map(Into::into))
-            .flatten(),
+        paths: (path.filter(|_| kind == ToolKind::Edit).map(Into::into))
+            .into_iter()
+            .collect(),
         read: (name == "Read").then(|| path.map(Into::into)).flatten(),
         command: (kind == ToolKind::Command)
             .then(|| input["command"].as_str().map(Into::into))

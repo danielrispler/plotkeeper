@@ -57,7 +57,7 @@ export type ToolKind =
 /**
  * One call of a session's step ledger (`session_calls`, spec #1085). `at` is Unix milliseconds: its start, else its
  * result's. `turn` is a subagent's spawning turn for its calls; `agent` is null for the session's own agent. The page
- * tells an edit from a read by `kind`, never by `tool`.
+ * tells an edit from a read by `kind`, never by `tool`. A call on several files, as a patch, comes once for each.
  */
 export type SessionCall = {
   call: string;

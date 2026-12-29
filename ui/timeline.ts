@@ -17,7 +17,7 @@ import { markMoment } from "./map-agents.js";
 import { recheckSeen } from "./seen.js";
 import { cameBack } from "./session-panel-model.js";
 import type { PanelInput } from "./session-panel.js";
-import { AGAIN_MS, callsOf, cleanReply, commandLabel, entryTurn, ledgerAsk, pushed, relPath, stepMarks, stepsCount, stepsOf, stripOf, turnMarks, turnTitle, type LedgerRead, type Mark, type Push, type TurnStep } from "./timeline-model.js";
+import { AGAIN_MS, callCount, callsOf, cleanReply, commandLabel, entryTurn, ledgerAsk, pushed, relPath, stepMarks, stepsCount, stepsOf, stripOf, turnMarks, turnTitle, type LedgerRead, type Mark, type Push, type TurnStep } from "./timeline-model.js";
 import type { CheckOutput, Session, SessionCall } from "./types.js";
 import { endedOn, plural, shownState, withoutAgentSays, removedNodes } from "./words.js";
 
@@ -456,7 +456,7 @@ function didSection(given: PanelInput, index: number, calls: SessionCall[], step
   box.setAttribute("aria-labelledby", "tl-did-head");
   const head = text("h4", "What it did ", "tl-did-head");
   head.id = "tl-did-head";
-  head.append(text("span", stepsCount(steps.length, calls.length), "tl-did-count"));
+  head.append(text("span", stepsCount(steps.length, callCount(calls)), "tl-did-count"));
   const list = text("ol", "", "tl-steps");
   list.append(...steps.map((step, k) => stepItem(given, index, step, k)));
   box.append(head, list);

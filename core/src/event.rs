@@ -218,8 +218,8 @@ pub(crate) struct Tool {
     pub kind: ToolKind,
     /// The command it runs, when its input has one.
     pub command: Option<String>,
-    /// The file it edits, when it edits one.
-    pub path: Option<String>,
+    /// The files it edits: more than one for a patch (#1784).
+    pub paths: Vec<String>,
     /// The file it reads, when it is its agent's own read tool; a command's is `shell_reads`'.
     pub read: Option<String>,
 }
