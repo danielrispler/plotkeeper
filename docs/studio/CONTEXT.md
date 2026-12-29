@@ -357,7 +357,7 @@ The state of an agent session left at your turn with no events for 2 hours or mo
 The state of an agent session from its own end event until it starts again under its id. The control room never guesses that a session is gone, except one that has no pid to watch: after 24 hours with no events it ends with the reason `stale`, and its next event brings it back.
 
 **Agent session**:
-One worker runtime session running one agent on a task, such as a Claude Code session in a terminal. The unit the control room watches. Claude Code and agy sessions are followed fully, from their hooks and transcripts; Codex, Qwen Code, Cursor, Copilot, OpenCode and Cline sessions from their hooks (OpenCode's and Cline's, their plugins), with Copilot's transcript read only for a turn's reply (sessions, turns, prompts and calls; every agent's turns have trees); each as far as its **agent adapter**'s **capabilities** reach.
+One worker runtime session running one agent on a task, such as a Claude Code session in a terminal. The unit the control room watches. Claude Code and agy sessions are followed fully, from their hooks and transcripts; Codex, Qwen Code, Cursor, Copilot, OpenCode and Cline sessions from their hooks (OpenCode's and Cline's, their plugins), with Copilot's transcript read only for a turn's reply and Codex's only for how a turn ended (sessions, turns, prompts and calls; every agent's turns have trees); each as far as its **agent adapter**'s **capabilities** reach.
 _Avoid_: Run (alone)
 
 **Agent adapter**:

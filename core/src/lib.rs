@@ -1,8 +1,8 @@
 //! The studio core (danielrispler/Falinks#328, module 3): plain Rust with no I/O but the transcript reader
-//! (`transcript.rs`), which reads the sessions' transcripts. It takes hook events one at a time, in
-//! event log order, and keeps the state the app shows. App start replays the whole log through
-//! `replay`; live events go through `apply`, which updates state the same way and also returns what
-//! the shell must do.
+//! (`transcript.rs`), which reads the sessions' transcripts, and the reader of Codex's session files (`codex_session.rs`).
+//! It takes hook events one at a time, in event log order, and keeps the state the app shows. App start replays the whole
+//! log through `replay`; live events go through `apply`, which updates state the same way and also returns what the shell
+//! must do.
 
 mod agy;
 mod ask;
