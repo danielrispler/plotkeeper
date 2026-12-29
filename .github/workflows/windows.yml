@@ -63,10 +63,10 @@ jobs:
         run: |
           $names = "opencode|plotkeeper-hook|git|taskkill"
           Get-WinEvent -FilterHashtable @{LogName="Security"; Id=4688,4689} -Oldest | ForEach-Object {
-            $x = @{}; ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $x[$_.Name] = $_.'#text' }
+            $x = @{}; ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $x[$_.GetAttribute("Name")] = $_.InnerText }
             $ms = [DateTimeOffset]::new($_.TimeCreated).ToUnixTimeMilliseconds()
-            if ($_.Id -eq 4688) { $n = Split-Path $x.NewProcessName -Leaf; if ($n -match $names) { "$ms start $n pid=$([Convert]::ToInt64($x.NewProcessId,16)) parent=$([Convert]::ToInt64($x.ProcessId,16)) $($x.CommandLine)" } }
-            else { $n = Split-Path $x.ProcessName -Leaf; if ($n -match $names) { "$ms exit $n pid=$([Convert]::ToInt64($x.ProcessId,16)) status=$($x.Status)" } }
+            if ($_.Id -eq 4688) { $n = "$($x.NewProcessName)".Split("\")[-1]; if ("$n" -match $names) { "$ms start $n pid=$([Convert]::ToInt64($x.NewProcessId,16)) parent=$([Convert]::ToInt64($x.ProcessId,16)) $($x.CommandLine)" } }
+            else { $n = "$($x.ProcessName)".Split("\")[-1]; if ("$n" -match $names) { "$ms exit $n pid=$([Convert]::ToInt64($x.ProcessId,16)) status=$($x.Status)" } }
           } | Set-Content C:\pk-trace\audit.log
           (Select-String -Path C:\pk-trace\audit.log -Pattern "start taskkill" | Select-Object -First 5).Line
       - uses: actions/upload-artifact@v7

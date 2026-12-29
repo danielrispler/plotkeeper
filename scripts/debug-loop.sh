@@ -19,5 +19,3 @@ rounds() {
 }
 rm "$T/trace.log"
 rounds base 8 360
-export PLOTKEEPER_DEBUG_DETACH=1
-rounds detach 16 800
