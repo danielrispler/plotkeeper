@@ -530,6 +530,25 @@ fn a_worker_given_more_to_do_runs_again_until_that_turn_ends() {
     assert_eq!(trial.session().agents[0].ends, [T0 + 5_000, T0 + 31_000]);
 }
 
+/// A hook starts after what it tells of, so a line of a subagent's turn can be later than that turn's end in its file: the turn
+/// is over all the same, whether the line lands before the end is found or after.
+#[test]
+fn a_line_later_than_the_end_of_its_own_turn_keeps_no_worker_running() {
+    for (first, last) in [(6, None), (2, Some(6))] {
+        let mut trial = Trial::prompted();
+        trial.spawns(1, "t-1", "c-a", "fix_tests");
+        trial.worker("a", "PreToolUse", first, ran("a-1"));
+        append(&trial.file_of("a"), &done(5, "t-a"));
+        trial.pass(7);
+        if let Some(last) = last {
+            trial.worker("a", "PreToolUse", last, ran("a-2"));
+            trial.pass(8);
+        }
+        let status = trial.workers()[0].1.clone();
+        assert_eq!(status, "completed", "first {first}, last {last:?}");
+    }
+}
+
 /// The end of a subagent's turn `t-a`, at 5 s, reaches the event log after lines of its next turn, `t-a2`: a row is the calls
 /// that landed before it, each by its second and its turn, how `t-a2` ended meanwhile, and what the subagent is then.
 #[test]

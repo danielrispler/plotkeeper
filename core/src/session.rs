@@ -723,7 +723,7 @@ pub struct Subagent {
     pub(crate) file_turn: Option<String>,
     /// When the first line of that turn came, which started this run of it.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
-    file_turn_at: u64,
+    pub(crate) file_turn_at: u64,
     /// How far that file was read, and what it said. Not saved: a start reads the file again.
     #[serde(skip)]
     pub(crate) session_file: crate::codex_session::SessionFile,
@@ -1488,7 +1488,11 @@ impl Session {
                 || kind == Some(&ToolKind::Command) && worktree_changed && event.ran();
             // Sent before its end and landed after, a line runs it no more.
             let over = left && own_thread;
-            let late = over || agent.ended_at.is_some_and(|end| at < end);
+            // So does one stamped after the end of its own turn, which its session file told (#1785).
+            let of_its_turn = event.happened.iter().any(|happened| {
+                matches!(happened, Happened::OwnThread { turn, .. } if turn.is_some() && *turn == agent.file_turn)
+            });
+            let late = over || agent.ended_at.is_some_and(|end| at < end || of_its_turn);
             for happened in &event.happened {
                 match happened {
                     // A step after its end means its parent continued it (`SendMessage`).

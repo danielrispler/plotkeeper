@@ -342,7 +342,8 @@ impl Session {
             file.ends.retain(|end| {
                 let own = agent.file_turn.as_ref() == Some(&end.turn);
                 if own {
-                    ends.push(ended(child, &end.how, end.at));
+                    // The hook can stamp the turn's first line after the turn's end.
+                    ends.push(ended(child, &end.how, end.at.max(agent.file_turn_at)));
                 }
                 !own && waits(end.at)
             });
