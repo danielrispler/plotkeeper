@@ -1382,8 +1382,7 @@ fn a_codex_turns_patch_keeps_its_file_from_another_sessions_edit() {
         codex("Stop", 9_000, json!({ "studio_turn_end": { ROOT: "e1" } })),
     ];
     let found = harness_files("thr_1", lines.clone());
-    let own = ("src/a.rs".to_string(), Some("codex".to_string()));
-    assert_eq!(found, [own.clone()]);
+    assert_eq!(found, [("src/a.rs".to_string(), Some("codex".to_string()))]);
 
     // Its subagent's patch is the turn's too, under a turn id of its own, and a file that both patch is one file (#1785).
     let by_worker = |id: &str| {
@@ -1397,7 +1396,7 @@ fn a_codex_turns_patch_keeps_its_file_from_another_sessions_edit() {
     let found = harness_files("thr_1", both);
     assert_eq!(found.len(), 1);
     let found = harness_files("thr_1", alone);
-    assert_eq!(found, [(own.0, Some("a-1".to_string()))]);
+    assert_eq!(found, [("src/a.rs".to_string(), Some("a-1".to_string()))]);
 }
 
 /// A Cursor `Delete` is the turn's own edit of the file it names, as its `Write` is.

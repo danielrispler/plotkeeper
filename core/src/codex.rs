@@ -213,11 +213,17 @@ pub(crate) fn command_output(line: &Value) -> Option<&str> {
     line["tool_response"].as_str()
 }
 
-/// The task of a spawn's call that started a subagent; `None` for one that was refused.
-fn spawned_task(raw: &Raw) -> Option<String> {
+/// The task that a finished call started a subagent on; `None` for another tool's, or for a spawn that was refused.
+fn spawned(raw: &Raw) -> Option<Happened> {
+    if raw.tool_name.as_deref() != Some(SPAWN_TOOL) {
+        return None;
+    }
     let response: Value = serde_json::from_str(raw.tool_response.as_str()?).ok()?;
     response["task_name"].as_str()?;
-    raw.tool_input["task_name"].as_str().map(Into::into)
+    Some(Happened::TaskSpawned {
+        call: raw.tool_use_id.clone(),
+        task: raw.tool_input["task_name"].as_str()?.into(),
+    })
 }
 
 /// Leaves in `happened` what a subagent's line can say: not its session's turns, model or context.
@@ -238,6 +244,33 @@ fn of_subagent(happened: &mut Vec<Happened>) {
     for h in happened {
         if matches!(h, Happened::TurnEnd) {
             *h = Happened::SubagentEnd;
+        }
+    }
+}
+
+/// Adds to `happened` the question that a call of either question tool asks, and its answers.
+fn ask(raw: &Raw, happened: &mut Vec<Happened>) {
+    // Either of the question's two events may land first, as the hooks are async.
+    if matches!(raw.hook_event_name.as_str(), "PreToolUse" | "PostToolUse")
+        && raw.tool_name.as_deref() == Some(QUESTION_TOOL)
+    {
+        let questions = &raw.tool_input["questions"];
+        happened.push(Happened::QuestionAsked(crate::WaitingOn::questions(
+            questions, "title",
+        )));
+    }
+    if raw.tool_name.as_deref() == Some(BLOCKING_QUESTION_TOOL) {
+        let questions = &raw.tool_input["questions"];
+        match raw.hook_event_name.as_str() {
+            "PreToolUse" => happened.push(Happened::CallNotice {
+                id: Some(raw.tool_use_id.clone()),
+                on: crate::WaitingOn::questions(questions, "question"),
+            }),
+            "PostToolUse" => happened.push(Happened::QuestionReplied {
+                call: raw.tool_use_id.clone(),
+                replies: returned(questions, &raw.tool_response),
+            }),
+            _ => {}
         }
     }
 }
@@ -291,12 +324,7 @@ fn adapt(raw: Raw) -> Event {
                     id: id.clone(),
                     failed: false,
                 });
-                let task =
-                    spawned_task(&raw).filter(|_| raw.tool_name.as_deref() == Some(SPAWN_TOOL));
-                happened.extend(task.map(|task| Happened::TaskSpawned {
-                    call: id.clone(),
-                    task,
-                }));
+                happened.extend(spawned(&raw));
             }
         }
         "PermissionRequest" => happened.push(Happened::PermissionAsked { tool: tool(&raw) }),
@@ -316,29 +344,7 @@ fn adapt(raw: Raw) -> Event {
         ]),
         _ => {}
     }
-    // Either of the question's two events may land first, as the hooks are async.
-    if matches!(raw.hook_event_name.as_str(), "PreToolUse" | "PostToolUse")
-        && raw.tool_name.as_deref() == Some(QUESTION_TOOL)
-    {
-        let questions = &raw.tool_input["questions"];
-        happened.push(Happened::QuestionAsked(crate::WaitingOn::questions(
-            questions, "title",
-        )));
-    }
-    if raw.tool_name.as_deref() == Some(BLOCKING_QUESTION_TOOL) {
-        let questions = &raw.tool_input["questions"];
-        match raw.hook_event_name.as_str() {
-            "PreToolUse" => happened.push(Happened::CallNotice {
-                id: Some(id.clone()),
-                on: crate::WaitingOn::questions(questions, "question"),
-            }),
-            "PostToolUse" => happened.push(Happened::QuestionReplied {
-                call: id.clone(),
-                replies: returned(questions, &raw.tool_response),
-            }),
-            _ => {}
-        }
-    }
+    ask(&raw, &mut happened);
     if let Some(model) = raw.model.clone() {
         happened.push(Happened::Model(model));
     }

@@ -746,13 +746,12 @@ impl Take<'_> {
                 (self.session).notice_on(id.as_deref(), on.clone(), agent, self.at);
             }
             Happened::ElicitationAsked => {
-                let agent = event.agent_id.clone();
                 (self.session).block(
                     Cause::Elicitation,
                     WaitingOn::Other,
                     String::new(),
                     Value::Null,
-                    agent,
+                    event.agent_id.clone(),
                     self.at,
                 );
             }
