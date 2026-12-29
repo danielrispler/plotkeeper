@@ -344,6 +344,16 @@ struct SetupChanges {
     left_out: Vec<String>,
 }
 
+/// `file` as `HEAD` holds it, whole: `map::git` trims what git prints, which would drop a trailing blank line or spaces.
+pub(crate) fn committed(root: &Path, file: &str) -> Option<Vec<u8>> {
+    run_until(
+        &mut run::git_args(root, &["show", &format!("HEAD:{file}")]),
+        crate::map::GIT_READ_LIMIT,
+    )
+    .ok()
+    .map(|out| out.stdout)
+}
+
 fn setup_changes(root: &Path) -> Result<SetupChanges, String> {
     let setup = setup_files(root);
     let mut found = SetupChanges {
@@ -352,14 +362,8 @@ fn setup_changes(root: &Path) -> Result<SetupChanges, String> {
     };
     for file in changed(root, &setup)? {
         let now = read(root, &file)?.unwrap_or_default();
-        // As committed, whole: `map::git` trims what git prints, which would drop a trailing blank line or spaces. Line ends are read
-        // alike on both sides, as git with `core.autocrlf` writes CRLF over an LF blob.
-        let before = run_until(
-            &mut run::git_args(root, &["show", &format!("HEAD:{file}")]),
-            crate::map::GIT_READ_LIMIT,
-        )
-        .ok()
-        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+        // Line ends are read alike on both sides, as git with `core.autocrlf` writes CRLF over an LF blob.
+        let before = committed(root, &file).map(|text| String::from_utf8_lossy(&text).into_owned());
         let (ours, what) = if file == CI_FILE {
             (
                 before.is_none() && now == CI_WORKFLOW,
@@ -386,7 +390,7 @@ fn setup_changes(root: &Path) -> Result<SetupChanges, String> {
 }
 
 /// `text` with each CRLF line end read as LF.
-fn lf(text: &str) -> String {
+pub(crate) fn lf(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 

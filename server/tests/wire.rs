@@ -519,6 +519,12 @@ fn edited() -> Vec<Sample> {
                         pr,
                         written: pr.is_none(),
                         committed: false,
+                        kept: pr
+                            .map(|_| {
+                                "/data/first-map/_w_app.replaced-90ab12cd34ef5678-1.json".into()
+                            })
+                            .into_iter()
+                            .collect(),
                     }),
                     committed: Some("{ \"parts\": [] }".into()),
                     // The free check's new files (#1102): a folder made a new part, and the root's own files left off.

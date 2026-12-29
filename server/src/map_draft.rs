@@ -2405,6 +2405,8 @@ impl MapDrafts {
                     && !name.ends_with(".edits.json")
                     && !name.ends_with(".scan.json")
                     && !name.ends_with(".backup.json")
+                    // Its bytes are whatever was at the project's root.
+                    && !name.contains(".replaced-")
             });
         for file in files {
             let Some(main) = fs::read(&file)

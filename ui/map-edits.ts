@@ -134,13 +134,18 @@ export function partEditActions(state: OnScreen, part: Named, parts: Named[], do
   return row;
 }
 
-// The bar's notes: each edit dropped when the default branch's map moved, and why the last press did not go through.
+// The bar's notes: where each older map that Write to checkout replaced is kept, each edit dropped when the default branch's map moved, and
+// why the last press did not go through.
 function notesOf(edits: PendingEdits, why: string | null): HTMLElement[] {
-  const notes = edits.notes.map((note, i) => {
-    const dropped = text("p", `An edit was dropped: ${note}`, "map-scan-sub");
-    dropped.dataset.key = `edits note ${i}`;
-    return dropped;
-  });
+  const noted = (words: string, key: string) => {
+    const line = text("p", words, "map-scan-sub");
+    line.dataset.key = key;
+    return line;
+  };
+  const notes = [
+    ...(edits.kept ?? []).map((path, i) => noted(`The system-map.json that was in your checkout is kept at ${path}`, `edits kept ${i}`)),
+    ...edits.notes.map((note, i) => noted(`An edit was dropped: ${note}`, `edits note ${i}`)),
+  ];
   if (!why) return notes;
   const refused = text("p", `That did not go through: ${why}`, "map-scan-why");
   refused.dataset.key = "edits why";
