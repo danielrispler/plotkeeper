@@ -526,4 +526,7 @@ export const fixtures = {
   mapShareNarrow: mapShare,
   mapShareRoot: () => mapShare("root"),
   mapShareShared: () => mapShare("shared"),
+  // Which agent files it names (#1789): Codex alone, and Claude Code with Codex.
+  mapShareCodex: () => mapShare("personal", ["AGENTS.md"]),
+  mapShareTwoAgents: () => mapShare("personal", ["CLAUDE.md", "AGENTS.md"]),
 } satisfies Record<string, () => Fixture>;

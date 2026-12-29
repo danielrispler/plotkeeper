@@ -146,7 +146,7 @@ export const briefWritersOf = ({ found = ["claude", "codex"], writer = "claude" 
 const setup = {
   map: "system-map.json",
   pr_muted: null,
-  agent: { file: "CLAUDE.md", present: false, preview: "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n" },
+  agents: [{ file: "CLAUDE.md", present: false, preview: "When you change files, update `system-map.json` and run `plotkeeper map check`, or `npx -y --fetch-retries=0 plotkeeper map check` if plotkeeper is not installed, until it passes. Never remove or loosen a law, or add a link, only to make it pass: say so in the PR instead.\n" }],
   ci: {
     file: ".github/workflows/map-check.yml",
     present: false,

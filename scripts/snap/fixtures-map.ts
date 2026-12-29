@@ -3238,12 +3238,14 @@ export const mapRestore = (aside = false): Fixture =>
 /**
  * Share with the team (spec #1713, #1751) in its three forms: a Personal map, a map found at the root and a Shared one. The keyboard alone
  * opens it from ⋯, ticks and presses, and gets the focus back on ⋯; a redraw of the map under the open dialog changes neither its ticks
- * nor its focus.
+ * nor its focus. Its one agent box names each file of `agents`, the ones the connected agents read (#1789).
  */
-export const mapShare = (form: "personal" | "root" | "shared" = "personal"): Fixture => {
+export const mapShare = (form: "personal" | "root" | "shared" = "personal", agents = ["CLAUDE.md"]): Fixture => {
   const state = { personal: savedCheckout, root: mapState({ from: "checkout" }), shared: mapState() }[form];
   const hasMap = "This repository has a map already";
-  const setup = { ...base.map_setup, pr_muted: form === "root" ? hasMap : null };
+  const files = agents.flatMap((file) => base.map_setup.agents.map((agent) => ({ ...agent, file })));
+  const setup = { ...base.map_setup, agents: files, pr_muted: form === "root" ? hasMap : null };
+  const shown = [...(form === "shared" ? [] : [setup.map]), ...agents, setup.ci.file];
   const command = form === "shared" ? "map_setup_agents" : "map_share";
   return { ...mapBaseOf(`
     {
@@ -3268,7 +3270,9 @@ export const mapShare = (form: "personal" | "root" | "shared" = "personal"): Fix
     const boxes = [...dialog.querySelectorAll('input[type="checkbox"]')];
     if (boxes.length !== 2 || boxes.some((box) => box.checked)) return log("snap:fail the boxes are " + boxes.map((box) => box.checked));
     const paths = [...dialog.querySelectorAll(".share-path")].map((path) => path.textContent);
-    if (paths.length !== (form === "shared" ? 2 : 3)) log("snap:fail the files are " + paths);
+    if (paths.join() !== ${JSON.stringify(shown.join())}) log("snap:fail the files are " + paths);
+    if (boxes[0].labels[0].textContent !== ${JSON.stringify(agents.join(" and "))}) log("snap:fail the agent box says " + boxes[0].labels[0].textContent);
+    if (${!agents.includes("CLAUDE.md")} && dialog.textContent.includes("CLAUDE.md")) log("snap:fail CLAUDE.md shows with no agent that reads it");
     const pr = document.getElementById("share-pr");
     if (pr.checkVisibility() === (form === "shared")) log("snap:fail Open a draft PR shows wrongly");
     if (form === "root" && (pr.getAttribute("aria-disabled") !== "true" || !dialog.textContent.includes(${JSON.stringify(hasMap)}))) log("snap:fail Open a draft PR is not muted with its reason");
