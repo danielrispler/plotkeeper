@@ -3195,74 +3195,78 @@ impl Bench {
     }
 }
 
+/// Texts of an agent file: with no line, with one in its own words, and naming `@AGENTS.md` in code alone.
+const RULES: &str = "# Rules\n";
+const OWN_WORDS: &str = "# Rules\nRun `npx -y plotkeeper map check` before you hand off.\n";
+const CODE: &str = "Not `@AGENTS.md`.\n```\n@AGENTS.md\n```\n";
+/// The file chosen, its line not there.
+const CLAUDE: (&str, bool) = ("CLAUDE.md", false);
+const AGENTS: (&str, bool) = ("AGENTS.md", false);
+/// A case of the agent files: the agents connected, the texts of `CLAUDE.md` and `AGENTS.md`, and the files chosen, each with whether
+/// its line is there.
+type AgentFiles = (
+    &'static [&'static str],
+    (Option<&'static str>, Option<&'static str>),
+    &'static [(&'static str, bool)],
+);
+const AGENT_FILES: &[AgentFiles] = &[
+    (&[], (None, None), &[AGENTS]),
+    (&[], (Some(RULES), None), &[AGENTS]),
+    (&[], (None, Some(RULES)), &[AGENTS]),
+    (&[], (Some(RULES), Some(RULES)), &[AGENTS]),
+    (&["claude"], (None, None), &[CLAUDE]),
+    (&["claude"], (Some(RULES), None), &[CLAUDE]),
+    (&["claude"], (None, Some(RULES)), &[CLAUDE]),
+    (&["claude"], (Some(RULES), Some(RULES)), &[CLAUDE]),
+    (&["codex"], (None, None), &[AGENTS]),
+    (&["codex"], (Some(RULES), None), &[AGENTS]),
+    (&["codex"], (None, Some(RULES)), &[AGENTS]),
+    (&["codex"], (Some(RULES), Some(RULES)), &[AGENTS]),
+    (&["agy"], (Some(RULES), None), &[AGENTS]),
+    (&["cursor"], (Some(RULES), None), &[AGENTS]),
+    (&["codex", "agy"], (Some(RULES), None), &[AGENTS]),
+    (&["claude", "codex"], (None, None), &[CLAUDE, AGENTS]),
+    (&["claude", "codex"], (Some(RULES), None), &[CLAUDE, AGENTS]),
+    (&["claude", "codex"], (None, Some(RULES)), &[CLAUDE, AGENTS]),
+    (
+        &["claude", "agy"],
+        (Some(RULES), Some(RULES)),
+        &[CLAUDE, AGENTS],
+    ),
+    // A `CLAUDE.md` that imports `AGENTS.md` has its line there.
+    (&["claude"], (Some("@AGENTS.md\n"), None), &[AGENTS]),
+    (&["claude"], (Some("@AGENTS.md\n"), Some(RULES)), &[AGENTS]),
+    (
+        &["claude", "codex"],
+        (Some("# Rules\nSee @./AGENTS.md first.\n"), Some(RULES)),
+        &[AGENTS],
+    ),
+    (&["codex"], (Some("@AGENTS.md\n"), Some(RULES)), &[AGENTS]),
+    // Claude Code imports nothing named in code, nor another file.
+    (&["claude"], (Some(CODE), Some(RULES)), &[CLAUDE]),
+    (
+        &["claude"],
+        (Some("@docs/AGENTS.md\n"), Some(RULES)),
+        &[CLAUDE],
+    ),
+    // One that has the line stays as it is.
+    (&["codex"], (None, Some(OWN_WORDS)), &[("AGENTS.md", true)]),
+    (
+        &["claude", "codex"],
+        (Some(OWN_WORDS), None),
+        &[("CLAUDE.md", true), AGENTS],
+    ),
+    (
+        &["claude", "codex"],
+        (Some(OWN_WORDS), Some(OWN_WORDS)),
+        &[("CLAUDE.md", true), ("AGENTS.md", true)],
+    ),
+];
+
 #[test]
 fn setup_adds_the_line_once_to_each_file_the_connected_agents_read_as_only_installs_record_names_them()
  {
-    const RULES: &str = "# Rules\n";
-    const OWN_WORDS: &str = "# Rules\nRun `npx -y plotkeeper map check` before you hand off.\n";
-    const CLAUDE: (&str, bool) = ("CLAUDE.md", false);
-    const AGENTS: (&str, bool) = ("AGENTS.md", false);
-    const CODE: &str = "Not `@AGENTS.md`.\n```\n@AGENTS.md\n```\n";
-    /// The agents connected, the texts of `CLAUDE.md` and `AGENTS.md`, and the files chosen, each with whether its line is there.
-    type Case = (
-        &'static [&'static str],
-        (Option<&'static str>, Option<&'static str>),
-        &'static [(&'static str, bool)],
-    );
-    let cases: &[Case] = &[
-        (&[], (None, None), &[AGENTS]),
-        (&[], (Some(RULES), None), &[AGENTS]),
-        (&[], (None, Some(RULES)), &[AGENTS]),
-        (&[], (Some(RULES), Some(RULES)), &[AGENTS]),
-        (&["claude"], (None, None), &[CLAUDE]),
-        (&["claude"], (Some(RULES), None), &[CLAUDE]),
-        (&["claude"], (None, Some(RULES)), &[CLAUDE]),
-        (&["claude"], (Some(RULES), Some(RULES)), &[CLAUDE]),
-        (&["codex"], (None, None), &[AGENTS]),
-        (&["codex"], (Some(RULES), None), &[AGENTS]),
-        (&["codex"], (None, Some(RULES)), &[AGENTS]),
-        (&["codex"], (Some(RULES), Some(RULES)), &[AGENTS]),
-        (&["agy"], (Some(RULES), None), &[AGENTS]),
-        (&["cursor"], (Some(RULES), None), &[AGENTS]),
-        (&["codex", "agy"], (Some(RULES), None), &[AGENTS]),
-        (&["claude", "codex"], (None, None), &[CLAUDE, AGENTS]),
-        (&["claude", "codex"], (Some(RULES), None), &[CLAUDE, AGENTS]),
-        (&["claude", "codex"], (None, Some(RULES)), &[CLAUDE, AGENTS]),
-        (
-            &["claude", "agy"],
-            (Some(RULES), Some(RULES)),
-            &[CLAUDE, AGENTS],
-        ),
-        // A `CLAUDE.md` that imports `AGENTS.md` has its line there.
-        (&["claude"], (Some("@AGENTS.md\n"), None), &[AGENTS]),
-        (&["claude"], (Some("@AGENTS.md\n"), Some(RULES)), &[AGENTS]),
-        (
-            &["claude", "codex"],
-            (Some("# Rules\nSee @./AGENTS.md first.\n"), Some(RULES)),
-            &[AGENTS],
-        ),
-        (&["codex"], (Some("@AGENTS.md\n"), Some(RULES)), &[AGENTS]),
-        // Claude Code imports nothing named in code, nor another file.
-        (&["claude"], (Some(CODE), Some(RULES)), &[CLAUDE]),
-        (
-            &["claude"],
-            (Some("@docs/AGENTS.md\n"), Some(RULES)),
-            &[CLAUDE],
-        ),
-        // One that has the line stays as it is.
-        (&["codex"], (None, Some(OWN_WORDS)), &[("AGENTS.md", true)]),
-        (
-            &["claude", "codex"],
-            (Some(OWN_WORDS), None),
-            &[("CLAUDE.md", true), AGENTS],
-        ),
-        (
-            &["claude", "codex"],
-            (Some(OWN_WORDS), Some(OWN_WORDS)),
-            &[("CLAUDE.md", true), ("AGENTS.md", true)],
-        ),
-    ];
-    for (connected, (in_claude, in_agents), files) in cases {
+    for (connected, (in_claude, in_agents), files) in AGENT_FILES {
         let row = format!("{connected:?} with CLAUDE.md {in_claude:?} and AGENTS.md {in_agents:?}");
         let bench = bench();
         // Claude Code's own settings name plotkeeper's plugin: plotkeeper never reads them, so they change nothing.
@@ -3988,21 +3992,19 @@ fn unowned(main: &Path, committed: &str) -> Vec<String> {
     problems
 }
 
-#[test]
-fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_runs_the_repositorys_hooks()
- {
-    use studio_server::map_setup;
+/// A case of Commit map: its name, what is done after Save in my checkout, the files the commit holds and what it leaves out, or the start of
+/// why it is refused.
+type CommitCase = (
+    &'static str,
+    fn(&Path),
+    Result<(&'static str, Vec<&'static str>), &'static str>,
+);
+
+fn commit_cases() -> [CommitCase; 9] {
     let map_line = "CLAUDE.md has changes besides the map line, so Commit map leaves it out: commit it yourself";
     let workflow = ".github/workflows/map-check.yml differs from the workflow plotkeeper wrote, so Commit map leaves it out: commit it yourself";
     let all = ".github/workflows/map-check.yml\nCLAUDE.md\nsystem-map.json";
-    /// A case: its name, what is done after Save in my checkout, the files the commit holds and what it leaves out, or the start of
-    /// why it is refused.
-    type Case = (
-        &'static str,
-        fn(&Path),
-        Result<(&'static str, Vec<&'static str>), &'static str>,
-    );
-    let cases: [Case; 9] = [
+    [
         ("only plotkeeper's changes", |_| {}, Ok((all, vec![]))),
         (
             "AGENTS.md, made where Claude Code is not connected",
@@ -4083,8 +4085,14 @@ fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_r
             },
             Err("lint: 2 problems"),
         ),
-    ];
-    for (name, then, expected) in cases {
+    ]
+}
+
+#[test]
+fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_runs_the_repositorys_hooks()
+ {
+    use studio_server::map_setup;
+    for (name, then, expected) in commit_cases() {
         let (bench, _) = bench_with_origin();
         let project = bench.project();
         let main = PathBuf::from(bench.main());
