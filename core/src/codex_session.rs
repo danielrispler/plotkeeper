@@ -84,8 +84,21 @@ pub(crate) struct SessionFile {
     len: u64,
     version: Option<String>,
     unknown: u64,
+    /// Whether the version and the unknown lines went out (`Studio::session_files_said`).
+    told: (bool, bool),
     /// The ends not yet taken (`Session::take_ends`).
     ends: Vec<End>,
+}
+
+/// What a session's file says of the agent that writes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileSaid {
+    /// Its `Capabilities::agent`.
+    pub agent: &'static str,
+    /// `None` when the line that has it is older than plotkeeper's first event of the session.
+    pub version: Option<String>,
+    /// How many of its lines were of no known shape by now.
+    pub unknown_lines: u64,
 }
 
 /// A turn's end, as the file says it.
@@ -211,16 +224,6 @@ fn is_version(text: &str) -> bool {
 }
 
 impl Session {
-    /// Its agent's version, as its session file says it since plotkeeper knew the session; `None` while it does not.
-    pub fn file_version(&self) -> Option<&str> {
-        self.session_file.version.as_deref()
-    }
-
-    /// How many lines of its session file were of no known shape.
-    pub fn unknown_file_lines(&self) -> u64 {
-        self.session_file.unknown
-    }
-
     /// Whether its session file can still say something: a session that ended is read only while no one said how its last turn
     /// ended, for a day, as a `codex exec` that fails exits at once.
     fn follows_file(&self, now: u64) -> bool {
@@ -298,5 +301,23 @@ impl Studio {
             }
         }
         lines
+    }
+
+    /// What the files read say of their agents that they did not before: each once its version is known, and once it has lines
+    /// of no known shape. A start reads every file again, so it says the same again.
+    pub fn session_files_said(&mut self) -> Vec<FileSaid> {
+        let mut said = Vec::new();
+        for session in self.sessions.values_mut() {
+            let file = &mut session.session_file;
+            let now = (file.version.is_some(), file.unknown > 0);
+            if std::mem::replace(&mut file.told, now) != now {
+                said.push(FileSaid {
+                    agent: session.capabilities.agent,
+                    version: file.version.clone(),
+                    unknown_lines: file.unknown,
+                });
+            }
+        }
+        said
     }
 }

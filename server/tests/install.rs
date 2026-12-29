@@ -98,7 +98,7 @@ impl Machine {
         }
     }
 
-    /// Puts a fake `codex` on the PATH, which logs any call: install edits Codex's hook file itself, so it calls none.
+    /// Puts a fake `codex` on the PATH, which logs any call: install edits Codex's hook file itself, so it only asks for its version.
     fn with_codex(self) -> Machine {
         fake(&self.tools, "codex", &recording());
         self
@@ -309,7 +309,7 @@ impl Machine {
     fn calls(&self, tool: &str) -> Vec<String> {
         calls(&self.tools.join(exe(tool)))
             .into_iter()
-            // Some tests count plugin calls specifically; Windows also probes the version.
+            // Some tests count plugin calls specifically; install also asks for some agents' version.
             .filter(|call| call.args != ["--version"])
             .map(|call| call.args.join(" "))
             .collect()

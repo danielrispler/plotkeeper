@@ -291,6 +291,9 @@ pub struct Capabilities {
     pub durations: bool,
     /// Its transcript carries the agent's version.
     pub transcript_version: bool,
+    /// Its own `--version` is the one place that has its version. The page is not sent it.
+    #[serde(skip_serializing)]
+    pub program_version: bool,
     /// Its transcript names the model, which the header's model line shows; else the model is the one
     /// its hooks name on the session.
     pub transcript_model: bool,

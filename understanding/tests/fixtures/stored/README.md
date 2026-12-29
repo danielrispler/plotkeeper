@@ -204,3 +204,8 @@ an older build's, with no `map`.
 `map-shown-v1/` holds `shown.json`, what is kept about a project's two maps (`first-map/<project>.shown.json`, spec #1713), every field set:
 the one that shows, that it moved, the answers, a sharing under way, what the agent's copy is compared with, and the hidden map Start over left at the root.
 `server/tests/personal_map.rs` loads it.
+
+`versions-v1/` holds `claude-versions.txt` and `agy-versions.txt`, the versions of the two agents as every build up to 0.14.0 keeps them
+beside the event log: a line `<Unix ms> <version>` for each when first seen. `versions-v2/` holds the same two, in the same shape, with
+`codex-versions.txt` and `codex-unknown-lines.txt` (`<Unix ms> <version> <count>`, `-` for a version not known) as written once Codex's
+session file is counted (#1787); a build from before them never opens them. `understanding/tests/stored_fixtures.rs` loads both.

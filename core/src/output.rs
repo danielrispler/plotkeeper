@@ -56,12 +56,13 @@ pub enum Output {
     /// A prompt arrived live, Daniel's or a wake-up: the session's open round, if any, is read against it or closed
     /// (spec #967, "Rounds and replies"). A replay raises none.
     Prompted { session_id: String },
-    /// A session's first `Stop`: read Claude Code's version from its transcript, and nothing else
-    /// (danielrispler/Falinks#369, decision 9).
-    Version { transcript_path: String },
-    /// An agy session's first `Stop`: the shell runs `agy --version` (agy's payloads and transcript
-    /// carry no version) and compares it with the fixture's (#43, decision 14).
-    AgyVersion,
+    /// A session's first `Stop`: find `agent`'s version (its `Capabilities::agent`), and tell when it changed. It is in the
+    /// `transcript`, of which nothing else is read (danielrispler/Falinks#369, decision 9); with none, the shell runs the
+    /// agent's `--version`, as its payloads and transcript have none (#43, decision 14).
+    Version {
+        agent: &'static str,
+        transcript: Option<String>,
+    },
 }
 
 /// What the live app learned that the event log does not hold, which the card store keeps as it
