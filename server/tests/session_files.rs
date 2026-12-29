@@ -1525,15 +1525,28 @@ fn a_start_lists_every_stored_session_whatever_the_index_holds() {
         });
     }
 
-    let folder = Folder::new();
-    folder.write(&ended("a", "p1", MIDNIGHT));
-    folder.start(MIDNIGHT + 12 * DAY);
-    let mut rows = index(&folder);
-    let renamed = rows["a"].replace("\"name\":\"p1\"", "\"name\":\"From the index\"");
-    rows.insert("a".into(), renamed);
-    write_index(&folder, &rows);
-    let history = folder.start(MIDNIGHT + 12 * DAY).history("ended", "");
-    assert_eq!(history["rows"][0]["name"], "From the index");
+    // A line that does not read costs no other line its row.
+    for between in [&b""[..], b"{\"stamp\"\n", b"\xff\xfe\n"] {
+        let folder = Folder::new();
+        folder.write(&ended("a", "p1", MIDNIGHT));
+        folder.write(&ended("b", "p1", MIDNIGHT + HOUR));
+        folder.start(MIDNIGHT + 12 * DAY);
+        let rows = index(&folder);
+        let renamed = |id: &str| {
+            let name = format!("\"name\":\"{id} from the index\"");
+            rows[id].replace("\"name\":\"p1\"", &name) + "\n"
+        };
+        let text = [renamed("a").as_bytes(), between, renamed("b").as_bytes()].concat();
+        std::fs::write(folder.path("sessions/index.jsonl"), text).unwrap();
+        let history = folder.start(MIDNIGHT + 12 * DAY).history("ended", "");
+        let names = [0, 1].map(|row| history["rows"][row]["name"].clone());
+        let between = String::from_utf8_lossy(between);
+        assert_eq!(
+            names,
+            ["b from the index", "a from the index"],
+            "{between:?}"
+        );
+    }
 }
 
 /// A session whose file is damaged keeps its row, which says so, by the index or, with none, by the file's name. It does not
