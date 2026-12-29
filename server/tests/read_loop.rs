@@ -1666,8 +1666,8 @@ fn text_in(folder: &Path) -> String {
 }
 
 /// Codex's session file, made by hand with a marker in every field that holds text, tells a turn's error (#1783): only that
-/// error, on one line and with its secret out, gets into the data folder, the log and the page, and a start finds it there
-/// once Codex's file is gone.
+/// error, on one line and with its secret out, and Codex's version with a count of the lines not known (#1787), get into the
+/// data folder, the log and the page. A start finds the error there once Codex's file is gone, and tells no count again.
 #[test]
 fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
     struct Everything(Mutex<Vec<String>>);
@@ -1739,7 +1739,14 @@ fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
     let page = |sink: &FakeSink| format!("{:?}", sink.events.lock().unwrap());
 
     let mut shown = String::new();
-    for start in ["the first start", "a restart with Codex's file gone"] {
+    for start in [
+        "the first start",
+        "a restart",
+        "a restart with Codex's file gone",
+    ] {
+        if start.ends_with("gone") {
+            std::fs::remove_file(&rollout).unwrap();
+        }
         std::fs::remove_file(studio_hook::state_file(&log)).ok();
         let (app, sink) = app(&log);
         let mut follower = Follower::start_at(&app, &log, now);
@@ -1755,10 +1762,21 @@ fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
         wait_for("the state is saved", || {
             studio_hook::state_file(&log).exists()
         });
-        std::fs::remove_file(&rollout).ok();
     }
 
     let logged = LOGGED.0.lock().unwrap().join("\n");
+    // Three of the lines above, told once (#1787).
+    let unknown = "Codex 0.181.0 wrote 3 lines in its session file that plotkeeper doesn't know";
+    assert_eq!(logged.matches(unknown).count(), 1, "{logged}");
+    let kept = |file: &str| {
+        let text = std::fs::read_to_string(dir.path().join(file)).unwrap();
+        let lines = text
+            .lines()
+            .map(|l| l.split_once(' ').unwrap().1.to_owned());
+        lines.collect::<Vec<_>>()
+    };
+    assert_eq!(kept("codex-versions.txt"), ["0.181.0"]);
+    assert_eq!(kept("codex-unknown-lines.txt"), ["0.181.0 3"]);
     let kept = [logged, shown, text_in(dir.path())].concat();
     assert_eq!(kept.matches("StudioTurnEnded").count(), 1, "logged once");
     for (what, text) in [("a marker", MARKER), ("the secret", &secret)] {

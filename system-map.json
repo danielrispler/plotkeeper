@@ -232,7 +232,7 @@
     { "id": "map-briefs-runs-agents", "from": "map-briefs-runs", "to": "agents", "kind": "spawn",
       "reason": "The runner starts headless agent runs, such as back a law and micro-worlds, in a sandbox." },
     { "id": "install-agents", "from": "install", "to": "agents", "kind": "spawn",
-      "reason": "Install runs each agent's own install command, such as `claude plugin` or `qwen extensions`." },
+      "reason": "Install runs each agent's own install command, such as `claude plugin` or `qwen extensions`, and asks Codex and Antigravity for their version." },
     { "id": "server-agents", "from": "server", "to": "agents", "kind": "spawn",
       "reason": "Plan detection sends `/usage` through `claude -p` beside a background run and on Detect again, never on page open." },
     { "id": "server-apps", "from": "server", "to": "apps", "kind": "spawn",

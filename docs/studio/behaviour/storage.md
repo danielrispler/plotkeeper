@@ -70,7 +70,7 @@ plotkeeper keeps no copy of them. It reads Claude Code's and agy's where the age
 **Codex's session file** (a rollout, `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`) says how a turn ended when no hook does: Codex sends no `Stop` for a turn that dies on an error (#1783, `core/src/codex_session.rs`). The core takes from it, and nothing else:
 
 - that a turn ended, when, and how: done, cut short, or on an error, with the error's words. The words pass the secret check, go on one line, and are kept in the event log's `StudioTurnEnded` line and on the turn. When the check can't finish, "no details" stands for them.
-- Codex's version and how many lines it did not know, for a notice when Codex's format changes. They stay in memory.
+- Codex's version and how many lines it did not know (#1787). A line plotkeeper does not know gives a one-line warning on stderr, once for each Codex version, and once for all the files whose version line is older than plotkeeper's first event of their session. `codex-versions.txt` beside the event log keeps each version when first seen, a line `<Unix ms> <version>`, as `claude-versions.txt` and `agy-versions.txt` do for the two others. `codex-unknown-lines.txt` keeps what was told, a line `<Unix ms> <version> <count>` with `-` for a version not known, so a restart tells nothing again. The count is the one at that time. A build from before the two files never reads them.
 
 The hook takes two more things from the same file, a command's exit code and the context's size ([Plugin](../plugin.md#what-codexs-hooks-record)).
 

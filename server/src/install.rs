@@ -398,31 +398,39 @@ fn take_out(program: &Path, args: &[&OsStr], gone: &str) -> Result<(), String> {
 /// exec form and older versions").
 const CLAUDE_FOR_WINDOWS: [u32; 3] = [2, 1, 139];
 
-/// How long `claude --version` may take. A test's fake `claude` can take over 5 seconds to start on a slow runner, so no
+/// How long an agent's `--version` may take. A test's fake can take over 5 seconds to start on a slow runner, so no
 /// test covers the real limit.
-const CLAUDE_VERSION_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 30 } else { 5 });
+const VERSION_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 30 } else { 5 });
 
-/// Whether `claude` can run plotkeeper's hooks on Windows, by its `--version`: an error when it is too old, and a line
-/// to say when its version cannot be read, or does not come within `limit`.
-fn claude_for_windows(claude: &Path, limit: Duration) -> Result<Option<String>, String> {
-    let needed = CLAUDE_FOR_WINDOWS.map(|part| part.to_string()).join(".");
-    // The wiring of a start runs before the page is served, so a `claude` that hangs must not hold it back.
-    let out = run_until(Command::new(claude).arg("--version"), limit);
-    let out = match out {
-        Ok(out) | Err(RunError::Failed(out)) => Some(out),
-        Err(_) => None,
+/// The version `program` says it is with `--version` (`2.1.139 (Claude Code)`, `codex-cli 0.180.0`); none when it cannot
+/// be read, or does not come within `limit`.
+fn version_of(program: &Path, limit: Duration) -> Option<[u32; 3]> {
+    // The wiring of a start runs before the page is served, so a program that hangs must not hold it back.
+    let out = match run_until(Command::new(program).arg("--version"), limit) {
+        Ok(out) | Err(RunError::Failed(out)) => out,
+        Err(_) => return None,
     };
-    // `2.1.139 (Claude Code)`.
-    let version = out.and_then(|out| {
-        let text = String::from_utf8(out.stdout).ok()?;
-        let parts = text.split_whitespace().next()?.split('.');
+    let text = String::from_utf8(out.stdout).ok()?;
+    text.split_whitespace().find_map(|word| {
+        // A pre-release counts as its release.
+        let parts = word.split(['-', '+']).next()?.split('.');
         let parts: Vec<u32> = parts.map(|part| part.parse().ok()).collect::<Option<_>>()?;
-        <[u32; 3]>::try_from(parts).ok()
-    });
-    match version {
+        parts.try_into().ok()
+    })
+}
+
+fn dotted(version: [u32; 3]) -> String {
+    version.map(|part| part.to_string()).join(".")
+}
+
+/// Whether `claude` can run plotkeeper's hooks on Windows, by its version: an error when it is too old, and a line to say
+/// when its version cannot be read.
+fn claude_for_windows(claude: &Path) -> Result<Option<String>, String> {
+    let needed = dotted(CLAUDE_FOR_WINDOWS);
+    match version_of(claude, VERSION_LIMIT) {
         Some(version) if version < CLAUDE_FOR_WINDOWS => Err(format!(
-            "version {} is too old for plotkeeper's hooks on Windows, which need {needed} or later",
-            version.map(|part| part.to_string()).join(".")
+            "version {} is too old for plotkeeper's hooks on Windows, which need {needed} or later; to update: claude update",
+            dotted(version)
         )),
         Some(_) => Ok(None),
         None => Ok(Some(format!(
@@ -952,7 +960,7 @@ fn wire_one(
         Harness::Claude => {
             let claude = found("claude")?;
             if windows {
-                note = claude_for_windows(&claude, CLAUDE_VERSION_LIMIT)?;
+                note = claude_for_windows(&claude)?;
             }
             let dir = plugins_dir(home).join("claude");
             render_claude(&dir, bin, windows)?;
@@ -1048,7 +1056,7 @@ fn wire_one(
         Harness::Opencode => install_opencode(home, bin, windows, state, out)?,
         Harness::Cline => install_cline(home, bin, &found("cline")?, windows, state, out)?,
     }
-    Ok(note)
+    Ok(note.or_else(|| harness.version_note(path)))
 }
 
 /// The harnesses plotkeeper wires, in the order install goes through them.
@@ -1155,6 +1163,51 @@ impl Harness {
             Harness::Opencode => "OpenCode",
             Harness::Cline => "Cline",
         }
+    }
+
+    /// What of plotkeeper needs a version of it, each with the first that has it. Below one the agent is connected all the
+    /// same, unlike a Claude Code that can't run the hooks at all ([`claude_for_windows`]).
+    fn needs(self) -> &'static [(&'static str, [u32; 3])] {
+        match self {
+            Harness::Agy => &[
+                (
+                    "its subagents under the session that started them need",
+                    [1, 5, 22],
+                ),
+                ("a subagent's approvals need", [1, 5, 28]),
+            ],
+            Harness::Codex => &[("a command's exit code needs", [0, 172, 0])],
+            _ => &[],
+        }
+    }
+
+    /// The line that says what is missing at the version of its program on `path`, or could be when it can't be read; none
+    /// when nothing is.
+    fn version_note(self, path: Option<&OsStr>) -> Option<String> {
+        let needs = self.needs();
+        if needs.is_empty() {
+            return None;
+        }
+        let version = version_of(&on_path(self.id(), path)?, VERSION_LIMIT);
+        let missing: Vec<_> = (needs.iter())
+            .filter(|(_, first)| version.is_none_or(|version| version < *first))
+            .map(|(what, first)| format!("{what} {} or later", dotted(*first)))
+            .collect();
+        if missing.is_empty() {
+            return None;
+        }
+        let (label, id) = (self.label(), self.id());
+        let now = match version {
+            Some(version) => format!(
+                "{label} {} is connected, but too old for all of plotkeeper: ",
+                dotted(version)
+            ),
+            None => format!("{label}: could not read its version; "),
+        };
+        Some(format!(
+            "{now}{}; to update: {id} update",
+            missing.join(", ")
+        ))
     }
 
     /// The file at a repository's root that it reads its instructions from.
@@ -3269,22 +3322,44 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_too_old_for_windows_hooks_is_not_wired_there() {
+    fn an_agent_below_its_minimum_version_is_told_of_and_only_claude_code_on_windows_is_not_wired()
+    {
+        use Harness::{Agy, Claude, Codex};
         use studio_test_support::fake::{Behaviour, calls, fake, fake_by_args};
-        let too_old =
-            "2.1.138 is too old for plotkeeper's hooks on Windows, which need 2.1.139 or later";
-        let unread =
-            "could not read its version; plotkeeper's hooks on Windows need 2.1.139 or later";
-        for (windows, version, wired, line) in [
-            (true, "2.1.138 (Claude Code)", false, Some(too_old)),
-            (true, "2.1.139 (Claude Code)", true, None),
-            (true, "2.2.0 (Claude Code)", true, None),
-            (true, "no version here", true, Some(unread)),
-            (false, "2.1.138 (Claude Code)", true, None),
+        let claude_old = "version 2.1.138 is too old for plotkeeper's hooks on Windows, which need 2.1.139 or later; to update: claude update";
+        let claude_unread = "Claude Code: could not read its version; plotkeeper's hooks on Windows need 2.1.139 or later";
+        let agy_old = "Antigravity CLI 1.5.21 is connected, but too old for all of plotkeeper: its subagents under the session that started them need 1.5.22 or later, a subagent's approvals need 1.5.28 or later; to update: agy update";
+        let agy_at_first = "Antigravity CLI 1.5.22 is connected, but too old for all of plotkeeper: a subagent's approvals need 1.5.28 or later; to update: agy update";
+        let agy_unread = "Antigravity CLI: could not read its version; its subagents under the session that started them need 1.5.22 or later, a subagent's approvals need 1.5.28 or later; to update: agy update";
+        let codex_old = "Codex 0.171.9 is connected, but too old for all of plotkeeper: a command's exit code needs 0.172.0 or later; to update: codex update";
+        let codex_unread = "Codex: could not read its version; a command's exit code needs 0.172.0 or later; to update: codex update";
+        for (harness, windows, version, wired, line) in [
+            (
+                Claude,
+                true,
+                "2.1.138 (Claude Code)",
+                false,
+                Some(claude_old),
+            ),
+            (Claude, true, "2.1.139 (Claude Code)", true, None),
+            (Claude, true, "2.2.0 (Claude Code)", true, None),
+            (Claude, true, "no version here", true, Some(claude_unread)),
+            (Claude, false, "2.1.138 (Claude Code)", true, None),
+            (Agy, false, "1.5.21", true, Some(agy_old)),
+            (Agy, false, "1.5.22", true, Some(agy_at_first)),
+            (Agy, false, "1.5.28", true, None),
+            (Agy, false, "1.10.0", true, None),
+            (Agy, true, "", true, Some(agy_unread)),
+            (Codex, false, "codex-cli 0.171.9", true, Some(codex_old)),
+            (Codex, false, "codex-cli 0.172.0", true, None),
+            (Codex, false, "codex-cli 0.180.0-alpha.2", true, None),
+            (Codex, true, "codex-cli 1.0.0", true, None),
+            (Codex, false, "codex-cli unknown", true, Some(codex_unread)),
         ] {
             for start in [false, true] {
-                let row = format!("{version}, windows {windows}, start {start}");
-                let (_root, home, tools) = machine("codex", &Behaviour::default());
+                let id = harness.id();
+                let row = format!("{id} {version}, windows {windows}, start {start}");
+                let (_root, home, tools) = machine("cursor", &Behaviour::default());
                 let recorded = Behaviour {
                     record: true,
                     ..Default::default()
@@ -3293,7 +3368,7 @@ mod tests {
                     stdout: version.into(),
                     ..Default::default()
                 };
-                let claude = fake_by_args(&tools, "claude", &recorded, &[(&["--version"], answer)]);
+                let program = fake_by_args(&tools, id, &recorded, &[(&["--version"], answer)]);
                 let path = Some(tools.as_os_str());
                 let mut out = Vec::new();
                 if start {
@@ -3307,24 +3382,25 @@ mod tests {
 
                 let state = load(&home).unwrap().unwrap();
                 assert_eq!(
-                    Harness::Claude.answer(&state),
+                    harness.answer(&state),
                     wired.then_some(Answer::Wired),
                     "{row}: {said}"
                 );
                 assert_eq!(
-                    Harness::Codex.answer(&state),
+                    Harness::Cursor.answer(&state),
                     Some(Answer::Wired),
                     "{row}: {said}"
                 );
-                for known in [too_old, unread] {
-                    let times = said.matches(known).count();
-                    assert_eq!(times, usize::from(line == Some(known)), "{row}: {said}");
-                }
-                let calls: Vec<_> = calls(&claude).into_iter().map(|c| c.args).collect();
+                // Said once, and nothing else of a version.
+                let line = line.unwrap_or_default();
+                assert!(said.contains(line), "{row}: {said}");
+                let rest = said.replacen(line, "", 1);
+                assert!(!rest.contains("or later"), "{row}: {said}");
+                let calls: Vec<_> = calls(&program).into_iter().map(|c| c.args).collect();
                 let asked = calls.contains(&vec!["--version".to_owned()]);
-                assert_eq!(asked, windows, "{row}: {calls:?}");
+                assert_eq!(asked, windows || harness != Claude, "{row}: {calls:?}");
                 let plugin = calls.iter().any(|args| args[0] == "plugin");
-                assert_eq!(plugin, wired, "{row}: {calls:?}");
+                assert_eq!(plugin, wired && harness != Codex, "{row}: {calls:?}");
             }
         }
 
@@ -3335,9 +3411,8 @@ mod tests {
             wait: Duration::from_secs(30),
             ..Default::default()
         };
-        let claude = fake(dir.path(), "claude", &hangs);
-        let note = claude_for_windows(&claude, Duration::from_secs(1)).unwrap();
-        assert!(note.is_some_and(|note| note.contains(unread)));
+        let program = fake(dir.path(), "claude", &hangs);
+        assert_eq!(version_of(&program, Duration::from_secs(1)), None);
     }
 
     #[test]

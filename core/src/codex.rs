@@ -39,6 +39,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     permission_mode: true,
     durations: false,
     transcript_version: false,
+    program_version: false,
     transcript_model: false,
     context: true,
     turn_trees: true,

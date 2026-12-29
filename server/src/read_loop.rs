@@ -25,8 +25,8 @@ use studio_core::{
     KeptTurnFiles, Output, Position, State::NeedsYou, compute_turn_files, line_session,
 };
 use studio_understanding::{
-    AGY_FIXTURE_VERSION, AgyVersions, Cleared, Effects, Fingerprints, MapParts, PartGroup,
-    TurnPaths, Versions, diff_turn, fingerprint_changes, found_files, millis,
+    Cleared, Effects, Fingerprints, MapParts, PartGroup, TurnPaths, Versions, diff_turn,
+    fingerprint_changes, found_files, millis, transcript_version,
 };
 
 /// What the read loop last sent, so it sends each again only when it changes.
@@ -299,18 +299,27 @@ pub fn uptime() -> Duration {
     STARTED.elapsed()
 }
 
+/// Says the notice of an agent's version or format, if there is one.
+fn warn_of(agent: &str, notice: std::io::Result<Option<String>>) {
+    match notice {
+        Ok(Some(notice)) => log::warn!("{notice}"),
+        Ok(None) => {}
+        Err(e) => log::warn!("keep {agent}'s version: {e}"),
+    }
+}
+
 #[cfg(windows)]
-fn agy_version() -> Option<String> {
+fn program_version(_program: &str) -> Option<String> {
     None
 }
 
-/// agy's version, from `agy --version` run in Daniel's login shell, so a Dock-started app finds it
-/// on his `PATH`; `None` when agy is missing or fails.
+/// The version `program --version` says, run in Daniel's login shell, so a Dock-started app finds it on his `PATH`; `None`
+/// when it is missing or fails.
 #[cfg(unix)]
-fn agy_version() -> Option<String> {
+fn program_version(program: &str) -> Option<String> {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
     let out = std::process::Command::new(shell)
-        .args(["-lc", "agy --version"])
+        .args(["-lc", &format!("{program} --version")])
         .output()
         .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
@@ -355,7 +364,6 @@ pub struct Follower {
     /// Each session's and each subagent's own, so another's prompt or step in the same worktree moves no base.
     fingerprints: HashMap<String, Fingerprints>,
     versions: Versions,
-    agy_versions: AgyVersions,
     sent: Sent,
     /// When the sessions' agent processes were last checked (#330).
     checked: Option<Instant>,
@@ -416,7 +424,6 @@ impl Follower {
             live: false,
             fingerprints: HashMap::new(),
             versions: Versions::beside(log),
-            agy_versions: AgyVersions::beside(log),
             sent: Sent::default(),
             checked: None,
             file_ends: Vec::new(),
@@ -459,6 +466,18 @@ impl Follower {
         let transcripts_changed = app.core().follow_transcripts(report);
         if self.live {
             self.end_turns_by_file(app, check);
+            let said = app.core().session_files_said();
+            for file in said {
+                let (agent, version, now) = (file.agent, file.version.as_deref(), millis());
+                if let Some(version) = version {
+                    warn_of(agent, self.versions.check(agent, version, now));
+                }
+                let unknown = file.unknown_lines;
+                warn_of(
+                    agent,
+                    self.versions.unknown_lines(agent, version, unknown, now),
+                );
+            }
         }
         let list_changed = app.list_changed.swap(false, Ordering::AcqRel);
         let (files_changed, held) = turn_files(app, &kept_file(&self.log));
@@ -745,25 +764,20 @@ impl Follower {
                 "unrecognised wake-up: a prompt of session {session_id} names \
                  task {task_id} in markup the studio does not know"
             ),
-            Output::AgyVersion => match agy_version() {
-                Some(version) => {
-                    match self
-                        .agy_versions
-                        .check(&version, AGY_FIXTURE_VERSION, millis())
-                    {
-                        Ok(Some(notice)) => log::warn!("{notice}"),
-                        Ok(None) => {}
-                        Err(e) => log::warn!("keep agy's version: {e}"),
-                    }
-                }
-                None => log::warn!("agy's version: `agy --version` did not run"),
-            },
             // Reads the transcript's lines and nothing else (`AGENTS.md`).
-            Output::Version { transcript_path } => {
-                match self.versions.check(Path::new(&transcript_path), millis()) {
-                    Ok(Some(notice)) => log::warn!("{notice}"),
-                    Ok(None) => {}
-                    Err(e) => log::warn!("keep Claude Code's version: {e}"),
+            Output::Version { agent, transcript } => {
+                let version = match transcript {
+                    Some(path) => transcript_version(Path::new(&path)),
+                    None => {
+                        let version = program_version(agent);
+                        if version.is_none() {
+                            log::warn!("{agent}'s version: `{agent} --version` did not run");
+                        }
+                        version
+                    }
+                };
+                if let Some(version) = version {
+                    warn_of(agent, self.versions.check(agent, &version, millis()));
                 }
             }
         }
