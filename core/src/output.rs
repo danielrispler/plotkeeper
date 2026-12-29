@@ -384,6 +384,14 @@ pub const INTERRUPTED: &str = "StudioInterrupted";
 /// failed, on one line, when it did. The log is what a restart replays, so the end outlives the agent's file.
 pub const TURN_ENDED: &str = "StudioTurnEnded";
 
+/// The line the server appends when a session's own file says which subagent a call started (#1785,
+/// `Studio::follow_session_files`): the subagent's id as `studio_subagent` and the call's as `tool_use_id`.
+pub const SUBAGENT_STARTED: &str = "StudioSubagentStarted";
+
+/// The line the server appends when a session file says that a subagent ended (#1785): its id as `studio_subagent`, how it ended
+/// as `studio_status` (`completed`, `failed` or `interrupted`), and the file's time as `studio_received_ms`.
+pub const SUBAGENT_ENDED: &str = "StudioSubagentEnded";
+
 /// The event the shell appends to the log when Daniel deletes a session: its row leaves the list,
 /// at once and after a restart, until a `SessionStart` of it or an unhide (`UNHIDE`) brings it back. Its cards stay.
 pub const DELETE: &str = "StudioDelete";

@@ -7,8 +7,8 @@
 //! rollout path are made up, since the docs give no example of them. Two sessions run at once.
 
 use crate::common;
-use serde_json::json;
-use studio_core::{CODEX_CAPABILITIES, State, Studio};
+use serde_json::{Value, json};
+use studio_core::{CODEX_CAPABILITIES, Kind, Parent, State, Studio};
 
 const RUN: &str = include_str!("fixtures/codex/run.jsonl");
 const TRIAL: &str = include_str!("fixtures/codex/trial.jsonl");
@@ -407,51 +407,207 @@ fn codexs_blocking_question_needs_you_until_its_call_ends_or_the_session_moves_o
     }
 }
 
-/// Codex names no subagent of ours, but its subagents' tool lines come under the parent's session id with an `agent_id`
-/// and a `turn_id` of their own, among the parent's (#1601; 40 real sessions). They start no turn, and the parent's turn
-/// goes on and ends as its own lines say.
+/// A Codex hook line of session `FIRST` in turn `turn`; a subagent's with its id and its own turn.
+fn hook(name: &str, at: u64, turn: &str, extra: Value) -> String {
+    let mut base = common::base(FIRST, name, "/w/repo", at);
+    base["studio_agent"] = "codex".into();
+    base["turn_id"] = turn.into();
+    base["model"] = "big".into();
+    common::with(base, extra)
+}
+
+/// Subagent `agent`'s line, of a turn of its own.
+fn worker_hook(agent: &str, name: &str, at: u64, extra: Value) -> String {
+    let of = json!({ "agent_id": agent, "agent_type": "default", "model": "small",
+        "transcript_path": format!("/c/sessions/rollout-{agent}.jsonl") });
+    let of = serde_json::from_str(&common::with(of, extra)).unwrap();
+    hook(name, at, &format!("t-{agent}"), of)
+}
+
+fn bash(id: &str, command: &str) -> Value {
+    json!({ "tool_name": "Bash", "tool_use_id": id, "tool_input": { "command": command } })
+}
+
+/// The two lines of call `id` that starts a subagent on task `task`, as Codex 0.180.0 names its tool; its message is sealed.
+pub(crate) fn spawn(at: u64, turn: &str, id: &str, task: &str) -> [String; 2] {
+    let call = json!({ "tool_name": "collaborationspawn_agent", "tool_use_id": id,
+        "tool_input": { "message": "gAAAAsealed", "task_name": task } });
+    let response = json!({ "tool_response": format!(r#"{{"task_name":"/root/{task}"}}"#) });
+    let ended = serde_json::from_str(&common::with(call.clone(), response)).unwrap();
+    [
+        hook("PreToolUse", at, turn, call),
+        hook("PostToolUse", at + 1, turn, ended),
+    ]
+}
+
+/// A turn with two subagents, one started after the other's first call. The first runs on in the next turn.
+pub(crate) fn two_workers() -> Vec<String> {
+    let patch = json!({ "tool_name": "apply_patch", "tool_use_id": "w-2",
+        "tool_input": { "command": "*** Update File: a.ts\n@@\n-a\n+b" } });
+    let [reads, read] = spawn(2, "t-1", "s-1", "read_docs");
+    let [fixes, fixed] = spawn(7, "t-1", "s-2", "fix_tests");
+    vec![
+        hook("UserPromptSubmit", 1, "t-1", json!({ "prompt": "Go." })),
+        reads,
+        read,
+        worker_hook("a-1", "PreToolUse", 4, bash("w-1", "cat docs.md")),
+        hook("PreToolUse", 5, "t-1", bash("own-1", "sleep 9")),
+        worker_hook("a-1", "PostToolUse", 6, bash("w-1", "cat docs.md")),
+        fixes,
+        fixed,
+        worker_hook("a-2", "PreToolUse", 10, patch.clone()),
+        worker_hook("a-2", "PostToolUse", 11, patch),
+        hook("PostToolUse", 12, "t-1", bash("own-1", "sleep 9")),
+        hook(
+            "Stop",
+            13,
+            "t-1",
+            json!({ "last_assistant_message": "Done." }),
+        ),
+        hook("UserPromptSubmit", 14, "t-2", json!({ "prompt": "On." })),
+        worker_hook("a-1", "PreToolUse", 15, bash("w-3", "cat more.md")),
+        worker_hook(
+            "a-2",
+            "Stop",
+            16,
+            json!({ "last_assistant_message": "Fixed." }),
+        ),
+    ]
+}
+
+/// Codex's subagents send their calls under their session's id, with an `agent_id` and a `turn_id` of their own among the
+/// session's (#1601; 40 real sessions). Each is a subagent with its task's name, its own steps and its own end (#1785), its
+/// calls are in the turn that started it, and nothing it does is its session's own.
 #[test]
-fn a_codex_subagents_lines_start_no_turn_and_leave_its_parents_running() {
-    let line = |name: &str, at: u64, turn: &str, extra: serde_json::Value| {
-        let mut base = common::base(FIRST, name, "/w/repo", at);
-        base["studio_agent"] = "codex".into();
-        base["turn_id"] = turn.into();
-        common::with(base, extra)
-    };
-    let call = |name: &str, at: u64, agent: bool, id: &str| {
-        let mut extra =
-            json!({ "tool_name": "Bash", "tool_use_id": id, "tool_input": { "command": "ls" } });
-        if agent {
-            extra["agent_id"] = "sub".into();
-            extra["agent_type"] = "default".into();
-        }
-        line(name, at, if agent { "t-sub" } else { "t-1" }, extra)
-    };
-    let mut lines = vec![
-        line("UserPromptSubmit", 1, "t-1", json!({ "prompt": "Go." })),
-        call("PreToolUse", 2, true, "sub-1"),
-        call("PreToolUse", 3, false, "own-1"),
-        call("PostToolUse", 4, true, "sub-1"),
-        call("PostToolUse", 5, false, "own-1"),
-    ];
-    let own = |id: &str| (id.to_owned(), "Bash".to_owned(), Some(0));
-    let running = Studio::replayed(&lines);
-    assert_eq!(running.session(FIRST).unwrap().state, State::Running);
-    assert_eq!(calls(&running, FIRST), [own("sub-1"), own("own-1")]);
-
-    lines.push(line(
-        "Stop",
-        6,
-        "t-1",
-        json!({ "last_assistant_message": "Done." }),
-    ));
-    // The subagent runs on after its parent's turn.
-    lines.push(call("PreToolUse", 7, true, "sub-2"));
-
+fn a_codex_session_with_two_workers_shows_each_with_its_own_steps_and_leaves_its_turns_alone() {
+    let mut lines = two_workers();
     let studio = Studio::replayed(&lines);
     let session = studio.session(FIRST).unwrap();
+    let agents: Vec<_> = (session.agents.iter())
+        .map(|a| {
+            let step = a.agent.last_step.as_ref().unwrap();
+            let step = step.command.as_deref().unwrap().lines().next().unwrap();
+            let is = (a.agent.id.as_str(), a.name.as_str(), &a.parent, a.turn);
+            (is, a.kind, step, a.ended_at, a.agent_type.as_deref())
+        })
+        .collect();
+    let root = &Parent::Session;
+    assert_eq!(
+        agents,
+        [
+            (
+                ("a-1", "read_docs", root, Some(0)),
+                Kind::Helper,
+                "cat more.md",
+                None,
+                None
+            ),
+            (
+                ("a-2", "fix_tests", root, Some(0)),
+                Kind::Worker,
+                "*** Update File: a.ts",
+                Some(16),
+                None
+            ),
+        ]
+    );
+    assert_eq!(session.agents[1].result.as_deref(), Some("Fixed."));
+    let rows: Vec<_> = (session.ledger.rows().iter())
+        .map(|r| (r.agent.as_deref(), r.call.as_str(), r.turn))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (None, "s-1", Some(0)),
+            (Some("a-1"), "w-1", Some(0)),
+            (None, "own-1", Some(0)),
+            (None, "s-2", Some(0)),
+            (Some("a-2"), "w-2", Some(0)),
+            (Some("a-1"), "w-3", Some(0)),
+        ]
+    );
+    let own = session.agent.last_step.as_ref().unwrap();
+    assert_eq!(own.tool, "collaborationspawn_agent");
+    assert_eq!(session.model.as_deref(), Some("big"));
     let replies: Vec<&str> = session.turns.iter().map(|t| t.reply.as_str()).collect();
-    assert_eq!((session.state, replies), (State::YourTurn, vec!["Done."]));
+    assert_eq!(
+        (session.state, replies),
+        (State::Running, vec!["Done.", ""])
+    );
+
+    lines.push(hook("SessionEnd", 20, "", json!({ "reason": "other" })));
+    let studio = Studio::replayed(&lines);
+    let ended: Vec<_> = (studio.session(FIRST).unwrap().agents.iter())
+        .map(|a| (a.status.to_string(), a.ended_at))
+        .collect();
+    let completed = || "completed".to_owned();
+    assert_eq!(ended, [(completed(), Some(20)), (completed(), Some(16))]);
+}
+
+/// A subagent goes on after its session's turn ended, and asks for permission: the session needs you for it until its call
+/// ends, and the turn stays ended, the hook's own end after the file's included (#1785).
+#[test]
+fn a_worker_that_outlives_its_sessions_turn_moves_only_its_own_state() {
+    let ended = json!({ "session_id": FIRST, "hook_event_name": studio_core::TURN_ENDED, "prompt_id": "t-1",
+        "studio_received_ms": 13 });
+    let stop = |at: u64| {
+        hook(
+            "Stop",
+            at,
+            "t-1",
+            json!({ "last_assistant_message": "Done." }),
+        )
+    };
+    for (case, first, late) in [
+        ("the hook's end", stop(13), None),
+        (
+            "the file's end, then the hook's",
+            ended.to_string(),
+            Some(stop(18)),
+        ),
+    ] {
+        let mut lines = two_workers();
+        lines.truncate(11);
+        let mut asks = bash("w-9", "rm x");
+        lines.extend([first, worker_hook("a-1", "PreToolUse", 14, asks.clone())]);
+        asks.as_object_mut().unwrap().remove("tool_use_id");
+        lines.push(worker_hook("a-1", "PermissionRequest", 15, asks));
+        let state = |lines: &[String]| Studio::replayed(lines).session(FIRST).unwrap().state;
+        assert_eq!(state(&lines), State::NeedsYou, "{case}");
+        // What a file says of the other subagent answers nothing.
+        let other = json!({ "studio_agent": "codex", "session_id": FIRST, "hook_event_name": studio_core::SUBAGENT_ENDED,
+            "studio_subagent": "a-2", "studio_status": "completed", "studio_received_ms": 16 });
+        lines.push(other.to_string());
+        assert_eq!(state(&lines), State::NeedsYou, "{case}");
+        lines.push(worker_hook("a-1", "PostToolUse", 17, bash("w-9", "rm x")));
+        lines.extend(late);
+
+        let studio = Studio::replayed(&lines);
+        let session = studio.session(FIRST).unwrap();
+        assert_eq!(session.state, State::YourTurn, "{case}");
+        assert_eq!(session.turns.len(), 1, "{case}");
+        assert_eq!(session.turns[0].reply, "Done.", "{case}");
+        let ends: Vec<_> = session.agents.iter().map(|a| a.ended_at).collect();
+        assert_eq!(ends, [None, Some(16)], "{case}");
+    }
+}
+
+/// Codex has no forks of a subagent: one seen in a worktree that another one works in is its own, whatever started it.
+#[test]
+fn a_worker_in_another_workers_worktree_is_shown() {
+    let mut studio = Studio::with_roots(|folder| Some(folder.into()));
+    studio.replay(&hook(
+        "UserPromptSubmit",
+        1,
+        "t-1",
+        json!({ "prompt": "Go." }),
+    ));
+    for (agent, at) in [("a-1", 2), ("a-2", 3)] {
+        let mut call = bash("w", "ls");
+        call["cwd"] = "/w/other".into();
+        studio.replay(&worker_hook(agent, "PreToolUse", at, call));
+    }
+    assert_eq!(studio.session(FIRST).unwrap().agents.len(), 2);
 }
 
 /// #1601: a line of a turn already past, which lands once the next turn runs, neither asks Daniel nor settles what the next

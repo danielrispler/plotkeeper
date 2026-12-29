@@ -325,6 +325,13 @@ impl Ledger {
         Some(row)
     }
 
+    /// Every call of subagent `agent` is of turn `turn`.
+    pub(crate) fn move_to(&mut self, agent: &str, turn: Option<usize>) {
+        let rows = self.rows.iter_mut();
+        rows.filter(|r| r.agent.as_deref() == Some(agent))
+            .for_each(|r| r.turn = turn);
+    }
+
     /// The call `call` of `agent` was blocked, so it never ran: it has no result to wait for.
     pub(crate) fn block(&mut self, agent: Option<&str>, call: &str) {
         let key = (agent.map(Into::into), call.to_string());

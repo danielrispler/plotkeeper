@@ -1134,6 +1134,7 @@ fn the_first_start_moves_every_old_session_of_an_older_state() {
         ("state-v19-5", "2026-12-26.jsonl", 895),
         ("state-v19-6", "2026-12-26.jsonl", 3_784),
         ("state-v19-7", "2026-12-29.jsonl", 1_747),
+        ("state-v19-8", "2026-12-29.jsonl", 2_669),
     ] {
         let state = std::fs::read(samples.join(sample).join("studio-state.json")).unwrap();
         let mut whole = studio_core::Studio::default();

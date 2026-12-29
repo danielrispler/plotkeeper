@@ -99,10 +99,14 @@ impl Studio {
         }
         let known = self.sessions.get(&event.session_id);
         // An end of a session the core does not have, such as one begun before plotkeeper was installed or one deleted
-        // for good, makes none (spec #1521, decision 9). A stored session is brought back before its line gets here.
-        if known.is_none()
-            && event.has(|h| matches!(h, Happened::SessionEnd | Happened::EndedInFile))
-        {
+        // for good, makes none (spec #1521, decision 9), nor does what a session file says of its subagents (#1785). A stored
+        // session is brought back before its line gets here.
+        let of_known = |h: &Happened| match h {
+            Happened::SessionEnd | Happened::EndedInFile | Happened::SubagentFound { .. } => true,
+            Happened::TasksReported(_) => event.written_by_studio(),
+            _ => false,
+        };
+        if known.is_none() && event.has(of_known) {
             return Vec::new();
         }
         let past = known.and_then(|s| s.past_turn(&event));
@@ -164,12 +168,12 @@ impl Studio {
         outputs
     }
 
-    /// Takes the your-turn out of `outputs` when `event` is an end that a session file told long after it happened, as one from
-    /// while plotkeeper was not running is no news (#1783).
+    /// Takes the your-turn and the failed subagent out of `outputs` when `event` is an end that a session file told long after it
+    /// happened, as one from while plotkeeper was not running is no news (#1783).
     fn drop_old_news(&self, event: &Event, outputs: &mut Vec<Output>) {
         let old = self.now.saturating_sub(event.studio_received_ms) > FOUND_LATE_MS;
         if old && event.written_by_studio() {
-            outputs.retain(|o| !matches!(o, Output::YourTurn { .. }));
+            outputs.retain(|o| !matches!(o, Output::YourTurn { .. } | Output::Failed { .. }));
         }
     }
 
@@ -374,7 +378,8 @@ impl Take<'_> {
             .collect();
         let its_own = |id: &String| self.changes.contains_key(id);
         let changed = event.agent_id.as_ref().is_some_and(its_own);
-        session.track_agents(event, changed, self.roots);
+        let left = session.resume_id != own_id;
+        session.track_agents(event, left, changed, self.roots);
         self.follow_folder(own_id, command);
         let session = &*self.session;
         let failed = session.failed_workers().into_iter();
@@ -789,6 +794,7 @@ impl Take<'_> {
             // Claude Code sends none while it waits for the usage limit to reset.
             Happened::IdlePrompt => self.session.transcript.end_limit_wait(self.at),
             Happened::Failed(reason) => self.late_failure(reason),
+            Happened::SubagentFound { child, call } => self.subagent_found(child, call),
             Happened::Interrupted if event.agent_id.is_none() => {
                 self.session.blocks.retain(|b| b.cause != Cause::Question);
             }
@@ -800,6 +806,28 @@ impl Take<'_> {
     fn late_failure(&mut self, reason: &str) {
         if let Some(turn) = self.past {
             self.session.turns[turn].error = Some(reason.to_owned());
+        }
+    }
+
+    /// Call `call` started subagent `child`, whose own lines may have come first: its calls are of the turn of that call then.
+    fn subagent_found(&mut self, child: &str, call: &str) {
+        let session = &mut *self.session;
+        let Some(index) = session.spawns.iter().position(|s| s.call == call) else {
+            return;
+        };
+        let spawn = session.spawns.remove(index);
+        let taken = session.subagent(child).and_then(|a| a.turn);
+        session.started_by(child, spawn, self.at);
+        if session.ended {
+            session.end_subagent(child, self.at);
+        }
+        let turn = session.subagent(child).and_then(|a| a.turn);
+        if taken.is_some() && taken != turn {
+            session.ledger.move_to(child, turn);
+            let list = self.check_lists.of(&session.cwd);
+            for turn in [taken, turn].into_iter().flatten() {
+                session.recheck(turn, list, self.roots, self.durations);
+            }
         }
     }
 
@@ -1338,6 +1366,9 @@ impl Take<'_> {
             self.session_end();
         }
         let session = &mut *self.session;
+        if self.event.started_from() == Some(Start::Clear) {
+            session.spawns.clear();
+        }
         session.ended = false;
         session.ended_stale = false;
         session.clearing = false;

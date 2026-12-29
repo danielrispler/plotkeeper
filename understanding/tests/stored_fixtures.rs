@@ -1144,6 +1144,37 @@ fn the_saved_state_of_format_19_with_a_patch_of_several_files_loads() {
     assert!(files("b-1").is_empty());
 }
 
+// @law: old-stored-files-load
+#[test]
+fn the_saved_state_of_format_19_with_a_codex_subagent_loads() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stored/state-v19-8/studio-state.json");
+    let mut studio = Studio::default();
+
+    let at = studio.resume(&fs::read(sample).unwrap(), |file| {
+        (file == "2026-12-29.jsonl").then_some(u64::MAX)
+    });
+
+    assert!(at.is_some(), "the sample is taken");
+    // The second spawn waits for its subagent, whose first line comes after the start.
+    let line = r#"{"session_id":"thr_8","hook_event_name":"PreToolUse","cwd":"/w/app","turn_id":"t-8b",
+        "agent_id":"worker-9","agent_type":"default","tool_name":"Bash","tool_use_id":"w-2",
+        "tool_input":{"command":"ls"},"studio_agent":"codex","studio_received_ms":1798542009000}"#;
+    studio.replay(line);
+    let session = studio.session("thr_8").unwrap();
+    let agents: Vec<_> = (session.agents.iter())
+        .map(|a| (a.agent.id.as_str(), a.name.as_str(), a.turn))
+        .collect();
+    assert_eq!(
+        agents,
+        [
+            ("worker-8", "read_docs", Some(0)),
+            ("worker-9", "fix_tests", Some(0))
+        ]
+    );
+    assert!(session.ledger.row(Some("worker-8"), "w-1").is_some());
+}
+
 /// The agents' versions beside the event log, before Codex's were kept and since: a start on either tells nothing again.
 // @law: old-stored-files-load
 #[test]
