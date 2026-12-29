@@ -4809,7 +4809,7 @@ export const mapPartEdits = (): Fixture =>
 /**
  * The pending edits bar (#1092, stories 63-65; ticket #1103): a default-branch map with two edits kept over it says "2 edits not in the repo"
  * with Open a PR, Write to checkout and Discard, and why an edit was dropped; Open a PR and Write to checkout send their commands and read the
- * map again, and Discard asks first.
+ * map again, and Discard asks first. Once written, the bar names where the older file it replaced is kept, a long path that wraps in it (#1816).
  */
 export const mapEditsBar = (): Fixture =>
   mapBaseOf(`
@@ -4828,8 +4828,16 @@ export const mapEditsBar = (): Fixture =>
     editPress("Open a PR").click();
     await wait(300);
     if (sentOf("map_edits_pr").length !== 1) log("snap:fail Open a PR sent " + JSON.stringify(sentOf("map_edits_pr")));
+    const older = "/Users/someone/Library/Application Support/plotkeeper/first-map/_Users_someone_work_a_folder_of_projects_with_a_long_name_plotkeeper.replaced-90ab12cd34ef5678-1.json";
+    answer("map_state", { ...${JSON.stringify(mapState())}, edits: { count: 2, notes: [], pr: null, written: true, committed: false, kept: [older] } });
     editPress("Write to checkout").click();
     await wait(300);
+    if (!box.textContent.includes("The system-map.json that was in your checkout is kept at " + older)) log("snap:fail the bar does not name the copy: " + JSON.stringify(box.textContent));
+    box.style.maxInlineSize = "20rem";
+    if (box.scrollWidth > box.clientWidth) log("snap:fail the copy's path runs out of a narrow bar");
+    box.style.maxInlineSize = "";
+    frame("the older map kept");
+    checkColours("the older map kept");
     if (sentOf("map_edits_write").length !== 1) log("snap:fail Write to checkout sent " + JSON.stringify(sentOf("map_edits_write")));
     if (sentOf("map_state").length < 2) log("snap:fail the map was not read again after the presses");
     editPress("Discard").click();

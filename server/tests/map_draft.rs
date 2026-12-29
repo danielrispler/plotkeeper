@@ -2153,6 +2153,40 @@ fn queue_laws(bench: &Bench) {
     }
 }
 
+#[test]
+fn a_start_picks_a_draft_up_once_whatever_a_copy_of_a_replaced_map_beside_it_holds() {
+    let bench = bench();
+    for key in ["writer-a", "writer-b"] {
+        write(bench.root(), &format!("fail-{key}"), "");
+    }
+    bench.start();
+    // No run is left, so a pick up settles nothing and tells the page once for each draft it finds.
+    bench.until(|view| states(view)[..2] == [GroupState::WriterFailed; 2]);
+    let config = DraftConfig {
+        store: bench.file().parent().unwrap().to_path_buf(),
+        gh: None,
+        install: bench.root().join("install"),
+    };
+    let drafts = MapDrafts::new(config, &bench.runner);
+    // What the pick up itself tells the page, not what a thread of a run's end tells meanwhile.
+    let (tell, told) = mpsc::channel();
+    let here = std::thread::current().id();
+    drafts.on_change(move |project| {
+        if std::thread::current().id() == here {
+            tell.send(project.to_string()).ok();
+        }
+    });
+    let picked_up = || {
+        drafts.pick_up();
+        told.try_iter().collect::<Vec<_>>()
+    };
+    assert_eq!(picked_up(), [bench.main()]);
+    // Any bytes can be at the root when Write to checkout replaces them, those of a draft too.
+    let copy = bench.file().with_extension("replaced-0123-1.json");
+    fs::copy(bench.file(), copy).unwrap();
+    assert_eq!(picked_up(), [bench.main()]);
+}
+
 fn still_paused(bench: &Bench) {
     for project in ["other", &bench.main()] {
         let runs = bench.runner.runs(project);
