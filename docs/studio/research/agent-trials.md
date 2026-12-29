@@ -254,9 +254,9 @@ A measured First map build drives the built product in headless Chrome: #1243's 
 - **Read what a drifted story lights, not only its words.** #326's (1 of 15 files in a part) reads well, but every step lights Tests, the one part it has, also the steps about the prototype that is in no part.
 - **Without `gh` the writer takes the commit body for the PR's.** #1317's story lists "The PR body does not say why the run launcher now ships on Windows" under Unseen, though nobody gave it that body.
 
-## PR explanations and catch-ups by Codex (#1675)
+## PR explanations and catch-ups by Codex and Antigravity (#1675)
 
-12 fresh public inputs, PRs and part catch-ups, each writer's prompt frozen first, scored blind against lists of what a reader must be told (27 December 2026). Raw files are in `local-evidence/2026-12-27-final-round/`.
+12 fresh public inputs, PRs and part catch-ups, each writer's prompt frozen first, scored blind against lists of what a reader must be told (27 December 2026; Antigravity's 29 December). Raw files are in `local-evidence/2026-12-27-final-round/`.
 
 | | False claims | Points told in full | Told at least in part | Median time, catch-up / PR |
 |---|---|---|---|---|
@@ -264,9 +264,14 @@ A measured First map build drives the built product in headless Chrome: #1243's 
 | `gpt-6.2-sol`, medium, with the coverage paragraph | 0 | 64–65% | 84–85% | 48 / 52 s |
 | `gpt-6.2-sol`, medium, as it was | 1 (minor) | 60–61% | 79–81% | 44 / 52 s |
 | `gpt-6-astra`, medium | 0 | 60% | 86% | 36 / 55 s |
+| `gemini-helium-medium`, as it was | 1 (minor) | 66% | 90% | 27 / 39 s |
+| `gemini-helium-medium`, told to write its headlines last and check them | 1 (minor) | 62% | 88% | 32 / 50 s |
 
 - **No writer reached the bar of 80% told in full, Opus included.** Daniel approved `gpt-6.2-sol` with the coverage paragraph and waived that bar for it.
 - **The coverage paragraph gave about 4 points here, against 18 on the inputs it was written on.** Measure a prompt change on inputs it has not seen.
+- **Helium's fresh inputs hid a fault its old ones showed.** As it was, it made 6 false claims in the 11 earlier stories and 1 in these 12; with the changed prompt, 1 in each set. Read both sets before you call a writer accurate.
+- **Planted claims were too easy to tell checkers apart.** Opus, `gpt-5.6-terra` and `gemini-4-neon-high` each found 20 of 20. Sol and Helium were not given them.
+- Helium's 31 stories, claim checks and retries included, took 8% of a week of Antigravity's plan and 23% of its 5 hours.
 - The lists and the scores are a model's; Daniel's own blind reading was not done.
 
 ## What holds Codex to one folder (#1782)
