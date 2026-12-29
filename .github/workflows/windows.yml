@@ -44,11 +44,31 @@ jobs:
         run: |
           cargo build --locked -p studio-server -p studio-hook
           cargo test --locked -p studio-server --test e2e_opencode --no-run
+      # Which process ends which: creations with their command lines, and exits with their status.
+      - name: Audit processes
+        shell: pwsh
+        run: |
+          auditpol /set /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /success:enable
+          auditpol /set /subcategory:"{0CCE922C-69AE-11D9-BED3-505054503030}" /success:enable
+          reg add HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System\Audit /v ProcessCreationIncludeCmdLine_Enabled /t REG_DWORD /d 1 /f
+          wevtutil sl Security /ms:536870912
       - name: Loop
         shell: bash
         env:
           PLOTKEEPER_E2E_OPENCODE: "1"
         run: bash scripts/debug-loop.sh
+      - name: What the audit saw of OpenCode, the hook, git and taskkill
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $names = "opencode|plotkeeper-hook|git|taskkill"
+          Get-WinEvent -FilterHashtable @{LogName="Security"; Id=4688,4689} -Oldest | ForEach-Object {
+            $x = @{}; ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $x[$_.Name] = $_.'#text' }
+            $ms = [DateTimeOffset]::new($_.TimeCreated).ToUnixTimeMilliseconds()
+            if ($_.Id -eq 4688) { $n = Split-Path $x.NewProcessName -Leaf; if ($n -match $names) { "$ms start $n pid=$([Convert]::ToInt64($x.NewProcessId,16)) parent=$([Convert]::ToInt64($x.ProcessId,16)) $($x.CommandLine)" } }
+            else { $n = Split-Path $x.ProcessName -Leaf; if ($n -match $names) { "$ms exit $n pid=$([Convert]::ToInt64($x.ProcessId,16)) status=$($x.Status)" } }
+          } | Set-Content C:\pk-trace\audit.log
+          (Select-String -Path C:\pk-trace\audit.log -Pattern "start taskkill" | Select-Object -First 5).Line
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

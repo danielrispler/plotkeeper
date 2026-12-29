@@ -80,7 +80,9 @@ fn append() -> Result<(), Box<dyn Error>> {
         .filter(|_| agent.as_deref() != Some("opencode"));
     // agy waits for its hooks, and its Windows entry has no wrapper to background this one (#1253): a copy takes over.
     #[cfg(windows)]
-    if agent.as_deref() == Some("agy") && wrapper.is_none() {
+    // [DEBUG-oc7e] the experiment: OpenCode's hook too, when the loop asks for it.
+    let experiment = agent.as_deref() == Some("opencode") && env::var_os("PLOTKEEPER_DEBUG_DETACH").is_some();
+    if (agent.as_deref() == Some("agy") || experiment) && wrapper.is_none() {
         return detach(payload, pid);
     }
     if let Some(pid) = pid {
