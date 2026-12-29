@@ -210,15 +210,6 @@ struct Row {
 /// The index's name in the folder of the files.
 const INDEX: &str = "index.jsonl";
 
-/// The rows of the index in `dir`, by their files' names. A line that does not read has none, and neither has its file.
-fn read_index(dir: &Path) -> HashMap<String, Row> {
-    let bytes = fs::read(dir.join(INDEX)).unwrap_or_default();
-    let rows = bytes.split(|b| *b == b'\n');
-    rows.filter_map(|line| serde_json::from_slice::<Row>(line).ok())
-        .filter_map(|row| Some((file_name(row.summary.ids.first()?), row)))
-        .collect()
-}
-
 /// The name of the file of the session whose own id is `id`.
 fn file_name(id: &str) -> String {
     written(id) + ".session"
@@ -268,10 +259,11 @@ pub struct SessionFiles {
     dir: PathBuf,
     /// Whether the folder could be listed. A start that could not tell what is stored stores nothing.
     listed: bool,
-    /// What is known of each file, by its session's own id.
-    entries: HashMap<String, Entry>,
-    /// The session's own id by each of its ids.
-    own: HashMap<String, String>,
+    /// What is known of each file, by its session's own id. A year has 15,000 of them: a hash table of that size is half empty, and
+    /// macOS keeps the memory of the ones it outgrew for the process (#1720). Boxed, as a tree has empty places too.
+    entries: BTreeMap<String, Box<Entry>>,
+    /// The session's own id by each of its other ids, which may be another session's own (`own_id`).
+    aliases: BTreeMap<String, String>,
     /// The files the index had no fitting row of, by their sessions' own ids: `tend` reads each whole.
     unchecked: Vec<String>,
     /// Whether the index on the disk differs from `entries`.
@@ -287,13 +279,13 @@ impl SessionFiles {
         let mut files = SessionFiles {
             dir,
             listed: true,
-            entries: HashMap::new(),
-            own: HashMap::new(),
+            entries: BTreeMap::new(),
+            aliases: BTreeMap::new(),
             unchecked: Vec::new(),
             changed: false,
             deletions: Vec::new(),
         };
-        let entries = match fs::read_dir(&files.dir) {
+        let listed = match fs::read_dir(&files.dir) {
             Err(e) if e.kind() == ErrorKind::NotFound => return files,
             Err(e) => {
                 log::error!(
@@ -302,60 +294,100 @@ impl SessionFiles {
                 files.listed = false;
                 return files;
             }
-            Ok(entries) => entries,
+            Ok(listed) => listed,
         };
-        let mut index = read_index(&files.dir);
-        for path in entries.flatten().map(|entry| entry.path()) {
-            let Some(name) = (path.file_name().and_then(|n| n.to_str()))
-                .filter(|name| name.ends_with(".session"))
-            else {
-                continue;
-            };
+        let mut unfit = files.read_index();
+        let names = listed.flatten().filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let id = name.ends_with(".session").then(|| id_of(&name))?;
+            let known = files.entries.contains_key(&id) && file_name(&id) == name;
+            (!known).then_some(name)
+        });
+        let names: Vec<String> = names.collect();
+        files.changed = !names.is_empty() || !unfit.is_empty();
+        for name in names {
+            let path = files.dir.join(&name);
             let stamp = Stamp::of(&path);
-            let row = index.remove(name);
-            // A row of a newer format may leave out what this build should say of its file.
-            let fits =
-                |row: &Row| stamp.is_some() && row.stamp == stamp && row.summary.version <= VERSION;
-            if let Some(row) = row.as_ref().filter(|row| fits(row)) {
-                files.know(row.clone(), FileState::Unchecked);
-                continue;
-            }
-            files.changed = true;
-            match read_summary(&path) {
-                Ok(summary) => {
-                    files.unchecked.push(summary.id().to_owned());
-                    files.know(Row { stamp, summary }, FileState::Unchecked);
-                }
+            let (row, state) = match read_summary(&path) {
+                Ok(summary) => (Row { stamp, summary }, FileState::Unchecked),
                 Err((e, newer)) => {
                     log::warn!("read the stored session {}: {e}", path.display());
                     let modified = stamp.map_or(0, |s| s.modified / 1_000_000);
                     let summary = newer
                         .map(|newer| *newer)
-                        .or(row.map(|row| row.summary))
-                        .unwrap_or_else(|| Summary::unread(id_of(name), modified));
+                        .or_else(|| Some(unfit.remove(&name)?.summary))
+                        .unwrap_or_else(|| Summary::unread(id_of(&name), modified));
                     let row = Row {
                         stamp: None,
                         summary,
                     };
-                    files.know(row, FileState::Damaged);
+                    (row, FileState::Damaged)
                 }
+            };
+            // A copy that someone left beside the session's own file, which stands.
+            let id = row.summary.id();
+            if files.entries.contains_key(id) && file_name(id) != name {
+                continue;
             }
+            if state == FileState::Unchecked {
+                files.unchecked.push(id.to_owned());
+            }
+            files.know(row, state);
         }
-        files.changed |= !index.is_empty();
         files
     }
 
-    /// Keeps what is known of a file. An id names the session that has it as its own, in memory and in the files, and the one that has
-    /// it as an alias only while there is none: a session that went on by a `/clear` goes on under the second id as a session of its
-    /// own once its file is damaged, or the log lost what followed it.
-    fn know(&mut self, row: Row, state: FileState) {
-        let id = row.summary.id().to_owned();
-        for named in &row.summary.ids {
-            if *named == id || !self.entries.contains_key(named) {
-                self.own.insert(named.clone(), id.clone());
+    /// Takes each row of the index that fits its file and that this build can read. Returns the other rows, by their files' names,
+    /// which may have no file. A line that does not read has no row, and neither has its file.
+    fn read_index(&mut self) -> HashMap<String, Row> {
+        let mut unfit = HashMap::new();
+        let Ok(index) = File::open(self.dir.join(INDEX)) else {
+            return unfit;
+        };
+        let mut index = BufReader::new(index);
+        let mut line = Vec::new();
+        // One line at a time: macOS keeps the memory of the whole text for the process (#1720).
+        while index
+            .read_until(b'\n', &mut line)
+            .is_ok_and(|read| read > 0)
+        {
+            let row = serde_json::from_slice::<Row>(&line).ok();
+            line.clear();
+            let Some((name, row)) =
+                row.and_then(|row| Some((file_name(row.summary.ids.first()?), row)))
+            else {
+                continue;
+            };
+            let stamp = Stamp::of(&self.dir.join(&name));
+            // A row of a newer format may leave out what this build should say of its file.
+            if stamp.is_some() && row.stamp == stamp && row.summary.version <= VERSION {
+                self.know(row, FileState::Unchecked);
+            } else {
+                unfit.insert(name, row);
             }
         }
-        self.entries.insert(id, Entry { row, state });
+        unfit
+    }
+
+    /// Keeps what is known of a file.
+    fn know(&mut self, mut row: Row, state: FileState) {
+        // A row that was read has room for more in each list than it holds, and all are kept as long as the server runs.
+        row.summary.ids.shrink_to_fit();
+        row.summary.roots.shrink_to_fit();
+        row.summary.work.phases.shrink_to_fit();
+        let id = row.summary.id().to_owned();
+        for alias in &row.summary.ids[1..] {
+            self.aliases.insert(alias.clone(), id.clone());
+        }
+        self.entries.insert(id, Box::new(Entry { row, state }));
+    }
+
+    /// The own id of the session that id `id` names among the files. An id names the session that has it as its own, in memory and in
+    /// the files, and the one that has it as an alias only while there is none: a session that went on by a `/clear` goes on under the
+    /// second id as a session of its own once its file is damaged, or the log lost what followed it.
+    fn own_id(&self, id: &str) -> Option<&String> {
+        let own = self.entries.get_key_value(id).map(|(own, _)| own);
+        own.or_else(|| self.aliases.get(id))
     }
 
     /// Whether no session is stored, so no line of the log needs a look.
@@ -363,7 +395,7 @@ impl SessionFiles {
         self.entries.is_empty()
     }
 
-    /// Every stored session's summary, in no order, those of sessions that came back to memory since among them.
+    /// Every stored session's summary, in the order of their ids, those of sessions that came back to memory since among them.
     pub fn summaries(&self) -> impl Iterator<Item = &Summary> {
         self.entries.values().map(|entry| &entry.row.summary)
     }
@@ -403,12 +435,12 @@ impl SessionFiles {
 
     /// The summary of the session that has id `id`, any of its ids.
     pub fn find(&self, id: &str) -> Option<&Summary> {
-        Some(&self.entries.get(self.own.get(id)?)?.row.summary)
+        Some(&self.entries.get(self.own_id(id)?)?.row.summary)
     }
 
     /// The whole session of the file of `id`, any of its ids.
     pub fn load(&self, id: &str) -> io::Result<StoredSession> {
-        let own = self.own.get(id).ok_or(ErrorKind::NotFound)?;
+        let own = self.own_id(id).ok_or(ErrorKind::NotFound)?;
         Ok(read(&self.file(own))?.1)
     }
 
@@ -444,10 +476,10 @@ impl SessionFiles {
 
     /// The own id of the session that `id` names, in `core`'s memory or in its file: the one that has it as its own, wherever that
     /// is, else the one that has it as a `/clear` alias. Memory can answer first, as a session comes there with none of its aliases
-    /// that another has as its own (`with_ids_alone`), and `know` keeps the same rule among the files.
+    /// that another has as its own (`with_ids_alone`), and `own_id` keeps the same rule among the files.
     pub(crate) fn named(&self, core: &Studio, id: &str) -> Option<String> {
         let here = core.in_memory(id).map(|s| &s.agent.id);
-        here.or_else(|| self.own.get(id)).cloned()
+        here.or_else(|| self.own_id(id)).cloned()
     }
 
     /// The ids that name session `own` and no other, `own` its own id: that one, then the aliases memory and its file have of it.
@@ -470,7 +502,7 @@ impl SessionFiles {
 
     /// The own id of the session that has id `id`, any of its ids, when it is in its file and not in memory.
     fn out_of_memory(&self, app: &App, id: &str) -> Option<String> {
-        let own = self.own.get(id)?;
+        let own = self.own_id(id)?;
         app.core().in_memory(id).is_none().then(|| own.clone())
     }
 
@@ -592,7 +624,7 @@ impl SessionFiles {
             }
         }
         let entries = &self.entries;
-        (self.own).retain(|id, own| {
+        (self.aliases).retain(|id, own| {
             entries.contains_key(own) && (!ids.contains(id) || ids.contains(own))
         });
         self.unchecked.retain(|id| entries.contains_key(id));
@@ -619,11 +651,11 @@ impl SessionFiles {
                 fail(&file_name(id), e);
             }
         }
-        let lists = |entry: &&Entry| {
+        let lists = |entry: &Entry| {
             let named = &entry.row.summary.ids;
             !ids.contains(&named[0]) && named.iter().any(|id| ids.contains(id))
         };
-        let others: Vec<String> = (self.entries.values().filter(lists))
+        let others: Vec<String> = (self.entries.values().filter(|entry| lists(entry)))
             .map(|entry| entry.row.summary.id().to_owned())
             .collect();
         for other in others {
@@ -636,7 +668,8 @@ impl SessionFiles {
                 continue;
             }
             let stamp = Stamp::of(&self.file(&other));
-            if let Some(Entry { row, .. }) = self.entries.get_mut(&other) {
+            if let Some(entry) = self.entries.get_mut(&other) {
+                let row = &mut entry.row;
                 row.summary.ids.retain(|id| !ids.contains(id));
                 // With none, the next start reads the file again.
                 row.stamp = row.stamp.take().and(stamp);
@@ -654,14 +687,13 @@ impl SessionFiles {
         if !self.changed {
             return Ok(());
         }
-        let mut rows: Vec<&Row> = self.entries.values().map(|entry| &entry.row).collect();
-        rows.sort_by_key(|row| row.summary.id());
-        let mut text = Vec::new();
-        for row in rows {
-            text.extend(whole_json(row));
-            text.push(b'\n');
-        }
-        studio_workbench::write_atomic(&self.dir.join(INDEX), &text)?;
+        studio_workbench::write_atomic_with(&self.dir.join(INDEX), |index| {
+            for entry in self.entries.values() {
+                index.write_all(&whole_json(&entry.row))?;
+                index.write_all(b"\n")?;
+            }
+            Ok(())
+        })?;
         self.changed = false;
         Ok(())
     }
@@ -670,14 +702,14 @@ impl SessionFiles {
     /// Any other line of a stored session first brings it back to memory, with the card store's facts once the log is read
     /// `live`; a replay's end gives them to every session.
     pub(crate) fn takes(&mut self, app: &App, id: &str, at: &Position, live: bool) -> bool {
-        let Some(own) = self.own.get(id).cloned() else {
+        let Some(own) = self.own_id(id).cloned() else {
             return true;
         };
         if self.entries[&own].row.summary.covers(at) {
             // With a damaged file, what the log still has of the session is all there is.
             return !self.reads(&own);
         }
-        // An alias can name a session of its own in memory by now, whose line this is then (`know`).
+        // An alias can name a session of its own in memory by now, whose line this is then (`own_id`).
         let here = {
             let core = app.core();
             core.in_memory(id)
@@ -699,11 +731,15 @@ impl SessionFiles {
     pub(crate) fn settle(&mut self, app: &App, log: &Path, read_to: &Position) -> Option<Again> {
         let mut again: Option<Again> = None;
         let mut core = app.core();
-        let stored: Vec<Summary> = self.summaries().cloned().collect();
-        for mut summary in stored {
+        // Few are in both: a copy of every summary would leave its memory with the process (#1720).
+        let both = self
+            .summaries()
+            .filter(|summary| (summary.ids.iter()).any(|id| core.in_memory(id).is_some()));
+        let both: Vec<Summary> = both.cloned().collect();
+        for mut summary in both {
             // One that has a file of its own under an alias of this one is no copy of it.
             let own = summary.id().to_owned();
-            summary.ids.retain(|id| self.own.get(id) == Some(&own));
+            summary.ids.retain(|id| self.own_id(id) == Some(&own));
             let copies: BTreeMap<String, u64> = (summary.ids.iter())
                 .filter_map(|id| core.in_memory(id))
                 .map(|s| (s.agent.id.clone(), s.agent.started_at))

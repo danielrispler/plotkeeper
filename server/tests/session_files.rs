@@ -1525,15 +1525,54 @@ fn a_start_lists_every_stored_session_whatever_the_index_holds() {
         });
     }
 
-    let folder = Folder::new();
-    folder.write(&ended("a", "p1", MIDNIGHT));
-    folder.start(MIDNIGHT + 12 * DAY);
-    let mut rows = index(&folder);
-    let renamed = rows["a"].replace("\"name\":\"p1\"", "\"name\":\"From the index\"");
-    rows.insert("a".into(), renamed);
-    write_index(&folder, &rows);
-    let history = folder.start(MIDNIGHT + 12 * DAY).history("ended", "");
-    assert_eq!(history["rows"][0]["name"], "From the index");
+    // A line that does not read costs no other line its row.
+    for between in [&b""[..], b"{\"stamp\"\n", b"\xff\xfe\n"] {
+        let folder = Folder::new();
+        folder.write(&ended("a", "p1", MIDNIGHT));
+        folder.write(&ended("b", "p1", MIDNIGHT + HOUR));
+        folder.start(MIDNIGHT + 12 * DAY);
+        let rows = index(&folder);
+        let renamed = |id: &str| {
+            let name = format!("\"name\":\"{id} from the index\"");
+            rows[id].replace("\"name\":\"p1\"", &name)
+        };
+        let (a, b) = (renamed("a"), renamed("b"));
+        let text = [a.as_bytes(), b"\n", between, b.as_bytes()].concat();
+        std::fs::write(folder.path("sessions/index.jsonl"), text).unwrap();
+        let history = folder.start(MIDNIGHT + 12 * DAY).history("ended", "");
+        let names = [0, 1].map(|row| history["rows"][row]["name"].clone());
+        let between = String::from_utf8_lossy(between);
+        assert_eq!(
+            names,
+            ["b from the index", "a from the index"],
+            "{between:?}"
+        );
+    }
+}
+
+/// A copy that someone left beside a session's file, from before the session went on, never stands for it.
+#[test]
+fn an_older_copy_beside_a_sessions_file_does_not_stand_for_it() {
+    for indexed in [true, false] {
+        let folder = Folder::new();
+        folder.write(&ended("a", "p1", MIDNIGHT));
+        folder.start(MIDNIGHT + 12 * DAY);
+        let older = std::fs::read(folder.path("sessions/a.session")).unwrap();
+        folder.write(&ended("a", "p2", MIDNIGHT + 12 * DAY));
+        folder.start(MIDNIGHT + 23 * DAY);
+        index(&folder);
+        // On both sides of the file in whatever order the folder lists them.
+        for copy in 0..8 {
+            let copy = folder.path(&format!("sessions/a copy {copy}.session"));
+            std::fs::write(copy, &older).unwrap();
+        }
+        if !indexed {
+            std::fs::remove_file(folder.path("sessions/index.jsonl")).unwrap();
+        }
+        let history = folder.start(MIDNIGHT + 23 * DAY).history("ended", "");
+        assert_eq!(history["history"], 1, "indexed: {indexed}");
+        assert_eq!(history["rows"][0]["turns"], 2, "indexed: {indexed}");
+    }
 }
 
 /// A session whose file is damaged keeps its row, which says so, by the index or, with none, by the file's name. It does not

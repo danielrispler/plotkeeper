@@ -27,12 +27,20 @@ pub fn write_atomic(file: &Path, contents: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// [`write_atomic`] for the JSON text of `value`, which goes to the file as it is made: the text of a store can be tens of
-/// megabytes, and the allocator keeps the memory of each such text after it is freed (#1718).
+/// [`write_atomic`] for the JSON text of `value`, which goes to the file as it is made ([`write_atomic_with`]).
 pub fn write_json(file: &Path, value: &impl Serialize) -> io::Result<()> {
+    write_atomic_with(file, |out| Ok(serde_json::to_writer(out, value)?))
+}
+
+/// [`write_atomic`] for what `write` writes, which goes to the file as it is made: the text of a store can be tens of
+/// megabytes, and the allocator keeps the memory of each such text after it is freed (#1718).
+pub fn write_atomic_with(
+    file: &Path,
+    write: impl FnOnce(&mut io::BufWriter<&mut tempfile::NamedTempFile>) -> io::Result<()>,
+) -> io::Result<()> {
     let temp = temp_holding(file, |temp| {
         let mut out = io::BufWriter::new(temp);
-        serde_json::to_writer(&mut out, value)?;
+        write(&mut out)?;
         out.flush()
     })?;
     temp.persist(file)?;
