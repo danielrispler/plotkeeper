@@ -1665,11 +1665,8 @@ fn text_in(folder: &Path) -> String {
     texts.collect()
 }
 
-/// Codex's session file, made by hand with a marker in every field that holds text, tells a turn's error (#1783): only that
-/// error, on one line and with its secret out, and Codex's version with a count of the lines not known (#1787), get into the
-/// data folder, the log and the page. A start finds the error there once Codex's file is gone, and tells no count again.
-#[test]
-fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
+/// Every line logged from here on, in this test's own process.
+fn everything_logged() -> &'static Mutex<Vec<String>> {
     struct Everything(Mutex<Vec<String>>);
     impl log::Log for Everything {
         fn enabled(&self, _: &log::Metadata) -> bool {
@@ -1681,10 +1678,19 @@ fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
         fn flush(&self) {}
     }
     static LOGGED: Everything = Everything(Mutex::new(Vec::new()));
-    const MARKER: &str = "xyzzy";
-    isolated_home::set();
     log::set_logger(&LOGGED).unwrap();
     log::set_max_level(log::LevelFilter::Trace);
+    &LOGGED.0
+}
+
+/// Codex's session file, made by hand with a marker in every field that holds text, tells a turn's error (#1783): only that
+/// error, on one line and with its secret out, and Codex's version with a count of the lines not known (#1787), get into the
+/// data folder, the log and the page. A start finds the error there once Codex's file is gone, and tells no count again.
+#[test]
+fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
+    const MARKER: &str = "xyzzy";
+    isolated_home::set();
+    let logged = everything_logged();
     let sessions = std::env::home_dir().unwrap().join(".codex/sessions/2026");
     std::fs::create_dir_all(&sessions).unwrap();
     let rollout = sessions.join("rollout-made-up.jsonl");
@@ -1764,7 +1770,7 @@ fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
         });
     }
 
-    let logged = LOGGED.0.lock().unwrap().join("\n");
+    let logged = logged.lock().unwrap().join("\n");
     // Three of the lines above, told once (#1787).
     let unknown = "Codex 0.181.0 wrote 3 lines in its session file that plotkeeper doesn't know";
     assert_eq!(logged.matches(unknown).count(), 1, "{logged}");

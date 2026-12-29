@@ -71,7 +71,11 @@ impl Versions {
     ) -> io::Result<Option<String>> {
         let file = self.unknown_lines_file(agent);
         let told = version.unwrap_or(NOT_KNOWN);
-        if count == 0 || unknown_lines_in(&file).iter().any(|(_, at, _)| at == told) {
+        if count == 0
+            || unknown_lines_in(&file)
+                .iter()
+                .any(|(_, version, _)| version == told)
+        {
             return Ok(None);
         }
         append(&file, &format!("{at} {told} {count}"))?;
