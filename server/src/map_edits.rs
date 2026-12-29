@@ -104,6 +104,13 @@ struct Pending {
     /// wins the read order, until that map holds it ([`drawn`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     written: Option<String>,
+    /// The map Write to checkout last wrote there for these edits, also once another edit made `written` none: over that text the next
+    /// write keeps no copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_written: Option<String>,
+    /// Where each older map that a write replaced is kept (`personal_map::keep_replaced`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    kept: Vec<String>,
     /// The passes Update map's Keep recorded with its edits, oldest first, which an Undo of the edit or a Discard takes back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     passed: Vec<Passed>,
@@ -154,10 +161,17 @@ fn read_stored(file: &Path) -> Stored {
     let Ok(text) = fs::read(file) else {
         return Stored::default();
     };
-    serde_json::from_slice(&text).unwrap_or_else(|why| {
+    let mut stored: Stored = serde_json::from_slice(&text).unwrap_or_else(|why| {
         log::warn!("map edits: {} does not read: {why}", file.display());
         Stored::default()
-    })
+    });
+    // An earlier version keeps only `written`.
+    if let Some(pending) = &mut stored.pending
+        && pending.last_written.is_none()
+    {
+        pending.last_written = pending.written.clone();
+    }
+    stored
 }
 
 fn write_stored(file: &Path, stored: &Stored) -> Result<(), String> {
@@ -424,6 +438,8 @@ fn edit_shown(project: &str, edit: Edit, pass: Option<(&str, &str)>) -> Result<E
                 opening: None,
                 marked: BTreeSet::new(),
                 written: None,
+                last_written: None,
+                kept: Vec::new(),
                 passed: Vec::new(),
             });
             catch_up(root, &mut pending, &commit, &committed)?;
@@ -519,9 +535,11 @@ pub(crate) fn leave_off(main: &str, files: &[String]) -> Result<(), String> {
     write_edit(Path::new(main), &path, &file, &after)?;
     // The edits Write to checkout wrote, and the one Undo takes back, are known by the file's text, so it follows in both.
     let mut stored = read_stored(&file);
-    let written = stored.pending.as_mut().and_then(|p| p.written.as_mut());
+    let written = (stored.pending.iter_mut())
+        .flat_map(|pending| [pending.written.as_mut(), pending.last_written.as_mut()])
+        .flatten();
     let undone = stored.checkout.last_mut().map(|step| &mut step.after);
-    for known in written.into_iter().chain(undone) {
+    for known in written.chain(undone) {
         if same_map(known, &before) {
             known.clone_from(&after);
         }
@@ -710,7 +728,7 @@ pub fn map_edits_discard(project: String) -> Result<(), String> {
 
 /// `map_edits_write`: Write to checkout: the map `project`'s pending edits make is written to `system-map.json` in the main checkout,
 /// uncommitted. The edits stay drawn over the default branch's map, which wins the read order, until it holds what was written: the bar
-/// then offers Commit map for the file ([`drawn`]).
+/// then offers Commit map for the file ([`drawn`]). A file there whose text is in no other place is kept first ([`is_only_copy`]).
 pub fn map_edits_write(project: String) -> Result<crate::map_draft::Accepted, String> {
     let (main, read) = shown(&project)?;
     let file = edits_file(&main).ok_or("no home folder")?;
@@ -726,17 +744,35 @@ pub fn map_edits_write(project: String) -> Result<crate::map_draft::Accepted, St
     if pending.edits.is_empty() {
         return Err("There are no pending map edits to write".into());
     }
-    let path = crate::personal_map::team_file(Path::new(&main));
-    if fs::symlink_metadata(&path).is_ok_and(|found| found.file_type().is_symlink()) {
-        return Err("system-map.json in the checkout is a symbolic link: plotkeeper writes only a plain file there, so remove the link first".into());
+    let root = Path::new(&main);
+    let path = crate::personal_map::team_file(root);
+    let there = replaced_text(&path)?;
+    if let Some(there) = &there
+        && is_only_copy(root, there, &pending)
+    {
+        let kept = crate::personal_map::keep_replaced(&main, there)?;
+        let kept = kept.display().to_string();
+        if !pending.kept.contains(&kept) {
+            pending.kept.push(kept);
+            // Before the file goes, so that the bar names its copy whatever fails after that.
+            stored.pending = Some(pending.clone());
+            write_stored(&file, &stored)?;
+        }
     }
     // plotkeeper wrote it, so it is no map to ask about.
     crate::personal_map::answer(&main, pending.map.as_bytes())?;
-    let revealed = crate::personal_map::unhide(Path::new(&main))?;
+    let revealed = crate::personal_map::unhide(root)?;
+    if replaced_text(&path)? != there {
+        return Err(
+            "system-map.json in the checkout changed meanwhile, so nothing was written. Try again."
+                .into(),
+        );
+    }
     studio_workbench::write_atomic(&path, pending.map.as_bytes())
         .map_err(|e| format!("system-map.json could not be written: {e}"))?;
     revealed.stays();
     pending.written = Some(pending.map.clone());
+    pending.last_written = pending.written.clone();
     stored.pending = Some(pending);
     if let Err(why) = write_stored(&file, &stored) {
         // The map is written; the bar only offers Write again.
@@ -745,6 +781,36 @@ pub fn map_edits_write(project: String) -> Result<crate::map_draft::Accepted, St
     Ok(crate::map_draft::Accepted::Written {
         path: path.display().to_string(),
     })
+}
+
+/// The bytes of the file in `path` that Write to checkout is about to replace, none when there is none; refused for anything but a
+/// plain file.
+fn replaced_text(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let unread = |e: io::Error| format!("system-map.json in the checkout cannot be read: {e}");
+    let found = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        found => found.map_err(unread)?,
+    };
+    if found.file_type().is_symlink() {
+        return Err("system-map.json in the checkout is a symbolic link: plotkeeper writes only a plain file there, so remove the link first".into());
+    }
+    // A read of a named pipe would wait for ever.
+    if !found.is_file() {
+        return Err("system-map.json in the checkout is not a file: remove it first".into());
+    }
+    fs::read(path).map(Some).map_err(unread)
+}
+
+/// Whether `there`, the checkout's `system-map.json`, is in no other place: not what `pending` writes there or wrote last, and not
+/// `HEAD`'s, whose LF line ends git with `core.autocrlf` checks out as CRLF.
+fn is_only_copy(root: &Path, there: &[u8], pending: &Pending) -> bool {
+    let known = [Some(&pending.map), pending.last_written.as_ref()];
+    if (known.into_iter().flatten()).any(|text| text.as_bytes() == there) {
+        return false;
+    }
+    let lf = |text: &[u8]| std::str::from_utf8(text).ok().map(crate::map_setup::lf);
+    let head = crate::map_setup::committed(root, system_map::MAP_FILE);
+    !head.is_some_and(|head| head == there || lf(there).is_some_and(|text| Some(text) == lf(&head)))
 }
 
 /// `map_edits_pr`: Open a PR: the map `project`'s pending edits make proposed on a draft PR.
@@ -916,6 +982,8 @@ pub struct PendingEdits {
     pub written: bool,
     /// The checkout's `HEAD` holds that written map: committed, not yet on the default branch.
     pub committed: bool,
+    /// The path of plotkeeper's copy of each older map that Write to checkout replaced for these edits.
+    pub kept: Vec<String>,
 }
 
 /// The pending edits of the project whose main checkout is `main`, over its default branch's map at `commit`, whose text is
@@ -977,6 +1045,10 @@ pub(crate) fn drawn(
         pr: pending.pr.map(|pr| pr.number),
         written: pending.written.is_some(),
         committed: pending.written.is_some() && head_holds,
+        // The user may delete a copy.
+        kept: (pending.kept.into_iter())
+            .filter(|path| Path::new(path).exists())
+            .collect(),
     };
     Some((map, view))
 }

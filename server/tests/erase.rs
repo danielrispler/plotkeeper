@@ -492,6 +492,7 @@ const KEPT_FILES: [(&str, &[&str]); 8] = [
             "personal.json",
             "ratify-changes.json",
             "ratify.json",
+            "replaced-{id}-{n}.json",
             "scan.json",
             "server/src/back_a_law.rs {id}.json",
             "server/src/back_a_law.rs {}.json",
