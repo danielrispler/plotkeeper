@@ -1133,6 +1133,7 @@ fn the_first_start_moves_every_old_session_of_an_older_state() {
         ("state-v19-4", "2026-12-26.jsonl", 578),
         ("state-v19-5", "2026-12-26.jsonl", 895),
         ("state-v19-6", "2026-12-26.jsonl", 3_784),
+        ("state-v19-7", "2026-12-29.jsonl", 1_747),
     ] {
         let state = std::fs::read(samples.join(sample).join("studio-state.json")).unwrap();
         let mut whole = studio_core::Studio::default();
@@ -1149,8 +1150,9 @@ fn the_first_start_moves_every_old_session_of_an_older_state() {
         let filler = " ".repeat(length as usize - 1) + "\n";
         folder.append(&format!("events/{day}"), &filler);
         for id in &ids {
-            let last = whole.session(id).unwrap().agent.last_event_at;
-            let end = end(id, last + 1).to_string();
+            let session = whole.session(id).unwrap();
+            // Of the conversation it is in: one that a `/clear` left ends no row (#1784).
+            let end = end(&session.resume_id, session.agent.last_event_at + 1).to_string();
             folder.append(&format!("events/{day}"), &format!("{end}\n"));
             whole.replay(&end);
         }
