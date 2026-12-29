@@ -1747,6 +1747,16 @@ impl Session {
         }
     }
 
+    /// Whether it works in the terminal that `event` comes from, by Herdr's id of it, which alone tells two of one app apart;
+    /// where either has none, in its process. One that ended does only by its process, as another may run in its terminal now.
+    pub(crate) fn works_at(&self, event: &Event) -> bool {
+        let id = |t: &Option<crate::Terminal>| t.as_ref().and_then(|t| t.herdr.clone());
+        let terminals = id(&self.terminal).zip(id(&event.studio_terminal));
+        let terminal = terminals.map(|(own, its)| own == its);
+        let process = self.pid.is_some() && self.pid == event.studio_pid;
+        terminal != Some(false) && (process || terminal == Some(true) && !self.ended)
+    }
+
     /// Whether it is in a turn: prompted, and neither stopped nor ended since.
     pub(crate) fn in_turn(&self) -> bool {
         !self.turn_ended && !self.ended

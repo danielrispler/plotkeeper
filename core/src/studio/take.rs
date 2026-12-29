@@ -32,6 +32,15 @@ impl Studio {
         event.session_id != own_id && session.is_some_and(|s| s.subagent(own_id).is_some())
     }
 
+    /// Whether `event` is the agent's end of conversation `own_id`, which a `/clear` left before it: the row goes on in the new
+    /// one (#1784). Codex sends it about a minute after the `/clear`.
+    fn ends_cleared(&self, own_id: &str, event: &Event) -> bool {
+        let session = self.sessions.get(&event.session_id);
+        event.has(|h| matches!(h, Happened::SessionEnd))
+            && !event.written_by_studio()
+            && session.is_some_and(|s| s.resume_id != own_id)
+    }
+
     /// Keeps the session that `event` is of as the row of `own_id`, the id its line names, and of the worker that sent it when
     /// that is a conversation of its own: its lines name it alone.
     fn keep_row(&mut self, own_id: &str, event: &Event) {
@@ -65,6 +74,9 @@ impl Studio {
         }
         let continues = event.session_id != own_id && !self.rows.contains_key(&own_id);
         self.keep_row(&own_id, &event);
+        if self.ends_cleared(&own_id, &event) {
+            return Vec::new();
+        }
         if let Some(turn) = event.happened.iter().find_map(|h| match h {
             Happened::RoundExtracted(turn) => Some(turn),
             _ => None,
@@ -1329,6 +1341,10 @@ impl Take<'_> {
 
     /// A resumed session keeps its id; a compaction keeps the turn it happens in.
     fn session_start(&mut self) {
+        // The conversation a `/clear` left is over, whether or not its end came (#1784).
+        if self.event.started_from() == Some(Start::Clear) && !self.session.ended {
+            self.session_end();
+        }
         let session = &mut *self.session;
         session.ended = false;
         session.ended_stale = false;

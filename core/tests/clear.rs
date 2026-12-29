@@ -122,6 +122,36 @@ fn a_session_end_with_another_reason_still_ends_the_row() {
     assert_eq!(studio.session(NEW).unwrap().name, None);
 }
 
+/// Claude Code's hooks are async too: the start can land before the end that says `clear` (#1784).
+#[test]
+fn a_clear_whose_start_lands_first_continues_the_row() {
+    let mut lines = cleared(OLD, NEW);
+    lines.swap(6, 7);
+    let from_41 = |line: &String| {
+        let line: Value = serde_json::from_str(line).unwrap();
+        common::with(line, json!({ "studio_pid": 41 }))
+    };
+    let studio = Studio::replayed(lines.iter().map(from_41));
+
+    assert_eq!(studio.sessions().len(), 1);
+    let row = studio.sessions()[0];
+    assert_eq!(row.cleared, vec![7_100]);
+    assert_eq!((row.state, row.resume_id.as_str()), (State::YourTurn, NEW));
+}
+
+/// A session that Claude Code cleared is not the one a Codex start continues, though both are in one folder (#1784).
+#[test]
+fn a_clear_continues_no_other_agents_row() {
+    let mut lines = cleared(OLD, NEW);
+    lines.pop();
+    let start = json!({ "source": "clear" });
+    lines.push(codex(NEW, "SessionStart", 7_100, (None, None), start));
+    let studio = Studio::replayed(lines);
+
+    assert_eq!(studio.sessions().len(), 2);
+    assert_eq!(studio.session(NEW).unwrap().agent.id, NEW);
+}
+
 /// The checkpoint day's log (danielrispler/Falinks#370) holds two real clears, each a `SessionEnd` then a `SessionStart`
 /// about 60 ms later, in the main checkout.
 #[test]
@@ -175,4 +205,167 @@ fn your_turn_after_a_clear_names_the_selected_row() {
     );
     assert_eq!(due.finished, Vec::<String>::new());
     assert_eq!(due.sound, None);
+}
+
+/// One of Codex's hook lines, from a process and a Herdr terminal, each `None` where the hook found none.
+fn codex(
+    id: &str,
+    name: &str,
+    at: u64,
+    (pid, herdr): (Option<u32>, Option<&str>),
+    extra: Value,
+) -> String {
+    let mut base = common::base(id, name, FOLDER, at);
+    base["studio_agent"] = "codex".into();
+    base["transcript_path"] = format!("/home/.codex/sessions/{id}.jsonl").into();
+    base["studio_terminal"] = json!({ "program": "ghostty", "herdr": herdr });
+    if let Some(pid) = pid {
+        base["studio_pid"] = pid.into();
+    }
+    common::with(base, extra)
+}
+
+/// #1784: Codex says `clear` at the new session's first prompt, and ends the old one about a minute after the `/clear`, with
+/// the reason `other`: later than the new start in most of the recorded clears, earlier when the prompt took its time. A row:
+/// the case, where the old session and the new one ran, when the old one ended (the new one starts at 60 s), and whether
+/// they are one row. Another session works in the same folder all along, in a terminal and a process of its own.
+#[test]
+fn a_codex_clear_keeps_one_row_in_its_own_terminal_or_process() {
+    type Place = (Option<u32>, Option<&'static str>);
+    const HERE: Place = (Some(41), Some("t1"));
+    const THERE: Place = (Some(42), Some("t2"));
+    let rows: [(&str, Place, Place, Option<u64>, bool); 11] = [
+        ("the old end later", HERE, HERE, Some(100_000), true),
+        ("the old end just before", HERE, HERE, Some(59_990), true),
+        ("the old end long before", HERE, HERE, Some(20_000), true),
+        ("no old end", HERE, HERE, None, true),
+        (
+            "only the process known",
+            (Some(41), None),
+            (Some(41), None),
+            Some(100_000),
+            true,
+        ),
+        (
+            "only the terminal known",
+            (None, Some("t1")),
+            (None, Some("t1")),
+            Some(100_000),
+            true,
+        ),
+        (
+            "one process for two terminals",
+            (Some(41), Some("t1")),
+            (Some(41), Some("t3")),
+            None,
+            false,
+        ),
+        (
+            "a session that ended in the terminal before this process",
+            (Some(40), Some("t1")),
+            HERE,
+            Some(20_000),
+            false,
+        ),
+        (
+            "another terminal and process",
+            (Some(40), Some("t3")),
+            HERE,
+            None,
+            false,
+        ),
+        ("neither known", (None, None), (None, None), None, false),
+        (
+            "neither known of the old one",
+            (None, None),
+            HERE,
+            None,
+            false,
+        ),
+    ];
+    for (case, old, new, ended, one) in rows {
+        let prompt = |turn: &str| json!({ "prompt": turn, "turn_id": turn });
+        let mut lines = vec![
+            (
+                1_000,
+                codex(
+                    OLD,
+                    "SessionStart",
+                    1_000,
+                    old,
+                    json!({ "source": "startup" }),
+                ),
+            ),
+            (
+                1_100,
+                codex(OLD, "UserPromptSubmit", 1_100, old, prompt("t-1")),
+            ),
+            (
+                2_000,
+                codex(
+                    OLD,
+                    "Stop",
+                    2_000,
+                    old,
+                    json!({ "turn_id": "t-1", "last_assistant_message": "Done." }),
+                ),
+            ),
+            (
+                30_000,
+                codex(OTHER, "UserPromptSubmit", 30_000, THERE, prompt("o-1")),
+            ),
+            (
+                60_000,
+                codex(
+                    NEW,
+                    "SessionStart",
+                    60_000,
+                    new,
+                    json!({ "source": "clear" }),
+                ),
+            ),
+            (
+                60_130,
+                codex(NEW, "UserPromptSubmit", 60_130, new, prompt("t-2")),
+            ),
+        ];
+        lines.extend(ended.map(|at| {
+            (
+                at,
+                codex(OLD, "SessionEnd", at, old, json!({ "reason": "other" })),
+            )
+        }));
+        lines.sort();
+        let lines: Vec<String> = lines.into_iter().map(|(_, line)| line).collect();
+        let mut live = Studio::default();
+        for line in &lines {
+            live.apply(line);
+        }
+        let replayed = Studio::replayed(&lines);
+        assert_eq!(
+            format!("{live:?}"),
+            format!("{replayed:?}"),
+            "{case}: a restart"
+        );
+
+        assert_eq!(live.sessions().len(), if one { 2 } else { 3 }, "{case}");
+        let other = live.session(OTHER).unwrap();
+        assert!(
+            other.cleared.is_empty(),
+            "{case}: the other one is left alone"
+        );
+        assert_eq!(other.turns.len(), 1, "{case}");
+        let row = live.session(NEW).unwrap();
+        assert_eq!(row.state, State::Running, "{case}");
+        assert_eq!(row.resume_id, NEW, "{case}");
+        assert_eq!(row.agent.id, if one { OLD } else { NEW }, "{case}");
+        let turns: Vec<_> = row.turns.iter().map(|t| t.prompt.as_str()).collect();
+        let want: &[&str] = if one { &["t-1", "t-2"] } else { &["t-2"] };
+        assert_eq!(turns, want, "{case}: its history");
+        assert_eq!(
+            row.cleared,
+            if one { vec![60_000] } else { vec![] },
+            "{case}"
+        );
+    }
 }

@@ -294,6 +294,49 @@ fn a_subagents_line_does_not_move_its_session_to_the_subagents_file() {
     assert_eq!(trial.errors(), [Some(REFUSED)]);
 }
 
+/// #1784: after a `/clear` the row follows the new session's file from its start, and nothing of the old one's: neither an end
+/// that still waited for its hook, nor how far it was read, nor what it says later.
+#[test]
+fn a_cleared_row_follows_the_new_sessions_file_alone() {
+    let mut trial = Trial::new();
+    let terminal = json!({ "herdr": "t1" });
+    let start = json!({ "prompt": "go", "studio_terminal": terminal });
+    trial.hook("UserPromptSubmit", 0, "t-1", start);
+    trial.write(&(started(1, "t-1").repeat(20) + &done(5, "t-1")));
+    assert!(trial.pass(6).0.is_empty(), "the end waits for its hook");
+
+    let new = trial.file.with_file_name("rollout-new.jsonl");
+    let of_new =
+        json!({ "session_id": "thr_new", "transcript_path": new, "studio_terminal": terminal });
+    let with = |extra: Value| serde_json::from_str(&common::with(of_new.clone(), extra)).unwrap();
+    trial.hook("SessionStart", 8, "", with(json!({ "source": "clear" })));
+    trial.hook(
+        "UserPromptSubmit",
+        9,
+        "t-2",
+        with(json!({ "prompt": "next" })),
+    );
+    trial.write(&failed(10, "t-1", "the old file's own"));
+    fs::write(&new, started(9, "t-2")).unwrap();
+    assert!(trial.pass(40).0.is_empty(), "the old file says no more");
+    trial.hook("SessionEnd", 60, "", json!({ "reason": "other" }));
+    assert_eq!(trial.session().state, State::Running);
+
+    fs::write(&new, started(9, "t-2") + &failed(70, "t-2", REFUSED)).unwrap();
+    let (lines, outputs) = trial.pass(71);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["session_id"], "thr_new");
+    assert_eq!(told(&outputs), 1);
+    assert_eq!(trial.errors(), [None, Some(REFUSED)]);
+    let ended: Vec<_> = trial.session().turns.iter().map(|t| t.ended_at).collect();
+    assert_eq!(ended, [Some(T0 + 8_000), Some(T0 + 70_000)]);
+    // The hook's own end of that turn, later, adds its reply and ends nothing.
+    let stop = with(json!({ "last_assistant_message": "All done." }));
+    assert_eq!(told(&trial.hook("Stop", 72, "t-2", stop)), 0);
+    assert_eq!(trial.session().turns[1].reply, "All done.");
+    assert_eq!(trial.studio.sessions().len(), 1);
+}
+
 /// The hook gives a turn it saw no end of its end trees on the next prompt's line, so the turn's files are found then.
 #[test]
 fn a_turn_the_file_ended_takes_its_end_trees_from_the_next_prompts_line() {
