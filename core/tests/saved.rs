@@ -1,7 +1,7 @@
 //! Saved state (danielrispler/plotkeeper#134): a launch that takes the state a replay made, and
 //! replays only the log's tail, gives what a full replay of the log gives.
 
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 use studio_core::{Position, StoredSession, Studio, line_session, whole_json};
 
@@ -175,6 +175,25 @@ fn worker_first() -> (String, Vec<String>) {
     ("agy's worker before its root, built here".into(), lines)
 }
 
+/// Codex's two workers, with what its session's file and one's own say of them between their lines (#1785).
+fn codex_workers() -> (String, Vec<String>) {
+    let mut lines = crate::codex::two_workers();
+    let says = |name: &str, at: u64, of: Value| {
+        let line = json!({ "studio_agent": "codex", "session_id": "thr_7f3c2a", "hook_event_name": name,
+            "studio_received_ms": at });
+        crate::common::with(line, of)
+    };
+    let started = |id: &str, call: &str| {
+        let of = json!({ "studio_subagent": id, "tool_use_id": call });
+        says(studio_core::SUBAGENT_STARTED, 12, of)
+    };
+    let ended = json!({ "studio_subagent": "a-1", "studio_status": "failed" });
+    lines.insert(11, started("a-1", "s-1"));
+    lines.push(started("a-2", "s-2"));
+    lines.push(says(studio_core::SUBAGENT_ENDED, 17, ended));
+    ("Codex's workers, built here".into(), lines)
+}
+
 /// The planning session's saved state holds its round's block: resumed before the newer round, it needs Daniel since
 /// that round.
 /// A round's block, and Codex's question (#1435), which no call holds.
@@ -220,6 +239,7 @@ fn a_launch_with_saved_state_gives_what_a_full_replay_gives() {
         late(),
         workers(),
         worker_first(),
+        codex_workers(),
     ]
     .into_iter()
     .chain(fixtures())
@@ -555,9 +575,16 @@ fn stored_at(lines: &[String], at: usize) -> Studio {
 /// every agent: also by an id a `/clear` gave it, by a subagent's line, and with agy's own state of it.
 #[test]
 fn a_session_that_left_memory_and_came_back_is_the_one_that_never_left() {
-    for (name, lines) in [resumed_pid(), planning(), cleared(), late(), workers()]
-        .into_iter()
-        .chain(fixtures())
+    for (name, lines) in [
+        resumed_pid(),
+        planning(),
+        cleared(),
+        late(),
+        workers(),
+        codex_workers(),
+    ]
+    .into_iter()
+    .chain(fixtures())
     {
         let full = format!("{:#?}", replayed(&file(&lines)));
         for at in [1, lines.len() / 2, lines.len() - 1, lines.len()] {

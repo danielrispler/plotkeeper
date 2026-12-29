@@ -10,8 +10,11 @@
 //! December 2026). A file can hold older versions' lines, so their names count as known.
 
 use crate::{
-    INTERRUPTED, Session, State, Studio, TURN_ENDED, event::failure_reason,
-    session::STALE_AFTER_MS, transcript::unix_ms,
+    INTERRUPTED, SUBAGENT_ENDED, SUBAGENT_STARTED, Session, State, Studio, Subagent, TURN_ENDED,
+    codex::CODEX,
+    event::failure_reason,
+    session::STALE_AFTER_MS,
+    transcript::{WRITTEN_BEFORE, unix_ms},
 };
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
@@ -41,7 +44,7 @@ const OTHER_RECORDS: [&str; 11] = [
 ];
 
 /// The events that are not read, by their payload's `type`.
-const OTHER_EVENTS: [&str; 32] = [
+const OTHER_EVENTS: [&str; 30] = [
     "agent_message",
     "agent_reasoning",
     "agent_reasoning_raw_content",
@@ -59,11 +62,9 @@ const OTHER_EVENTS: [&str; 32] = [
     "exited_review_mode",
     "guardian_assessment",
     "image_generation_end",
-    "item_completed",
     "mcp_tool_call_end",
     "patch_apply_end",
     "raw_response_completed",
-    "sub_agent_activity",
     "task_started",
     "thread_goal_updated",
     "thread_rolled_back",
@@ -88,6 +89,20 @@ pub(crate) struct SessionFile {
     told: (bool, bool),
     /// The ends not yet taken (`Session::take_ends`).
     ends: Vec<End>,
+    /// What it said of the subagents its agent started, not yet taken (`Session::take_subagents`).
+    activity: Vec<Activity>,
+}
+
+/// What a session file says of a subagent that its agent started.
+#[derive(Clone, Debug, PartialEq)]
+struct Activity {
+    /// In Unix milliseconds.
+    at: u64,
+    /// The subagent whose own file says it; `None` for the session's.
+    by: Option<String>,
+    child: String,
+    /// The call that started it; `None` when it says that the subagent completed.
+    call: Option<String>,
 }
 
 /// What a session's file says of the agent that writes it.
@@ -205,6 +220,22 @@ impl SessionFile {
         let how = match kind.as_str() {
             "task_complete" | "turn_complete" => How::Done,
             "turn_aborted" => How::Interrupted,
+            // Which of the two says that a call started a subagent is the file's history mode's (`codex-rs/rollout/src/policy.rs`);
+            // that one completed is an item in both.
+            "sub_agent_activity" => return self.take_activity(payload, at),
+            "item_completed" => {
+                #[derive(Deserialize)]
+                struct Completed<'a> {
+                    #[serde(borrow)]
+                    item: &'a RawValue,
+                }
+                let item = serde_json::from_str::<Completed>(payload).ok()?.item.get();
+                let Kind { r#type: kind } = serde_json::from_str(item).ok()?;
+                if kind != "SubAgentActivity" {
+                    return Some(());
+                }
+                return self.take_activity(item, at);
+            }
             other => return OTHER_EVENTS.contains(&other).then_some(()),
         };
         let Ended { turn_id, error } = serde_json::from_str(payload).ok()?;
@@ -213,6 +244,31 @@ impl SessionFile {
             let how = error.map_or(how, |said| How::Failed(said.message));
             self.ends.push(End { turn, at, how });
         }
+        Some(())
+    }
+
+    /// Takes what `said`, an event or an item, says of a subagent.
+    fn take_activity(&mut self, said: &str, at: u64) -> Option<()> {
+        #[derive(Deserialize)]
+        struct Said {
+            #[serde(alias = "event_id")]
+            id: String,
+            agent_thread_id: String,
+            kind: String,
+        }
+        let said: Said = serde_json::from_str(said).ok()?;
+        let call = match said.kind.as_str() {
+            "started" => Some(said.id),
+            "completed" => None,
+            "interacted" | "interrupted" => return Some(()),
+            _ => return None,
+        };
+        self.activity.push(Activity {
+            at,
+            by: None,
+            child: said.agent_thread_id,
+            call,
+        });
         Some(())
     }
 }
@@ -254,6 +310,77 @@ impl Session {
         }
         due
     }
+
+    /// Reads the files of its running subagents, each the one that subagent's own hook lines named, and returns the event log
+    /// lines, each once, that say which call started a subagent and that one ended (#1785).
+    fn follow_subagents(&mut self, now: u64, sessions: &Path) -> Vec<Value> {
+        let (id, waits) = (self.resume_id.clone(), |at: u64| {
+            now.saturating_sub(at) < GRACE
+        });
+        let line = |name: &str, child: &str, at: u64| {
+            json!({ "studio_agent": CODEX, "session_id": id, "hook_event_name": name, "studio_subagent": child,
+                "studio_received_ms": at })
+        };
+        let ended = |child: &str, how: &How, at: u64| {
+            let mut line = line(SUBAGENT_ENDED, child, at);
+            line["studio_status"] = match how {
+                How::Done => "completed",
+                How::Interrupted => "interrupted",
+                How::Failed(_) => "failed",
+            }
+            .into();
+            line
+        };
+        let mut ends = Vec::new();
+        let running = |a: &&mut Subagent| a.ended_at.is_none() && !a.file.is_empty();
+        for agent in self.agents.iter_mut().filter(running) {
+            let since = agent.agent.started_at.saturating_sub(WRITTEN_BEFORE);
+            let file = &mut agent.session_file;
+            file.follow(Path::new(&agent.file), sessions, since).ok();
+            let child = &agent.agent.id;
+            // Its file can begin with a copy of its session's, whose ends are of other turns.
+            file.ends.retain(|end| {
+                let own = agent.file_turn.as_ref() == Some(&end.turn);
+                if own {
+                    ends.push(ended(child, &end.how, end.at));
+                }
+                !own && waits(end.at)
+            });
+            let said = file.activity.drain(..).map(|said| Activity {
+                by: Some(child.clone()),
+                ..said
+            });
+            self.session_file.activity.extend(said);
+        }
+
+        let mut lines: Vec<Value> = Vec::new();
+        for said in std::mem::take(&mut self.session_file.activity) {
+            let child = &said.child;
+            let known = self.subagent(child);
+            if let Some(call) = &said.call {
+                // A copy of another's file names calls that are not this one's.
+                if (self.spawns.iter()).any(|s| s.call == *call && s.by == said.by) {
+                    let mut line = line(SUBAGENT_STARTED, child, said.at);
+                    line["tool_use_id"] = call.as_str().into();
+                    lines.push(line);
+                    continue;
+                }
+            } else {
+                // One that made no call has no hook line, so its own file is not known.
+                let silent = |a: &Subagent| a.ended_at.is_none() && a.file.is_empty();
+                let found = || lines.iter().any(|l| l["studio_subagent"] == **child);
+                if known.map_or_else(found, silent) {
+                    lines.push(ended(child, &How::Done, said.at));
+                    continue;
+                }
+            }
+            if known.is_none_or(|_| said.call.is_some()) && waits(said.at) {
+                self.session_file.activity.push(said);
+            }
+        }
+        lines.extend(ends);
+        lines
+    }
 }
 
 impl Studio {
@@ -264,7 +391,8 @@ impl Studio {
 
     /// Reads what was added to the session files of the agents whose turns can end with no hook
     /// (`Capabilities::turn_ends_in_file`), and returns the event log lines, each once, that end the turns no hook ended by
-    /// `now`. An error's words go through `clean` first, which takes their secrets out, or gives `None` when it cannot.
+    /// `now`, and say what became of the subagents (`Session::follow_subagents`). An error's words go through `clean` first,
+    /// which takes their secrets out, or gives `None` when it cannot.
     pub fn follow_session_files(
         &mut self,
         now: u64,
@@ -299,22 +427,26 @@ impl Studio {
                 }
                 lines.push(line);
             }
+            lines.extend(session.follow_subagents(now, sessions));
         }
         lines
     }
 
     /// What the files read say of their agents that they did not before: each once its version is known, and once it has lines
-    /// of no known shape. A start reads every file again, so it says the same again.
+    /// of no known shape. A session speaks for its subagents' files too, with the most such lines that one file has, so a
+    /// changed format is told once and not once for each (#1785). A start reads every file again, so it says the same again.
     pub fn session_files_said(&mut self) -> Vec<FileSaid> {
         let mut said = Vec::new();
         for session in self.sessions.values_mut() {
+            let theirs = session.agents.iter().map(|a| a.session_file.unknown).max();
             let file = &mut session.session_file;
-            let now = (file.version.is_some(), file.unknown > 0);
+            let unknown = file.unknown.max(theirs.unwrap_or_default());
+            let now = (file.version.is_some(), unknown > 0);
             if std::mem::replace(&mut file.told, now) != now {
                 said.push(FileSaid {
                     agent: session.capabilities.agent,
                     version: file.version.clone(),
-                    unknown_lines: file.unknown,
+                    unknown_lines: unknown,
                 });
             }
         }

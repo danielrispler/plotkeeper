@@ -78,6 +78,22 @@ pub(crate) enum Happened {
     WorksForSession {
         starts: bool,
     },
+    /// The spawn's response, which names the subagent's task and not the subagent: Codex's (#1785).
+    TaskSpawned {
+        call: String,
+        task: String,
+    },
+    /// The session file says that call `call` started subagent `child`: Codex's (#1785).
+    SubagentFound {
+        child: String,
+        call: String,
+    },
+    /// The subagent that sent the line has a session file of its own, at `file`, and turns of its own, this one `turn`:
+    /// Codex's (#1785).
+    OwnThread {
+        file: String,
+        turn: Option<String>,
+    },
     /// The model the session runs at, as the agent last said.
     Model(String),
     /// How full the session's context is, in tokens, where its agent's hooks say (OpenCode's, #719);

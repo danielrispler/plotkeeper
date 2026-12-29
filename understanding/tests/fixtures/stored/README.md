@@ -174,6 +174,11 @@ first in `file`, the others in `more_files`, left out when there are none, #1784
 and patched three, one of them moved. `FORMAT` stayed 19: the older samples' rows, with no `more_files`, are on their one file.
 `understanding/tests/stored_fixtures.rs` loads it.
 
+`state-v19-8/` holds `studio-state.json`, the saved state at format 19 as written once a Codex session keeps its subagents (#1785): the calls
+that started one and name only its task (`spawns`), and on a subagent its own session file and turn (`file`, `file_turn`). One Codex session
+that started two, of which one is known. `FORMAT` stayed 19: the older samples read with none, and an older build passes over the fields.
+`understanding/tests/stored_fixtures.rs` loads it.
+
 `pr-brief-v14/` holds a stored PR brief and a stored part catch-up as written once each keeps what the secret check removed from its
 requests (`removed`, left out when empty). `understanding/tests/pr_brief.rs` loads both; the older samples read with none.
 

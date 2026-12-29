@@ -4,7 +4,7 @@
 use crate::common;
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::PathBuf};
-use studio_core::{Output, Session, State, Studio};
+use studio_core::{Output, Parent, Session, State, Studio};
 
 const ID: &str = "thr_made_up";
 /// 2026-12-29T10:00:00Z.
@@ -50,6 +50,35 @@ fn aborted(seconds: u64, turn: &str) -> String {
     )
 }
 
+/// The two ways a session's file says that its call `call` started subagent `id`: as an event, and as an item, by its history mode.
+fn found(seconds: u64, call: &str, id: &str) -> [String; 2] {
+    let path = "/root/some_task";
+    let says =
+        json!({ "event_id": call, "agent_thread_id": id, "agent_path": path, "kind": "started" });
+    [
+        event(seconds, "sub_agent_activity", "t-1", says),
+        activity(seconds, "started", call, id),
+    ]
+}
+
+/// An item of a session's file about subagent `id`.
+fn activity(seconds: u64, kind: &str, item: &str, id: &str) -> String {
+    let item = json!({ "type": "SubAgentActivity", "id": item, "agent_thread_id": id, "agent_path": "/root/some_task",
+        "kind": kind });
+    event(seconds, "item_completed", "t-1", json!({ "item": item }))
+}
+
+fn ran(id: &str) -> Value {
+    json!({ "tool_name": "Bash", "tool_use_id": id, "tool_input": { "command": "ls" } })
+}
+
+fn append(file: &PathBuf, text: &str) {
+    let mut file = (fs::OpenOptions::new().create(true).append(true))
+        .open(file)
+        .unwrap();
+    file.write_all(text.as_bytes()).unwrap();
+}
+
 /// A session and its file, in a sessions folder that lasts as long as it. The studio's clock is `now`.
 struct Trial {
     dir: tempfile::TempDir,
@@ -90,12 +119,38 @@ impl Trial {
     }
 
     fn write(&self, text: &str) {
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.file)
-            .unwrap();
-        file.write_all(text.as_bytes()).unwrap();
+        append(&self.file, text);
+    }
+
+    /// Subagent `id`'s own session file, beside its session's.
+    fn file_of(&self, id: &str) -> PathBuf {
+        self.file.with_file_name(format!("rollout-{id}.jsonl"))
+    }
+
+    /// Subagent `id`'s hook line `name`, of its own turn `t-<id>`.
+    fn worker(&mut self, id: &str, name: &str, seconds: u64, extra: Value) -> Vec<Output> {
+        let of =
+            json!({ "agent_id": id, "agent_type": "default", "transcript_path": self.file_of(id) });
+        let extra = serde_json::from_str(&common::with(of, extra)).unwrap();
+        self.hook(name, seconds, &format!("t-{id}"), extra)
+    }
+
+    /// The session's call `call`, which starts a subagent on `task`, in turn `turn`.
+    fn spawns(&mut self, seconds: u64, turn: &str, call: &str, task: &str) {
+        let input = json!({ "tool_name": "collaborationspawn_agent", "tool_use_id": call,
+            "tool_input": { "message": "gAAAAsealed", "task_name": task },
+            "tool_response": format!(r#"{{"task_name":"/root/{task}"}}"#) });
+        self.hook("PreToolUse", seconds, turn, input.clone());
+        self.hook("PostToolUse", seconds, turn, input);
+    }
+
+    /// Each subagent's name, status and end, in seconds after `T0`.
+    fn workers(&self) -> Vec<(&str, String, Option<u64>)> {
+        let agents = self.session().agents.iter();
+        let after = |at: u64| (at - T0) / 1000;
+        agents
+            .map(|a| (a.name.as_str(), a.status.to_string(), a.ended_at.map(after)))
+            .collect()
     }
 
     /// One pass of the server's loop `seconds` after `T0`: the lines the files gave, taken from the event log.
@@ -292,6 +347,195 @@ fn a_subagents_line_does_not_move_its_session_to_the_subagents_file() {
     trial.write(&failed(5, "t-1", REFUSED));
     trial.pass(6);
     assert_eq!(trial.errors(), [Some(REFUSED)]);
+}
+
+/// Two subagents whose first calls come in the other order than their spawns: each has the task of the call that started it,
+/// as the session's file says, and ends as its own file says (#1785). A row is how the second one ends.
+#[test]
+fn two_workers_have_the_tasks_of_their_spawns_and_end_as_their_own_files_say() {
+    let rows = [
+        ("done", done(30, "t-b"), "completed"),
+        ("an error", failed(30, "t-b", REFUSED), "failed"),
+        ("cut short", aborted(30, "t-b"), "interrupted"),
+    ];
+    for (shape, (case, end, status)) in [0, 1]
+        .into_iter()
+        .flat_map(|s| rows.clone().map(|r| (s, r)))
+    {
+        let mut trial = Trial::prompted();
+        trial.spawns(1, "t-1", "c-a", "read_docs");
+        trial.spawns(1, "t-1", "c-b", "fix_tests");
+        trial.worker("b", "PreToolUse", 5, ran("b-1"));
+        trial.worker("a", "PreToolUse", 6, ran("a-1"));
+        let (a, b) = (found(1, "c-a", "a"), found(1, "c-b", "b"));
+        trial.write(&(a[shape].clone() + &b[shape]));
+        assert_eq!(trial.pass(7).0.len(), 2, "{case}");
+        assert!(trial.pass(8).0.is_empty(), "{case}: said once");
+        // A subagent's file can begin with what its session did, in lines written anew.
+        let copied = started(5, "t-1") + &done(5, "t-1") + &b[shape];
+        append(&trial.file_of("b"), &(copied + &started(5, "t-b") + &end));
+        append(&trial.file_of("a"), &started(6, "t-a"));
+
+        let (lines, _) = trial.pass(31);
+        assert_eq!(lines.len(), 1, "{case}: {lines:?}");
+        assert!(!lines[0].to_string().contains(REFUSED), "{case}");
+        let running = ("read_docs", "running".to_owned(), None);
+        let ended = ("fix_tests", status.to_owned(), Some(30));
+        assert_eq!(trial.workers(), [ended.clone(), running], "{case}");
+        assert_eq!(trial.session().state, State::Running, "{case}");
+        assert!(trial.pass(60).0.is_empty(), "{case}: said once");
+        // A subagent outlives its session's turn, and ends with the session.
+        trial.hook("Stop", 61, "t-1", json!({}));
+        assert_eq!(trial.workers()[1].1, "running", "{case}");
+        trial.hook("SessionEnd", 70, "", json!({ "reason": "other" }));
+        let over = ("read_docs", "completed".to_owned(), Some(70));
+        assert_eq!(trial.workers(), [ended, over], "{case}");
+    }
+}
+
+/// A subagent that makes no call sends no hook line: the session's file alone names it and says that it completed (#1785).
+#[test]
+fn a_worker_that_makes_no_call_is_shown_and_ends_as_its_sessions_file_says() {
+    let mut trial = Trial::prompted();
+    trial.spawns(1, "t-1", "c-a", "think");
+    trial.write(&found(1, "c-a", "a")[0]);
+    trial.pass(2);
+    assert_eq!(trial.workers(), [("think", "running".into(), None)]);
+    assert_eq!(trial.session().agents[0].turn, Some(0));
+    trial.write(&activity(9, "completed", "subagent-completed-t-a", "a"));
+    trial.pass(10);
+    assert_eq!(trial.workers(), [("think", "completed".into(), Some(9))]);
+    assert!(trial.pass(11).0.is_empty());
+
+    // plotkeeper was not running meanwhile: one pass finds both.
+    let mut later = Trial::prompted();
+    later.spawns(1, "t-1", "c-a", "think");
+    fs::copy(&trial.file, &later.file).unwrap();
+    later.pass(3600);
+    assert_eq!(later.workers(), trial.workers());
+}
+
+/// A subagent starts one too: its own file says which, and the row is under it (#1785).
+#[test]
+fn a_worker_that_a_worker_started_is_under_it() {
+    let mut trial = Trial::prompted();
+    trial.spawns(1, "t-1", "c-a", "fix_tests");
+    trial.worker("a", "PreToolUse", 2, ran("a-1"));
+    let spawn = json!({ "tool_name": "collaborationspawn_agent", "tool_use_id": "c-n",
+        "tool_input": { "message": "gAAAAsealed", "task_name": "look" },
+        "tool_response": r#"{"task_name":"/root/fix_tests/look"}"# });
+    trial.worker("a", "PreToolUse", 3, spawn.clone());
+    trial.worker("a", "PostToolUse", 3, spawn);
+    trial.write(&found(1, "c-a", "a")[0]);
+    append(&trial.file_of("a"), &found(3, "c-n", "n")[0]);
+    trial.pass(4);
+    let parents: Vec<_> = (trial.session().agents.iter())
+        .map(|a| (a.name.as_str(), a.parent.clone(), a.turn))
+        .collect();
+    let under = Parent::Agent("a".into());
+    assert_eq!(
+        parents,
+        [
+            ("fix_tests", Parent::Session, Some(0)),
+            ("look", under, Some(0))
+        ]
+    );
+}
+
+/// A subagent that its session gives more to do runs again at its next call, in a turn of its own that ends as the first did.
+#[test]
+fn a_worker_given_more_to_do_runs_again_until_that_turn_ends() {
+    let mut trial = Trial::prompted();
+    trial.spawns(1, "t-1", "c-a", "fix_tests");
+    trial.worker("a", "PreToolUse", 2, ran("a-1"));
+    append(&trial.file_of("a"), &(done(5, "t-a") + &started(9, "t-a2")));
+    trial.pass(6);
+    let more = json!({ "turn_id": "t-a2" });
+    let call = serde_json::from_str(&common::with(ran("a-2"), more)).unwrap();
+    trial.worker("a", "PreToolUse", 10, call);
+    trial.pass(30);
+    assert_eq!(trial.workers(), [("fix_tests", "running".into(), None)]);
+    append(&trial.file_of("a"), &failed(31, "t-a2", REFUSED));
+    trial.pass(32);
+    assert_eq!(trial.workers(), [("fix_tests", "failed".into(), Some(31))]);
+    assert_eq!(trial.session().agents[0].ends, [T0 + 5_000, T0 + 31_000]);
+}
+
+/// A subagent's own file is read under the rules of its session's: one outside Codex's sessions folder is not opened.
+#[test]
+fn a_workers_file_outside_codexs_sessions_folder_is_not_read() {
+    for (inside, status) in [(true, "completed"), (false, "running")] {
+        let mut trial = Trial::prompted();
+        let mut file = trial.file_of("a");
+        if !inside {
+            file = trial.dir.path().join("elsewhere.jsonl");
+        }
+        append(&file, &done(5, "t-a"));
+        let call = common::with(ran("a-1"), json!({ "transcript_path": file }));
+        trial.worker("a", "PreToolUse", 2, serde_json::from_str(&call).unwrap());
+        trial.pass(60);
+        assert_eq!(trial.workers()[0].1, status, "inside: {inside}");
+    }
+}
+
+/// Two spawns of two turns whose first call names neither: once the file says which it was, its calls are of the turn that
+/// started it.
+#[test]
+fn a_workers_first_calls_move_to_the_turn_that_started_it() {
+    let mut trial = Trial::prompted();
+    trial.spawns(1, "t-1", "c-a", "read_docs");
+    trial.hook("Stop", 2, "t-1", json!({}));
+    trial.hook("UserPromptSubmit", 3, "t-2", json!({ "prompt": "on" }));
+    trial.spawns(4, "t-2", "c-b", "fix_tests");
+    let edit = json!({ "tool_name": "apply_patch", "tool_use_id": "a-1",
+        "tool_input": { "command": "*** Update File: a.ts\n@@\n-a\n+b" } });
+    trial.worker("a", "PreToolUse", 5, edit.clone());
+    trial.write(&(found(1, "c-a", "a")[0].clone() + &found(4, "c-b", "b")[0]));
+    trial.pass(6);
+    trial.worker("a", "PostToolUse", 7, edit);
+
+    let session = trial.session();
+    let turns: Vec<_> = (session.agents.iter())
+        .map(|a| (a.name.as_str(), a.turn))
+        .collect();
+    assert_eq!(turns, [("read_docs", Some(0)), ("fix_tests", Some(1))]);
+    let row = session.ledger.row(Some("a"), "a-1").unwrap();
+    assert_eq!(row.turn, Some(0));
+    assert_eq!(session.ledger.file("/w/repo/a.ts").count(), 1);
+}
+
+/// #1784: a `/clear` starts a new conversation in the row, so the subagents of the one before are over: a late line of one
+/// is a step of it, and runs it no more.
+#[test]
+fn a_clear_ends_the_workers_of_the_conversation_it_left() {
+    let mut trial = Trial::new();
+    let terminal = json!({ "herdr": "t1" });
+    let start = json!({ "prompt": "go", "studio_terminal": terminal });
+    trial.hook("UserPromptSubmit", 0, "t-1", start);
+    trial.spawns(1, "t-1", "c-a", "read_docs");
+    trial.worker("a", "PreToolUse", 2, ran("a-1"));
+    trial.spawns(3, "t-1", "c-b", "never_seen");
+    let new = json!({ "session_id": "thr_new", "source": "clear", "studio_terminal": terminal,
+        "transcript_path": trial.file_of("new") });
+    trial.hook("SessionStart", 8, "", new);
+    let over = [("read_docs", "completed".to_owned(), Some(8))];
+    assert_eq!(trial.workers(), over);
+
+    trial.worker("a", "PreToolUse", 9, ran("a-2"));
+    trial.pass(10);
+    assert_eq!(trial.workers(), over);
+    assert!(trial.session().ledger.row(Some("a"), "a-2").is_some());
+    assert_eq!(trial.studio.sessions().len(), 1);
+    // The new conversation's own runs.
+    trial.hook(
+        "UserPromptSubmit",
+        11,
+        "t-2",
+        json!({ "session_id": "thr_new", "prompt": "on" }),
+    );
+    let call = common::with(ran("n-1"), json!({ "session_id": "thr_new" }));
+    trial.worker("n", "PreToolUse", 12, serde_json::from_str(&call).unwrap());
+    assert_eq!(trial.workers()[1], ("n", "running".into(), None));
 }
 
 /// #1784: after a `/clear` the row follows the new session's file from its start, and nothing of the old one's: neither an end
@@ -694,6 +938,44 @@ fn a_session_file_says_its_version_once_and_that_it_has_unknown_lines_once_until
     assert_eq!(said(&mut again.studio), [("codex", version, 3)]);
 }
 
+/// Its subagents' files are read by the same reader, so what none of them knows is told once for the session (#1787).
+#[test]
+fn unknown_lines_in_two_workers_files_are_told_once_with_their_sessions() {
+    let mut trial = Trial::prompted();
+    trial.write(&record(
+        0,
+        "session_meta",
+        json!({ "cli_version": "0.181.0" }),
+    ));
+    for id in ["a", "b"] {
+        trial.worker(id, "PreToolUse", 1, ran(id));
+        append(&trial.file_of(id), &record(1, "telepathy", json!({})));
+    }
+    let changed = ("codex", Some("0.181.0".to_owned()), 1);
+    trial.pass(2);
+    assert_eq!(said(&mut trial.studio), [changed]);
+    append(&trial.file_of("b"), &record(3, "telepathy", json!({})));
+    trial.pass(4);
+    assert_eq!(said(&mut trial.studio), []);
+}
+
+/// A subagent's failure from while plotkeeper was not running is no news.
+#[test]
+fn a_workers_failure_found_long_after_it_happened_raises_no_notice() {
+    for (after, notices) in [(5, 1), (3600, 0)] {
+        let mut trial = Trial::prompted();
+        let edit = json!({ "tool_name": "apply_patch", "tool_use_id": "a-1",
+            "tool_input": { "command": "*** Update File: a.ts" } });
+        trial.worker("a", "PreToolUse", 1, edit.clone());
+        trial.worker("a", "PostToolUse", 2, edit);
+        append(&trial.file_of("a"), &failed(5, "t-a", REFUSED));
+        let (_, outputs) = trial.pass(5 + after);
+        assert_eq!(trial.workers()[0].1, "failed", "{after} s after");
+        let failures = (outputs.iter()).filter(|o| matches!(o, Output::Failed { .. }));
+        assert_eq!(failures.count(), notices, "{after} s after: {outputs:?}");
+    }
+}
+
 /// A day of passes over a file that grows now and then leaves its bytes and times as Codex left them.
 #[test]
 fn a_day_of_reading_changes_neither_the_files_bytes_nor_its_times() {
@@ -752,7 +1034,18 @@ fn a_restart_keeps_the_end_when_the_file_is_gone() {
     assert_eq!(again.session(ID).unwrap().turns, trial.session().turns);
     assert_eq!(again.session(ID).unwrap().state, State::YourTurn);
     // Its session deleted for good, the line makes no new one.
-    assert!(Studio::replayed(&log[1..]).session(ID).is_none());
+    let mut subagents = Trial::prompted();
+    subagents.spawns(1, "t-1", "c-a", "think");
+    subagents.write(&(found(1, "c-a", "a")[0].clone() + &activity(9, "completed", "done", "a")));
+    let (told, _) = subagents.pass(10);
+    assert_eq!(told.len(), 2);
+    for line in log[1..]
+        .iter()
+        .cloned()
+        .chain(told.iter().map(Value::to_string))
+    {
+        assert!(Studio::replayed([&line]).session(ID).is_none(), "{line}");
+    }
 }
 
 /// A resume can move the session to another file, which is read from its start.
