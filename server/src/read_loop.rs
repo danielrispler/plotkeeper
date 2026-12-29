@@ -367,8 +367,8 @@ pub struct Follower {
     sent: Sent,
     /// When the sessions' agent processes were last checked (#330).
     checked: Option<Instant>,
-    /// The turn ends an agent's session file told that are not in the log yet (#1783).
-    file_ends: Vec<serde_json::Value>,
+    /// The lines on what the agents' session files told of their turns (#1783) and subagents (#1785) that are not in the log yet.
+    file_lines: Vec<serde_json::Value>,
 }
 
 impl Follower {
@@ -426,7 +426,7 @@ impl Follower {
             versions: Versions::beside(log),
             sent: Sent::default(),
             checked: None,
-            file_ends: Vec::new(),
+            file_lines: Vec::new(),
         }
     }
 
@@ -465,7 +465,7 @@ impl Follower {
         // Reads the transcripts' lines and nothing else (`AGENTS.md`).
         let transcripts_changed = app.core().follow_transcripts(report);
         if self.live {
-            self.end_turns_by_file(app, check);
+            self.log_session_files(app, check);
             let said = app.core().session_files_said();
             for file in said {
                 let (agent, version, now) = (file.agent, file.version.as_deref(), millis());
@@ -501,19 +501,19 @@ impl Follower {
         app.events.replayed();
     }
 
-    /// Writes the turn ends that only an agent's session file told (#1783) to the log, which the next pass reads. `retry` writes
-    /// again what the log did not take before.
-    fn end_turns_by_file(&mut self, app: &App, retry: bool) {
+    /// Writes what only the agents' session files told, a turn's end (#1783) and a subagent's start and end (#1785), to the log,
+    /// which the next pass reads. `retry` writes again what the log did not take before.
+    fn log_session_files(&mut self, app: &App, retry: bool) {
         let clean = |said: &str| Some(Cleared::check(said).ok()?.text().to_owned());
         let found = app.core().follow_session_files(millis(), clean);
-        let retry = retry && !self.file_ends.is_empty();
+        let retry = retry && !self.file_lines.is_empty();
         if found.is_empty() && !retry {
             return;
         }
-        self.file_ends.extend(found);
-        match append_to(&self.log, &self.file_ends) {
-            Ok(()) => self.file_ends.clear(),
-            Err(e) => log::warn!("end the turns their session file ended: {e}"),
+        self.file_lines.extend(found);
+        match append_to(&self.log, &self.file_lines) {
+            Ok(()) => self.file_lines.clear(),
+            Err(e) => log::warn!("log the turns and subagents the session files told of: {e}"),
         }
     }
 
@@ -866,3 +866,6 @@ fn notify(app: &App) {
             .emit("finished", serde_json::to_value(&due.finished).unwrap());
     }
 }
+
+#[cfg(test)]
+mod tests;
