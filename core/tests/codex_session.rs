@@ -4,7 +4,7 @@
 use crate::common;
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::PathBuf};
-use studio_core::{Output, Session, State, Studio};
+use studio_core::{Output, Parent, Session, State, Studio};
 
 const ID: &str = "thr_made_up";
 /// 2026-12-29T10:00:00Z.
@@ -413,6 +413,33 @@ fn a_worker_that_makes_no_call_is_shown_and_ends_as_its_sessions_file_says() {
     fs::copy(&trial.file, &later.file).unwrap();
     later.pass(3600);
     assert_eq!(later.workers(), trial.workers());
+}
+
+/// A subagent starts one too: its own file says which, and the row is under it (#1785).
+#[test]
+fn a_worker_that_a_worker_started_is_under_it() {
+    let mut trial = Trial::prompted();
+    trial.spawns(1, "t-1", "c-a", "fix_tests");
+    trial.worker("a", "PreToolUse", 2, ran("a-1"));
+    let spawn = json!({ "tool_name": "collaborationspawn_agent", "tool_use_id": "c-n",
+        "tool_input": { "message": "gAAAAsealed", "task_name": "look" },
+        "tool_response": r#"{"task_name":"/root/fix_tests/look"}"# });
+    trial.worker("a", "PreToolUse", 3, spawn.clone());
+    trial.worker("a", "PostToolUse", 3, spawn);
+    trial.write(&found(1, "c-a", "a")[0]);
+    append(&trial.file_of("a"), &found(3, "c-n", "n")[0]);
+    trial.pass(4);
+    let parents: Vec<_> = (trial.session().agents.iter())
+        .map(|a| (a.name.as_str(), a.parent.clone(), a.turn))
+        .collect();
+    let under = Parent::Agent("a".into());
+    assert_eq!(
+        parents,
+        [
+            ("fix_tests", Parent::Session, Some(0)),
+            ("look", under, Some(0))
+        ]
+    );
 }
 
 /// A subagent that its session gives more to do runs again at its next call, in a turn of its own that ends as the first did.
