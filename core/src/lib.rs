@@ -18,6 +18,7 @@ mod ledger;
 mod notifications;
 mod opencode;
 mod output;
+mod patch;
 pub mod paths;
 mod qwen;
 mod saved;

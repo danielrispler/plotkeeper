@@ -4,7 +4,7 @@
 // Code's, Cline's and Copilot's turns. Each harness's turn records the start and end trees of the
 // worktree it worked in, as Claude Code's does.
 use crate::common::{feed, hold, hook, untimed};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fs, path::Path, time::Duration};
 use studio_test_support::{
     fake::{Behaviour, calls, fake, fake_by_args},
@@ -759,4 +759,65 @@ fn core_listed(log: &str, root: &str) -> Vec<Vec<String>> {
             files.map(|f| f.path.clone()).collect()
         })
         .collect()
+}
+
+/// A patch over several worktrees touches each, whichever file it names first, and both of a file it moves (#1784): the turn
+/// gets the start tree of every one.
+#[test]
+fn a_patch_touches_the_worktree_of_every_file_it_names() {
+    let base = std::env::temp_dir().join(format!("studio-patch-roots-{}", std::process::id()));
+    // Cleanup: a leftover temp file fails no test.
+    fs::remove_dir_all(&base).ok();
+    let home = base.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let [a, b, c] = ["a", "b", "c"].map(|name| repository(&base, name));
+    let patch = format!(
+        "*** Begin Patch\n*** Update File: README\n@@\n-hi\n+bye\n*** Add File: {b}/new.txt\n+x\n\
+         *** Update File: {b}/README\n*** Move to: {c}/moved\n*** End Patch"
+    );
+    let rows = [
+        (
+            "codex",
+            json!({ "hook_event_name": "UserPromptSubmit", "session_id": "s-1", "turn_id": "t-1", "prompt": "Go." }),
+            json!({ "hook_event_name": "PreToolUse", "session_id": "s-1", "turn_id": "t-1", "tool_name": "apply_patch",
+                "tool_use_id": "p-1", "tool_input": { "command": patch } }),
+        ),
+        (
+            "cline",
+            json!({ "hook_event_name": "beforeRun", "session_id": "s-2", "run_id": "r-1", "agent_id": "g-1" }),
+            json!({ "hook_event_name": "toolStarted", "session_id": "s-2", "run_id": "r-1", "agent_id": "g-1",
+                "tool_name": "apply_patch", "tool_use_id": "p-1", "tool_input": { "input": patch } }),
+        ),
+        (
+            "copilot",
+            json!({ "sessionId": "s-3", "timestamp": 1, "prompt": "Go." }),
+            json!({ "sessionId": "s-3", "timestamp": 2, "toolName": "apply_patch", "toolArgs": patch }),
+        ),
+    ];
+    let mut found = Vec::new();
+    for (agent, prompt, call) in rows {
+        let events = [("userPromptSubmitted", prompt), ("preToolUse", call)];
+        for (event, mut payload) in events {
+            payload["cwd"] = a.clone().into();
+            let mut cmd = untimed(hook(&home));
+            cmd.args(["--agent", agent]);
+            if agent == "copilot" {
+                cmd.args(["--event", event]);
+            }
+            assert!(feed(cmd, &payload).wait().unwrap().success());
+        }
+        let log = crate::common::logged_text(&studio_hook::event_log(&home));
+        let line: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+        found.push((agent, line));
+    }
+    // Cleanup: a leftover temp file fails no test.
+    fs::remove_dir_all(&base).ok();
+    for (agent, line) in found {
+        assert_eq!(line["studio_touched_roots"], json!([a, b, c]), "{agent}");
+        let started = line["studio_turn_start"].as_object().unwrap();
+        assert!(
+            started.contains_key(&b) && started.contains_key(&c),
+            "{agent}: {line}"
+        );
+    }
 }

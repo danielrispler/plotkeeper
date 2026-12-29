@@ -169,6 +169,11 @@ stayed 19: a file's row written before (in `full/`'s summary) reads with false. 
 was not seen yet, a session of its own. `FORMAT` stayed 19: the older samples' agy sessions, with no `root`, work for none.
 `understanding/tests/stored_fixtures.rs` loads it.
 
+`state-v19-7/` holds `studio-state.json`, the saved state at format 19 as written once a call's row keeps every file a patch names (the
+first in `file`, the others in `more_files`, left out when there are none, #1784): one Codex session whose turn read a file by a command
+and patched three, one of them moved. `FORMAT` stayed 19: the older samples' rows, with no `more_files`, are on their one file.
+`understanding/tests/stored_fixtures.rs` loads it.
+
 `pr-brief-v14/` holds a stored PR brief and a stored part catch-up as written once each keeps what the secret check removed from its
 requests (`removed`, left out when empty). `understanding/tests/pr_brief.rs` loads both; the older samples read with none.
 

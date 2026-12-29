@@ -105,7 +105,11 @@ fn tool(raw: &Raw) -> Tool {
     let text = |key: &str| input[key].as_str().map(String::from);
     let file = || text("file_path").or_else(|| text("path"));
     Tool {
-        path: (kind == ToolKind::Edit).then(file).flatten(),
+        paths: (kind == ToolKind::Edit)
+            .then(file)
+            .flatten()
+            .into_iter()
+            .collect(),
         read: (name == "Read").then(file).flatten(),
         command: (kind == ToolKind::Command)
             .then(|| text("command"))

@@ -5,8 +5,9 @@ use crate::{
     Asker, Capabilities, CardRequest, Change, Check, CheckStatus, Facts, Ledger, Listed, LiveFacts,
     Outcome, Output, Row, SeenTurns, SummaryRequest, Transcript, TurnFiles, WaitingOn, Work,
     checks, claude,
-    event::{self, Event, Happened, ToolKind},
+    event::{self, Event, Happened, Tool, ToolKind},
     output::{Call, step_detail},
+    patch,
     studio::Roots,
     transcript,
 };
@@ -1405,7 +1406,7 @@ impl Session {
                 match happened {
                     // A step after its end means its parent continued it (`SendMessage`).
                     Happened::ToolStart { tool, id } => {
-                        let step = Step::new(&tool.name, &tool.input, &event.cwd);
+                        let step = Step::new(tool, &event.cwd);
                         agent.agent.step(step, id, at);
                         agent.runs(!late);
                     }
@@ -1745,6 +1746,16 @@ impl Session {
             facts: Facts::default(),
             wanted,
         }
+    }
+
+    /// Whether it works in the terminal that `event` comes from, by Herdr's id of it, which alone tells two of one app apart;
+    /// where either has none, in its process. One that ended does only by its process, as another may run in its terminal now.
+    pub(crate) fn works_at(&self, event: &Event) -> bool {
+        let id = |t: &Option<crate::Terminal>| t.as_ref().and_then(|t| t.herdr.clone());
+        let terminals = id(&self.terminal).zip(id(&event.studio_terminal));
+        let terminal = terminals.map(|(own, its)| own == its);
+        let process = self.pid.is_some() && self.pid == event.studio_pid;
+        terminal != Some(false) && (process || terminal == Some(true) && !self.ended)
     }
 
     /// Whether it is in a turn: prompted, and neither stopped nor ended since.
@@ -2399,7 +2410,7 @@ pub(crate) const STALE_AFTER_MS: u64 = 24 * 60 * 60 * 1000;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Step {
     pub tool: String,
-    /// What it works on (`step_detail`): a command's `description`, else its first line.
+    /// What it works on (`step_detail`): a command's `description`, else its first line; for a patch its files (`patch::named`).
     pub detail: Option<String>,
     /// A command's full text, one click away in the session view (danielrispler/Falinks#461, decision 12).
     #[serde(default)]
@@ -2407,11 +2418,11 @@ pub struct Step {
 }
 
 impl Step {
-    pub(crate) fn new(tool: &str, input: &Value, cwd: &str) -> Step {
+    pub(crate) fn new(tool: &Tool, cwd: &str) -> Step {
         Step {
-            tool: tool.into(),
-            detail: step_detail(input, cwd),
-            command: input["command"].as_str().map(Into::into),
+            tool: tool.name.clone(),
+            detail: patch::named(tool, cwd).or_else(|| step_detail(&tool.input, cwd)),
+            command: tool.input["command"].as_str().map(Into::into),
         }
     }
 }

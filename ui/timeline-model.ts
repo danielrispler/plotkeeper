@@ -279,6 +279,9 @@ export function stepsOf(calls: SessionCall[], where: Where, placed: Record<strin
   });
 }
 
+/** How many calls `calls` are: a patch comes once for each of its files (#1784), under one id, and an id is its agent's. */
+export const callCount = (calls: SessionCall[]): number => new Set(calls.map((call) => `${call.agent ?? ""} ${call.call}`)).size;
+
 /** "What it did"'s count: "1 call", "3 steps · 7 calls"; only the calls when each step is one call. */
 export const stepsCount = (steps: number, calls: number): string => (steps === calls ? plural(calls, "call") : `${plural(steps, "step")} · ${plural(calls, "call")}`);
 
@@ -297,9 +300,9 @@ export function stepMarks(given: { where: Where; steps: TurnStep[]; at: number; 
   const marks = new Map<string, Mark>();
   if (step.part !== null) marks.set(step.part, { part: step.part, look: "now", failed: step.failed, agents: [] });
   // An earlier step's part is dashed for an edit made before this step began, faint while it was only read by then: a step holds all its
-  // part's calls in the turn, later ones too.
+  // part's calls in the turn, later ones too. One patch's edits, each a file's, are at one time.
   for (const before of steps.slice(0, at))
-    if (before.part !== null) marks.set(before.part, { part: before.part, look: before.calls.some((call) => call.kind === "Edit" && call.at < start) ? "edited" : "read", failed: false, agents: [] });
+    if (before.part !== null) marks.set(before.part, { part: before.part, look: before.calls.some((call) => call.kind === "Edit" && call.at <= start) ? "edited" : "read", failed: false, agents: [] });
   const partOf = (call: SessionCall) => {
     const path = relPath(call.file, where);
     return path === null ? undefined : placed[path]?.[0];

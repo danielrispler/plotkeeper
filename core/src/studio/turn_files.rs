@@ -386,7 +386,7 @@ impl Studio {
         };
         let mut last = BTreeMap::new();
         for (root, new) in by_root {
-            let paths = edits.iter().filter_map(|r| r.file.as_deref());
+            let paths = edits.iter().flat_map(|r| r.files());
             let edited: HashSet<_> = paths
                 .filter_map(|path| Some(paths::key(root, self.roots.inside(root, path)?)))
                 .collect();

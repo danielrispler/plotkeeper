@@ -102,18 +102,18 @@ impl Studio {
         roots
     }
 
-    /// The worktree roots that the call of `event` names: its folder's, an `Edit` or `Write` path's,
-    /// and those the hook found a command touched (danielrispler/plotkeeper#203).
+    /// The worktree roots that the call of `event` names: its folder's, those of the
+    /// files it edits, and those the hook found a command touched (danielrispler/plotkeeper#203).
     pub(super) fn named_roots(&self, event: &Event) -> Vec<String> {
-        let path = event.tool().and_then(|t| t.path.as_deref());
-        let path = path.filter(|p| paths::absolute(p));
-        let folder = path.and_then(|p| std::path::Path::new(p).parent()?.to_str());
+        let paths = event.tool().into_iter().flat_map(|t| &t.paths);
+        let paths = paths.filter(|p| paths::absolute(p));
+        let folders = paths.filter_map(|p| std::path::Path::new(p).parent()?.to_str());
         // With no lookup, a path under the event's folder is in its worktree.
         let below = |f: &&str| paths::inside(f, &event.cwd).is_some();
-        let folder = folder.filter(|f| self.roots.find.is_some() || !below(f));
+        let folders = folders.filter(|f| self.roots.find.is_some() || !below(f));
         let mut roots: Vec<String> = Vec::new();
         let listed = event.studio_touched_roots.iter().flatten();
-        let folders = [Some(event.cwd.as_str()), folder].into_iter().flatten();
+        let folders = std::iter::once(event.cwd.as_str()).chain(folders);
         // The hook's list holds roots already, so they need no lookup.
         let found = folders.map(|f| self.roots.of(f));
         for root in found.chain(listed.cloned()) {
@@ -150,19 +150,24 @@ impl Studio {
         })
     }
 
-    /// The row `event` belongs to: its session's, or for a start from `/clear`, the cleared session's
-    /// in the same folder (danielrispler/Falinks#461, decision 18).
-    // shortcut: a start that lands before its clear's `SessionEnd` makes a new row; match both ways
-    // if the async hooks show it.
+    /// The row `event` belongs to: its session's, or for a start from `/clear`, that of the session it cleared
+    /// (danielrispler/Falinks#461, decision 18): the latest of the same agent in the same folder that said so at its end, else
+    /// one that works where the start comes from (`Session::works_at`), an open one first (#1784).
+    // shortcut: a prompt that lands before its session's start from `/clear` makes a new row; join them at the start if a log
+    // shows it (none of 16 did).
     pub(super) fn row(&self, event: &Event) -> String {
         if let Some(row) = self.rows.get(&event.session_id) {
             return row.clone();
         }
         let fresh = !self.sessions.contains_key(&event.session_id);
         if fresh && event.is_start_from(Start::Clear) {
-            let cleared =
-                (self.sessions.values()).filter(|s| s.clearing && paths::same(&s.cwd, &event.cwd));
-            if let Some(s) = cleared.max_by_key(|s| s.agent.last_event_at) {
+            let cleared = self.sessions.values().filter(|s| {
+                s.capabilities.agent == event.capabilities.agent
+                    && paths::same(&s.cwd, &event.cwd)
+                    && (s.clearing || s.works_at(event))
+            });
+            let latest = cleared.max_by_key(|s| (s.clearing, !s.ended, s.agent.last_event_at));
+            if let Some(s) = latest {
                 return s.agent.id.clone();
             }
         }

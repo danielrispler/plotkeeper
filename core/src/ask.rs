@@ -85,12 +85,14 @@ impl AskRecorded {
     fn steps(&mut self, label: &str, rows: &[&Row]) {
         let section = self.facts.sections.len();
         let facts = rows.iter().enumerate().map(|(fact, row)| {
-            let target = match (&row.file, &row.pattern) {
-                (None, Some(_)) => {
+            let files = row.files().collect::<Vec<_>>().join(", ");
+            let target = match &row.pattern {
+                Some(_) if files.is_empty() => {
                     self.searches.push((section, fact, (*row).clone()));
                     "(search text left out)"
                 }
-                (file, _) => (file.as_deref().or(row.command.as_deref())).unwrap_or_default(),
+                _ if files.is_empty() => row.command.as_deref().unwrap_or_default(),
+                _ => &files,
             };
             AskFact {
                 at: row.started_at,
@@ -128,7 +130,7 @@ impl AskFacts {
 
 /// Whether `row` works on `path` of worktree `root`.
 fn on_file(row: &Row, root: &str, path: &str) -> bool {
-    row.file.as_deref().is_some_and(|f| {
+    row.files().any(|f| {
         crate::paths::same(f, path)
             || crate::paths::same(f, &format!("{}/{path}", root.trim_end_matches('/')))
     })
@@ -149,15 +151,15 @@ impl Studio {
         let mut named = vec![];
         for row in session.ledger.turn(turn) {
             let on = |text: &Option<String>| text.as_deref().is_some_and(has);
-            if row.edits() && on(&row.file) {
+            let on_file = row.files().any(has);
+            if row.edits() && on_file {
                 changed.push(row);
-            } else if row.tool == "Read" && on(&row.file) {
+            } else if row.tool == "Read" && on_file {
                 read.push(row);
-            } else if matches!(row.tool.as_str(), "Grep" | "Glob")
-                && (on(&row.pattern) || on(&row.file))
+            } else if matches!(row.tool.as_str(), "Grep" | "Glob") && (on(&row.pattern) || on_file)
             {
                 searched.push(row);
-            } else if on(&row.command) || on(&row.file) || on(&row.pattern) {
+            } else if on(&row.command) || on_file || on(&row.pattern) {
                 named.push(row);
             }
         }
@@ -332,7 +334,7 @@ impl Studio {
                 let mut files: Vec<&str> = rows
                     .iter()
                     .filter(|r| r.edits())
-                    .filter_map(|r| r.file.as_deref())
+                    .flat_map(|r| r.files())
                     .collect();
                 files.sort();
                 files.dedup();
