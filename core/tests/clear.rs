@@ -346,3 +346,36 @@ fn a_codex_clear_keeps_one_row_in_its_own_terminal_or_process() {
         );
     }
 }
+
+/// Which row Codex's start from `/clear` joins when more than one could be it, or none (#1784). A row: the case, the old
+/// session's folder and end, where the other one of `FOLDER` runs, and the row that the start `HERE` joins, its own when none.
+#[test]
+fn a_codex_clear_joins_an_open_row_first_and_only_one_in_its_folder() {
+    let rows = [
+        ("alone in its place", FOLDER, None, THERE, OLD),
+        (
+            "one that ended later in the same process",
+            FOLDER,
+            Some(50_000),
+            HERE,
+            OTHER,
+        ),
+        ("another folder", "/w/elsewhere", None, THERE, NEW),
+    ];
+    for (case, folder, ended, place, joined) in rows {
+        let prompt = |id: &str, at, place, cwd| {
+            let extra = json!({ "prompt": "go", "turn_id": id, "cwd": cwd });
+            codex(id, "UserPromptSubmit", at, place, extra)
+        };
+        let mut lines = vec![
+            prompt(OLD, 1_000, HERE, folder),
+            prompt(OTHER, 30_000, place, FOLDER),
+        ];
+        let end = json!({ "reason": "other" });
+        lines.extend(ended.map(|at| codex(OLD, "SessionEnd", at, HERE, end)));
+        let start = json!({ "source": "clear" });
+        lines.push(codex(NEW, "SessionStart", 60_000, HERE, start));
+        let studio = Studio::replayed(lines);
+        assert_eq!(studio.session(NEW).unwrap().agent.id, joined, "{case}");
+    }
+}

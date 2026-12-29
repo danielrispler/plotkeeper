@@ -144,6 +144,15 @@ impl Trial {
         self.hook("PostToolUse", seconds, turn, input);
     }
 
+    /// Subagent `id`'s own call `call`, which starts another on `task`.
+    fn worker_spawns(&mut self, id: &str, seconds: u64, call: &str, task: &str) {
+        let input = json!({ "tool_name": "collaborationspawn_agent", "tool_use_id": call,
+            "tool_input": { "message": "gAAAAsealed", "task_name": task },
+            "tool_response": format!(r#"{{"task_name":"/root/up/{task}"}}"#) });
+        self.worker(id, "PreToolUse", seconds, input.clone());
+        self.worker(id, "PostToolUse", seconds, input);
+    }
+
     /// Each subagent's name, status and end, in seconds after `T0`.
     fn workers(&self) -> Vec<(&str, String, Option<u64>)> {
         let agents = self.session().agents.iter();
@@ -153,13 +162,17 @@ impl Trial {
             .collect()
     }
 
-    /// One pass of the server's loop `seconds` after `T0`: the lines the files gave, taken from the event log.
-    fn pass(&mut self, seconds: u64) -> (Vec<Value>, Vec<Output>) {
+    /// The lines the files give `seconds` after `T0`, on their way to the event log.
+    fn read(&mut self, seconds: u64) -> Vec<Value> {
         self.now = T0 + seconds * 1000;
         self.studio.tick(self.now);
-        let lines = self
-            .studio
-            .follow_session_files(self.now, |said| Some(said.to_owned()));
+        self.studio
+            .follow_session_files(self.now, |said| Some(said.to_owned()))
+    }
+
+    /// One pass of the server's loop `seconds` after `T0`: the lines the files gave, taken from the event log.
+    fn pass(&mut self, seconds: u64) -> (Vec<Value>, Vec<Output>) {
+        let lines = self.read(seconds);
         let outputs = (lines.iter())
             .flat_map(|line| self.studio.apply(&line.to_string()))
             .collect();
@@ -393,6 +406,27 @@ fn two_workers_have_the_tasks_of_their_spawns_and_end_as_their_own_files_say() {
     }
 }
 
+/// A subagent whose spawn's line comes late is taken for the one known spawn's, until the session's file says that this one
+/// started another: it then has no task, until its own spawn is found.
+#[test]
+fn a_spawn_is_taken_from_the_worker_it_was_first_matched_to() {
+    let mut trial = Trial::prompted();
+    let names = |trial: &Trial| -> Vec<String> {
+        let agents = trial.session().agents.iter();
+        agents.map(|a| a.name.clone()).collect()
+    };
+    trial.spawns(1, "t-1", "c-a", "read_docs");
+    trial.worker("b", "PreToolUse", 2, ran("b-1"));
+    assert_eq!(names(&trial), ["read_docs"]);
+    trial.write(&found(1, "c-a", "a")[0]);
+    trial.pass(3);
+    assert_eq!(names(&trial), ["b", "read_docs"]);
+    trial.spawns(4, "t-1", "c-b", "fix_tests");
+    trial.write(&found(1, "c-b", "b")[0]);
+    trial.pass(5);
+    assert_eq!(names(&trial), ["fix_tests", "read_docs"]);
+}
+
 /// A subagent that makes no call sends no hook line: the session's file alone names it and says that it completed (#1785).
 #[test]
 fn a_worker_that_makes_no_call_is_shown_and_ends_as_its_sessions_file_says() {
@@ -413,6 +447,14 @@ fn a_worker_that_makes_no_call_is_shown_and_ends_as_its_sessions_file_says() {
     fs::copy(&trial.file, &later.file).unwrap();
     later.pass(3600);
     assert_eq!(later.workers(), trial.workers());
+
+    // One that made a call has a file of its own, which alone says that it ended.
+    let mut called = Trial::prompted();
+    called.spawns(1, "t-1", "c-a", "think");
+    called.worker("a", "PreToolUse", 2, ran("a-1"));
+    fs::copy(&trial.file, &called.file).unwrap();
+    called.pass(10);
+    assert_eq!(called.workers(), [("think", "running".into(), None)]);
 }
 
 /// A subagent starts one too: its own file says which, and the row is under it (#1785).
@@ -421,11 +463,7 @@ fn a_worker_that_a_worker_started_is_under_it() {
     let mut trial = Trial::prompted();
     trial.spawns(1, "t-1", "c-a", "fix_tests");
     trial.worker("a", "PreToolUse", 2, ran("a-1"));
-    let spawn = json!({ "tool_name": "collaborationspawn_agent", "tool_use_id": "c-n",
-        "tool_input": { "message": "gAAAAsealed", "task_name": "look" },
-        "tool_response": r#"{"task_name":"/root/fix_tests/look"}"# });
-    trial.worker("a", "PreToolUse", 3, spawn.clone());
-    trial.worker("a", "PostToolUse", 3, spawn);
+    trial.worker_spawns("a", 3, "c-n", "look");
     trial.write(&found(1, "c-a", "a")[0]);
     append(&trial.file_of("a"), &found(3, "c-n", "n")[0]);
     trial.pass(4);
@@ -440,6 +478,37 @@ fn a_worker_that_a_worker_started_is_under_it() {
             ("look", under, Some(0))
         ]
     );
+}
+
+/// Of the two that a subagent started, the one that made a call has a file of its own, so it runs on when the one that started
+/// it fails, until that file says how it ended. The other made none, so nothing else would say that it is over.
+#[test]
+fn a_worker_with_a_file_of_its_own_outlives_the_worker_that_started_it() {
+    for (end, status) in [
+        (failed(6, "t-a", REFUSED), "failed"),
+        (aborted(6, "t-a"), "interrupted"),
+    ] {
+        let mut trial = Trial::prompted();
+        trial.spawns(1, "t-1", "c-a", "fix_tests");
+        trial.worker("a", "PreToolUse", 2, ran("a-1"));
+        trial.worker_spawns("a", 3, "c-n", "look");
+        trial.worker_spawns("a", 3, "c-m", "think");
+        trial.write(&found(1, "c-a", "a")[0]);
+        let theirs = found(3, "c-n", "n")[0].clone() + &found(3, "c-m", "m")[0];
+        append(&trial.file_of("a"), &theirs);
+        trial.pass(4);
+        trial.worker("n", "PreToolUse", 5, ran("n-1"));
+
+        append(&trial.file_of("a"), &end);
+        trial.pass(7);
+        let over = |name| (name, status.to_owned(), Some(6));
+        let runs = ("look", "running".to_owned(), None);
+        assert_eq!(trial.workers(), [over("fix_tests"), runs, over("think")]);
+        append(&trial.file_of("n"), &done(20, "t-n"));
+        trial.pass(21);
+        let look = ("look", "completed".to_owned(), Some(20));
+        assert_eq!(trial.workers(), [over("fix_tests"), look, over("think")]);
+    }
 }
 
 /// A subagent that its session gives more to do runs again at its next call, in a turn of its own that ends as the first did.
@@ -459,6 +528,59 @@ fn a_worker_given_more_to_do_runs_again_until_that_turn_ends() {
     trial.pass(32);
     assert_eq!(trial.workers(), [("fix_tests", "failed".into(), Some(31))]);
     assert_eq!(trial.session().agents[0].ends, [T0 + 5_000, T0 + 31_000]);
+}
+
+/// The end of a subagent's turn `t-a`, at 5 s, reaches the event log after lines of its next turn, `t-a2`: a row is the calls
+/// that landed before it, each by its second and its turn, how `t-a2` ended meanwhile, and what the subagent is then.
+#[test]
+fn an_end_that_lands_after_the_worker_runs_again_does_not_end_that_run() {
+    type Row = (
+        &'static str,
+        &'static [(u64, &'static str)],
+        Option<String>,
+        (&'static str, Option<u64>),
+    );
+    let rows: [Row; 4] = [
+        ("it runs again", &[(10, "t-a2")], None, ("running", None)),
+        (
+            "a call of the turn before lands late too",
+            &[(10, "t-a2"), (4, "t-a")],
+            None,
+            ("running", None),
+        ),
+        (
+            "it ended again",
+            &[(10, "t-a2")],
+            Some(failed(12, "t-a2", REFUSED)),
+            ("failed", Some(12)),
+        ),
+        (
+            "a call of the turn that ended",
+            &[(6, "t-a")],
+            None,
+            ("completed", Some(5)),
+        ),
+    ];
+    for (case, calls, again, (status, ended)) in rows {
+        let mut trial = Trial::prompted();
+        trial.spawns(1, "t-1", "c-a", "fix_tests");
+        trial.worker("a", "PreToolUse", 2, ran("a-1"));
+        append(&trial.file_of("a"), &done(5, "t-a"));
+        let held = trial.read(6);
+        assert_eq!(held.len(), 1, "{case}");
+        for (at, turn) in calls {
+            let of = json!({ "turn_id": turn });
+            let call = common::with(ran(&format!("a-{at}")), of);
+            trial.worker("a", "PreToolUse", *at, serde_json::from_str(&call).unwrap());
+        }
+        if let Some(end) = again {
+            append(&trial.file_of("a"), &end);
+            trial.pass(13);
+        }
+        trial.studio.apply(&held[0].to_string());
+        let worker = ("fix_tests", status.to_owned(), ended);
+        assert_eq!(trial.workers(), [worker], "{case}");
+    }
 }
 
 /// A subagent's own file is read under the rules of its session's: one outside Codex's sessions folder is not opened.
@@ -998,22 +1120,26 @@ fn a_day_of_reading_changes_neither_the_files_bytes_nor_its_times() {
     assert_eq!(beside.count(), 1, "nothing was put beside it");
 }
 
-/// A `codex exec` that fails exits at once: its error is found though the session has ended.
+/// A `codex exec` that fails exits at once: its error is found though the session has ended, for a day. A row is how long after
+/// the session's end the file is read, in seconds, and the turn's error.
 #[test]
-fn a_session_that_ended_with_no_word_of_its_turn_still_says_the_error() {
-    let mut trial = Trial::prompted();
-    let gone = common::event(
-        ID,
-        "SessionEnd",
-        "",
-        T0 + 6000,
-        json!({ "reason": "process_gone" }),
-    );
-    trial.studio.apply(&gone);
-    trial.write(&failed(5, "t-1", REFUSED));
-    trial.pass(7);
-    assert_eq!(trial.session().state, State::Ended);
-    assert_eq!(trial.errors(), [Some(REFUSED)]);
+fn a_session_that_ended_with_no_word_of_its_turn_still_says_the_error_for_a_day() {
+    const DAY: u64 = 86_400;
+    for (after, error) in [(1, Some(REFUSED)), (DAY - 1, Some(REFUSED)), (DAY, None)] {
+        let mut trial = Trial::prompted();
+        let gone = common::event(
+            ID,
+            "SessionEnd",
+            "",
+            T0 + 6000,
+            json!({ "reason": "process_gone" }),
+        );
+        trial.studio.apply(&gone);
+        trial.write(&failed(5, "t-1", REFUSED));
+        trial.pass(6 + after);
+        assert_eq!(trial.session().state, State::Ended, "{after} s after");
+        assert_eq!(trial.errors(), [error], "{after} s after");
+    }
 }
 
 /// The lines the file gave are in the event log, so a start gives the same session, also once Codex's file is gone.
