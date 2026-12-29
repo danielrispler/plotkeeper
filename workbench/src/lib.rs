@@ -14,7 +14,6 @@ pub mod run;
 use serde::Serialize;
 use std::{
     ffi::OsStr,
-    fs::File,
     io::{self, Write},
     path::{Path, PathBuf},
     time::Duration,
@@ -28,19 +27,19 @@ pub fn write_atomic(file: &Path, contents: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// [`write_atomic`] for the JSON text of `value`, which goes to the file as it is made (`write_in_parts`).
+/// [`write_atomic`] for the JSON text of `value`, which goes to the file as it is made ([`write_atomic_with`]).
 pub fn write_json(file: &Path, value: &impl Serialize) -> io::Result<()> {
-    write_in_parts(file, |out| Ok(serde_json::to_writer(out, value)?))
+    write_atomic_with(file, |out| Ok(serde_json::to_writer(out, value)?))
 }
 
 /// [`write_atomic`] for what `write` writes, which goes to the file as it is made: the text of a store can be tens of
 /// megabytes, and the allocator keeps the memory of each such text after it is freed (#1718).
-pub fn write_in_parts(
+pub fn write_atomic_with(
     file: &Path,
-    write: impl FnOnce(&mut io::BufWriter<&mut File>) -> io::Result<()>,
+    write: impl FnOnce(&mut io::BufWriter<&mut tempfile::NamedTempFile>) -> io::Result<()>,
 ) -> io::Result<()> {
     let temp = temp_holding(file, |temp| {
-        let mut out = io::BufWriter::new(temp.as_file_mut());
+        let mut out = io::BufWriter::new(temp);
         write(&mut out)?;
         out.flush()
     })?;
