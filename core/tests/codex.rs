@@ -544,6 +544,53 @@ fn a_codex_session_with_two_workers_shows_each_with_its_own_steps_and_leaves_its
     assert_eq!(ended, [(completed(), Some(20)), (completed(), Some(16))]);
 }
 
+/// A Codex subagent's tool lines come under its session's id with an `agent_id` and a `turn_id` of their own, among the
+/// session's (#1601; 40 real sessions). They start no turn, and the session's turn goes on and ends as its own lines say, also
+/// when no line of the spawn was recorded.
+#[test]
+fn a_codex_subagents_lines_start_no_turn_and_leave_its_parents_running() {
+    let line = |name: &str, at: u64, turn: &str, extra: Value| {
+        let mut base = common::base(FIRST, name, "/w/repo", at);
+        base["studio_agent"] = "codex".into();
+        base["turn_id"] = turn.into();
+        common::with(base, extra)
+    };
+    let call = |name: &str, at: u64, agent: bool, id: &str| {
+        let mut extra =
+            json!({ "tool_name": "Bash", "tool_use_id": id, "tool_input": { "command": "ls" } });
+        if agent {
+            extra["agent_id"] = "sub".into();
+            extra["agent_type"] = "default".into();
+        }
+        line(name, at, if agent { "t-sub" } else { "t-1" }, extra)
+    };
+    let mut lines = vec![
+        line("UserPromptSubmit", 1, "t-1", json!({ "prompt": "Go." })),
+        call("PreToolUse", 2, true, "sub-1"),
+        call("PreToolUse", 3, false, "own-1"),
+        call("PostToolUse", 4, true, "sub-1"),
+        call("PostToolUse", 5, false, "own-1"),
+    ];
+    let own = |id: &str| (id.to_owned(), "Bash".to_owned(), Some(0));
+    let running = Studio::replayed(&lines);
+    assert_eq!(running.session(FIRST).unwrap().state, State::Running);
+    assert_eq!(calls(&running, FIRST), [own("sub-1"), own("own-1")]);
+
+    lines.push(line(
+        "Stop",
+        6,
+        "t-1",
+        json!({ "last_assistant_message": "Done." }),
+    ));
+    // The subagent runs on after its parent's turn.
+    lines.push(call("PreToolUse", 7, true, "sub-2"));
+
+    let studio = Studio::replayed(&lines);
+    let session = studio.session(FIRST).unwrap();
+    let replies: Vec<&str> = session.turns.iter().map(|t| t.reply.as_str()).collect();
+    assert_eq!((session.state, replies), (State::YourTurn, vec!["Done."]));
+}
+
 /// A subagent goes on after its session's turn ended, and asks for permission: the session needs you for it until its call
 /// ends, and the turn stays ended, the hook's own end after the file's included (#1785).
 #[test]
