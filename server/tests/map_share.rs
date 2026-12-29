@@ -206,7 +206,8 @@ fn a_share_writes_the_map_and_only_what_was_ticked_once() {
             let before = b.status();
             let preview = b.drafts.setup(&b.main).unwrap();
             assert_eq!(b.status(), before, "{row}: the preview wrote");
-            assert_eq!(preview.agent.file, "AGENTS.md", "{row}");
+            let named: Vec<_> = preview.agents.iter().map(|agent| &agent.file).collect();
+            assert_eq!(named, ["AGENTS.md"], "{row}");
             assert_eq!(preview.ci.is_some(), github, "{row}");
 
             b.drafts.share(&b.main, ticked).unwrap();
