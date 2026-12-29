@@ -32,13 +32,19 @@ impl Studio {
         event.session_id != own_id && session.is_some_and(|s| s.subagent(own_id).is_some())
     }
 
-    /// Whether `event` is the agent's end of conversation `own_id`, which a `/clear` left before it: the row goes on in the new
-    /// one (#1784). Codex sends it about a minute after the `/clear`.
-    fn ends_cleared(&self, own_id: &str, event: &Event) -> bool {
-        let session = self.sessions.get(&event.session_id);
-        event.has(|h| matches!(h, Happened::SessionEnd))
-            && !event.written_by_studio()
-            && session.is_some_and(|s| s.resume_id != own_id)
+    /// Whether `event` is an end that its session has outlived: the agent's own of conversation `own_id`, which a `/clear` left
+    /// before it (Codex sends it about a minute after the `/clear`, #1784), or a stale one the sweep wrote before the session's
+    /// last event reached it, as the session spoke less than a day before the line (#854).
+    fn ends_no_more(&self, own_id: &str, event: &Event) -> bool {
+        let Some(session) = self.sessions.get(&event.session_id) else {
+            return false;
+        };
+        let quiet = (event.studio_received_ms).saturating_sub(session.agent.last_event_at);
+        event.happened.iter().any(|h| match h {
+            Happened::SessionEnd => !event.written_by_studio() && session.resume_id != own_id,
+            Happened::EndedStale => quiet < STALE_AFTER_MS,
+            _ => false,
+        })
     }
 
     /// Keeps the session that `event` is of as the row of `own_id`, the id its line names, and of the worker that sent it when
@@ -74,9 +80,6 @@ impl Studio {
         }
         let continues = event.session_id != own_id && !self.rows.contains_key(&own_id);
         self.keep_row(&own_id, &event);
-        if self.ends_cleared(&own_id, &event) {
-            return Vec::new();
-        }
         if let Some(turn) = event.happened.iter().find_map(|h| match h {
             Happened::RoundExtracted(turn) => Some(turn),
             _ => None,
@@ -91,16 +94,7 @@ impl Studio {
                 session_id: event.session_id,
             }];
         }
-        // A stale end the sweep wrote before the session's last event reached it: the session spoke
-        // less than a day before the line, so it is not stale (#854).
-        if event.has(|h| matches!(h, Happened::EndedStale))
-            && self.sessions.get(&event.session_id).is_some_and(|s| {
-                event
-                    .studio_received_ms
-                    .saturating_sub(s.agent.last_event_at)
-                    < STALE_AFTER_MS
-            })
-        {
+        if self.ends_no_more(&own_id, &event) {
             return Vec::new();
         }
         let known = self.sessions.get(&event.session_id);

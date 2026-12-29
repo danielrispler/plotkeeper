@@ -74,6 +74,24 @@ fn a_codex_turn_that_patches_a_file_lists_it_and_its_summarys_facts_carry_it() {
     assert_eq!(carried, Some(vec!["calc.py".to_owned()]));
 }
 
+/// The studio after a Codex turn in folder `cwd` whose one call, `p-1`, is `patch`.
+fn patched(cwd: &str, patch: &str) -> Studio {
+    let call = |name: &str, at: u64| {
+        let mut base = common::base(FIRST, name, cwd, at);
+        base["studio_agent"] = "codex".into();
+        base["turn_id"] = "t-1".into();
+        let input = json!({ "command": patch });
+        let extra = json!({ "prompt": "Go.", "tool_name": "apply_patch", "tool_use_id": "p-1", "tool_input": input });
+        common::with(base, extra)
+    };
+    let lines = [
+        ("UserPromptSubmit", 1),
+        ("PreToolUse", 2),
+        ("PostToolUse", 3),
+    ];
+    Studio::replayed(lines.map(|(name, at)| call(name, at)))
+}
+
 /// #1784: a row is what a patch does, its folder, its lines, the files its call is on and what its step says.
 #[test]
 fn a_patch_is_on_every_file_it_names_and_its_step_names_them() {
@@ -158,20 +176,7 @@ fn a_patch_is_on_every_file_it_names_and_its_step_names_them() {
         ),
     ];
     for (case, cwd, patch, files, step) in rows {
-        let call = |name: &str, at: u64| {
-            let mut base = common::base(FIRST, name, cwd, at);
-            base["studio_agent"] = "codex".into();
-            base["turn_id"] = "t-1".into();
-            let input = json!({ "command": patch });
-            let extra = json!({ "prompt": "Go.", "tool_name": "apply_patch", "tool_use_id": "p-1", "tool_input": input });
-            common::with(base, extra)
-        };
-        let lines = [
-            ("UserPromptSubmit", 1),
-            ("PreToolUse", 2),
-            ("PostToolUse", 3),
-        ];
-        let studio = Studio::replayed(lines.map(|(name, at)| call(name, at)));
+        let studio = patched(cwd, patch);
         let session = studio.session(FIRST).unwrap();
         let row = session.ledger.row(None, "p-1").unwrap();
         assert_eq!(row.files().collect::<Vec<_>>(), files, "{case}");

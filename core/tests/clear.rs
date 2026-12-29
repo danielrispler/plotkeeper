@@ -207,14 +207,13 @@ fn your_turn_after_a_clear_names_the_selected_row() {
     assert_eq!(due.sound, None);
 }
 
-/// One of Codex's hook lines, from a process and a Herdr terminal, each `None` where the hook found none.
-fn codex(
-    id: &str,
-    name: &str,
-    at: u64,
-    (pid, herdr): (Option<u32>, Option<&str>),
-    extra: Value,
-) -> String {
+/// A process and a Herdr terminal, each `None` where the hook found none.
+type Place = (Option<u32>, Option<&'static str>);
+const HERE: Place = (Some(41), Some("t1"));
+const THERE: Place = (Some(42), Some("t2"));
+
+/// One of Codex's hook lines, from a place.
+fn codex(id: &str, name: &str, at: u64, (pid, herdr): Place, extra: Value) -> String {
     let mut base = common::base(id, name, FOLDER, at);
     base["studio_agent"] = "codex".into();
     base["transcript_path"] = format!("/home/.codex/sessions/{id}.jsonl").into();
@@ -225,15 +224,45 @@ fn codex(
     common::with(base, extra)
 }
 
+/// Codex's lines, in the order they came: a session at `old` with one turn, another's prompt `THERE`, and at 60 s the start from
+/// `/clear` of a new one at `new`, with its first prompt. The old one ends at `ended`, if ever.
+fn codex_cleared(old: Place, new: Place, ended: Option<u64>) -> Vec<String> {
+    let prompt = |turn: &str| json!({ "prompt": turn, "turn_id": turn });
+    let done = json!({ "turn_id": "t-1", "last_assistant_message": "Done." });
+    let mut lines = vec![
+        (
+            OLD,
+            "SessionStart",
+            1_000,
+            old,
+            json!({ "source": "startup" }),
+        ),
+        (OLD, "UserPromptSubmit", 1_100, old, prompt("t-1")),
+        (OLD, "Stop", 2_000, old, done),
+        (OTHER, "UserPromptSubmit", 30_000, THERE, prompt("o-1")),
+        (
+            NEW,
+            "SessionStart",
+            60_000,
+            new,
+            json!({ "source": "clear" }),
+        ),
+        (NEW, "UserPromptSubmit", 60_130, new, prompt("t-2")),
+    ];
+    lines.extend(ended.map(|at| (OLD, "SessionEnd", at, old, json!({ "reason": "other" }))));
+    lines.sort_by_key(|line| line.2);
+    let lines = lines.into_iter();
+    lines
+        .map(|(id, name, at, place, extra)| codex(id, name, at, place, extra))
+        .collect()
+}
+
 /// #1784: Codex says `clear` at the new session's first prompt, and ends the old one about a minute after the `/clear`, with
 /// the reason `other`: later than the new start in most of the recorded clears, earlier when the prompt took its time. A row:
 /// the case, where the old session and the new one ran, when the old one ended (the new one starts at 60 s), and whether
 /// they are one row. Another session works in the same folder all along, in a terminal and a process of its own.
 #[test]
 fn a_codex_clear_keeps_one_row_in_its_own_terminal_or_process() {
-    type Place = (Option<u32>, Option<&'static str>);
-    const HERE: Place = (Some(41), Some("t1"));
-    const THERE: Place = (Some(42), Some("t2"));
     let rows: [(&str, Place, Place, Option<u64>, bool); 11] = [
         ("the old end later", HERE, HERE, Some(100_000), true),
         ("the old end just before", HERE, HERE, Some(59_990), true),
@@ -284,59 +313,7 @@ fn a_codex_clear_keeps_one_row_in_its_own_terminal_or_process() {
         ),
     ];
     for (case, old, new, ended, one) in rows {
-        let prompt = |turn: &str| json!({ "prompt": turn, "turn_id": turn });
-        let mut lines = vec![
-            (
-                1_000,
-                codex(
-                    OLD,
-                    "SessionStart",
-                    1_000,
-                    old,
-                    json!({ "source": "startup" }),
-                ),
-            ),
-            (
-                1_100,
-                codex(OLD, "UserPromptSubmit", 1_100, old, prompt("t-1")),
-            ),
-            (
-                2_000,
-                codex(
-                    OLD,
-                    "Stop",
-                    2_000,
-                    old,
-                    json!({ "turn_id": "t-1", "last_assistant_message": "Done." }),
-                ),
-            ),
-            (
-                30_000,
-                codex(OTHER, "UserPromptSubmit", 30_000, THERE, prompt("o-1")),
-            ),
-            (
-                60_000,
-                codex(
-                    NEW,
-                    "SessionStart",
-                    60_000,
-                    new,
-                    json!({ "source": "clear" }),
-                ),
-            ),
-            (
-                60_130,
-                codex(NEW, "UserPromptSubmit", 60_130, new, prompt("t-2")),
-            ),
-        ];
-        lines.extend(ended.map(|at| {
-            (
-                at,
-                codex(OLD, "SessionEnd", at, old, json!({ "reason": "other" })),
-            )
-        }));
-        lines.sort();
-        let lines: Vec<String> = lines.into_iter().map(|(_, line)| line).collect();
+        let lines = codex_cleared(old, new, ended);
         let mut live = Studio::default();
         for line in &lines {
             live.apply(line);
