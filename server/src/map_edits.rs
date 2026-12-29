@@ -161,10 +161,17 @@ fn read_stored(file: &Path) -> Stored {
     let Ok(text) = fs::read(file) else {
         return Stored::default();
     };
-    serde_json::from_slice(&text).unwrap_or_else(|why| {
+    let mut stored: Stored = serde_json::from_slice(&text).unwrap_or_else(|why| {
         log::warn!("map edits: {} does not read: {why}", file.display());
         Stored::default()
-    })
+    });
+    // An earlier version keeps only `written`.
+    if let Some(pending) = &mut stored.pending
+        && pending.last_written.is_none()
+    {
+        pending.last_written = pending.written.clone();
+    }
+    stored
 }
 
 fn write_stored(file: &Path, stored: &Stored) -> Result<(), String> {
@@ -747,6 +754,9 @@ pub fn map_edits_write(project: String) -> Result<crate::map_draft::Accepted, St
         let kept = kept.display().to_string();
         if !pending.kept.contains(&kept) {
             pending.kept.push(kept);
+            // Before the file goes, so that the bar names its copy whatever fails after that.
+            stored.pending = Some(pending.clone());
+            write_stored(&file, &stored)?;
         }
     }
     // plotkeeper wrote it, so it is no map to ask about.
@@ -773,18 +783,22 @@ pub fn map_edits_write(project: String) -> Result<crate::map_draft::Accepted, St
     })
 }
 
-/// The bytes of the file in `path` that Write to checkout is about to replace, none when there is none; refused for a symbolic link.
+/// The bytes of the file in `path` that Write to checkout is about to replace, none when there is none; refused for anything but a
+/// plain file.
 fn replaced_text(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    if fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_symlink()) {
+    let unread = |e: io::Error| format!("system-map.json in the checkout cannot be read: {e}");
+    let found = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        found => found.map_err(unread)?,
+    };
+    if found.file_type().is_symlink() {
         return Err("system-map.json in the checkout is a symbolic link: plotkeeper writes only a plain file there, so remove the link first".into());
     }
-    match fs::read(path) {
-        Ok(there) => Ok(Some(there)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!(
-            "system-map.json in the checkout cannot be read: {e}"
-        )),
+    // A read of a named pipe would wait for ever.
+    if !found.is_file() {
+        return Err("system-map.json in the checkout is not a file: remove it first".into());
     }
+    fs::read(path).map(Some).map_err(unread)
 }
 
 /// Whether `there`, the checkout's `system-map.json`, is in no other place: not what `pending` writes there or wrote last, and not
@@ -794,10 +808,9 @@ fn is_only_copy(root: &Path, there: &[u8], pending: &Pending) -> bool {
     if (known.into_iter().flatten()).any(|text| text.as_bytes() == there) {
         return false;
     }
-    let lf = crate::map_setup::lf;
-    let committed = crate::map_setup::committed(root, system_map::MAP_FILE);
-    !std::str::from_utf8(there)
-        .is_ok_and(|text| committed.is_some_and(|committed| lf(text) == lf(&committed)))
+    let lf = |text: &[u8]| std::str::from_utf8(text).ok().map(crate::map_setup::lf);
+    let head = crate::map_setup::committed(root, system_map::MAP_FILE);
+    !head.is_some_and(|head| head == there || lf(there).is_some_and(|text| Some(text) == lf(&head)))
 }
 
 /// `map_edits_pr`: Open a PR: the map `project`'s pending edits make proposed on a draft PR.
@@ -1032,7 +1045,10 @@ pub(crate) fn drawn(
         pr: pending.pr.map(|pr| pr.number),
         written: pending.written.is_some(),
         committed: pending.written.is_some() && head_holds,
-        kept: pending.kept,
+        // The user may delete a copy.
+        kept: (pending.kept.into_iter())
+            .filter(|path| Path::new(path).exists())
+            .collect(),
     };
     Some((map, view))
 }

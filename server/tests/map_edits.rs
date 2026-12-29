@@ -882,10 +882,15 @@ fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_keeps_the_edit
     assert_eq!(bench.state()["edits"], bar(false, false));
 }
 
+/// Where plotkeeper keeps the project's map edits.
+fn edits_file(bench: &Bench) -> PathBuf {
+    let main = studio_workbench::main_checkout(&bench.main).unwrap();
+    studio_server::map_edits::edits_file(&main).unwrap()
+}
+
 /// The files plotkeeper keeps for the project in `first-map`, by their names after the project's, with their bytes.
 fn kept_files(bench: &Bench) -> BTreeMap<String, Vec<u8>> {
-    let main = studio_workbench::main_checkout(&bench.main).unwrap();
-    let edits = studio_server::map_edits::edits_file(&main).unwrap();
+    let edits = edits_file(bench);
     let project = edits.file_name().unwrap().to_str().unwrap();
     let project = project.strip_suffix("edits.json").unwrap();
     fs::read_dir(edits.parent().unwrap())
@@ -918,7 +923,7 @@ fn write_to_checkout_keeps_the_map_it_replaces_when_its_text_is_in_no_other_plac
     };
     let other = MAP.replace("Does c", "Does c by hand").into_bytes();
     // (the case, whether Git tracks the file, what is there before the write, whether a copy is kept)
-    let rows: [(&str, bool, Option<Vec<u8>>, bool); 10] = [
+    let rows: [(&str, bool, Option<Vec<u8>>, bool); 12] = [
         ("untracked", false, Some(other.clone()), true),
         ("uncommitted changes", true, Some(other), true),
         (
@@ -933,6 +938,12 @@ fn write_to_checkout_keeps_the_map_it_replaces_when_its_text_is_in_no_other_plac
             Some(format!("{MAP}\n").into()),
             true,
         ),
+        (
+            "HEAD but for a byte that is no text",
+            true,
+            Some("\u{fffd}".into()),
+            true,
+        ),
         ("equal to HEAD", true, Some(MAP.into()), false),
         (
             "HEAD as Git for Windows checks it out",
@@ -941,6 +952,7 @@ fn write_to_checkout_keeps_the_map_it_replaces_when_its_text_is_in_no_other_plac
             false,
         ),
         ("what plotkeeper last wrote", true, None, false),
+        ("what an earlier version wrote", true, None, false),
         ("what Commit map made of it", true, None, false),
         ("equal to the new text", false, None, false),
         ("no file", false, None, false),
@@ -956,7 +968,9 @@ fn write_to_checkout_keeps_the_map_it_replaces_when_its_text_is_in_no_other_plac
         }
         let mut new = rename(&bench, "Front end");
         match case {
-            "what plotkeeper last wrote" | "what Commit map made of it" => {
+            "what plotkeeper last wrote"
+            | "what an earlier version wrote"
+            | "what Commit map made of it" => {
                 bench.call("map_edits_write", json!({})).unwrap();
                 assert_eq!(fs::read(&path).unwrap(), new, "{case}");
                 if case == "what Commit map made of it" {
@@ -968,11 +982,25 @@ fn write_to_checkout_keeps_the_map_it_replaces_when_its_text_is_in_no_other_plac
                     assert!(bench.call("map_git_commit", json!({})).is_err());
                     assert_ne!(fs::read(&path).unwrap(), new, "{case}");
                 }
+                if case == "what an earlier version wrote" {
+                    // It kept only `written`.
+                    let edits = edits_file(&bench);
+                    let mut stored: Value =
+                        serde_json::from_slice(&fs::read(&edits).unwrap()).unwrap();
+                    let pending = stored["pending"].as_object_mut().unwrap();
+                    pending.remove("last_written").unwrap();
+                    fs::write(&edits, stored.to_string()).unwrap();
+                }
                 // The next edit leaves the file as plotkeeper wrote it.
                 new = rename(&bench, "Front");
             }
             "equal to the new text" => fs::write(&path, &new).unwrap(),
             _ => {
+                if case == "HEAD but for a byte that is no text" {
+                    git(&bench.main, &["checkout", "-qb", "feature"]);
+                    fs::write(&path, b"\xe9").unwrap();
+                    git(&bench.main, &["commit", "-qam", "a byte"]);
+                }
                 if let Some(there) = &there {
                     fs::write(&path, there).unwrap();
                 }
@@ -994,8 +1022,7 @@ fn write_to_checkout_keeps_the_map_it_replaces_when_its_text_is_in_no_other_plac
 fn a_second_write_to_checkout_leaves_the_first_copy_and_the_personal_maps_copies_as_they_are() {
     let bench = default_bench();
     let path = bench.main.join("system-map.json");
-    let main = studio_workbench::main_checkout(&bench.main).unwrap();
-    let edits = studio_server::map_edits::edits_file(&main).unwrap();
+    let edits = edits_file(&bench);
     let personal = ["backup.json", "set-aside.json"];
     let write = |name: &str, there: &str| {
         bench
@@ -1018,6 +1045,53 @@ fn a_second_write_to_checkout_leaves_the_first_copy_and_the_personal_maps_copies
     for name in personal {
         assert_eq!(files[name], name.as_bytes());
     }
+    // A copy that holds other bytes by now is left too: the text goes in a file beside it.
+    let state = bench.state();
+    let first = state["edits"]["kept"][0].as_str().unwrap();
+    fs::write(first, "changed").unwrap();
+    write("Four", "first");
+    assert_eq!(older_maps(&bench), ["changed", "second", "first"]);
+    // The bar names no copy that the user deleted.
+    fs::remove_file(first).unwrap();
+    assert_eq!(older_maps(&bench), ["second", "first"]);
+}
+
+#[test]
+fn write_to_checkout_is_refused_when_what_is_there_is_no_file() {
+    let bench = default_bench();
+    bench
+        .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))
+        .unwrap();
+    let path = bench.main.join("system-map.json");
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    let why = bench.call("map_edits_write", json!({})).unwrap_err();
+    assert!(why.contains("is not a file"), "{why}");
+    assert!(path.is_dir());
+    assert_eq!(bench.state()["edits"]["count"], 1);
+}
+
+/// Unix only: Windows has no folder mode that keeps a file from being written.
+#[cfg(unix)]
+#[test]
+fn the_older_maps_copy_is_named_before_the_map_is_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    let bench = default_bench();
+    bench
+        .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))
+        .unwrap();
+    write(&bench.main, "system-map.json", "by hand");
+    let mode = |mode| {
+        fs::set_permissions(&bench.main, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o555);
+    let written = bench.call("map_edits_write", json!({}));
+    mode(0o755);
+    let why = written.unwrap_err();
+    assert!(why.contains("could not be written"), "{why}");
+    assert_eq!(bench.checkout(), "by hand");
+    assert_eq!(older_maps(&bench), ["by hand"]);
+    assert_eq!(bench.state()["edits"]["written"], false);
 }
 
 /// Unix only: Windows has no folder mode that keeps a file from being written.
@@ -1030,8 +1104,7 @@ fn write_to_checkout_is_refused_while_the_older_map_cannot_be_kept() {
         .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))
         .unwrap();
     write(&bench.main, "system-map.json", "by hand");
-    let main = studio_workbench::main_checkout(&bench.main).unwrap();
-    let edits = studio_server::map_edits::edits_file(&main).unwrap();
+    let edits = edits_file(&bench);
     let (before, bar) = (kept_files(&bench), bench.state()["edits"].clone());
     let mode = |mode| {
         fs::set_permissions(edits.parent().unwrap(), fs::Permissions::from_mode(mode)).unwrap();
