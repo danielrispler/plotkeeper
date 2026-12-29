@@ -267,12 +267,12 @@ A measured First map build drives the built product in headless Chrome: #1243's 
 | `gemini-helium-medium`, as it was | 1 (minor) | 66% | 90% | 27 / 39 s |
 | `gemini-helium-medium`, told to write its headlines last and check them | 1 (minor) | 62% | 88% | 32 / 50 s |
 
-- **No writer reached the bar of 80% told in full, Opus included.** Daniel approved `gpt-6.2-sol` with the coverage paragraph and waived that bar for it.
+- **No writer reached the bar of 80% told in full, Opus included.** Daniel waived that bar for Sol (27 December) and Helium (29 December 2026), and closed the comparison: Claude Code writes with Opus at low effort, Codex with `gpt-6.2-sol` at medium and the coverage paragraph, Antigravity with `gemini-helium-medium` and the changed prompt. Antigravity's waits for its web search to be off (#1798) and for its data notice (#1799).
 - **The coverage paragraph gave about 4 points here, against 18 on the inputs it was written on.** Measure a prompt change on inputs it has not seen.
 - **Helium's fresh inputs hid a fault its old ones showed.** As it was, it made 6 false claims in the 11 earlier stories and 1 in these 12; with the changed prompt, 1 in each set. Read both sets before you call a writer accurate.
 - **Planted claims were too easy to tell checkers apart.** Opus, `gpt-5.6-terra` and `gemini-4-neon-high` each found 20 of 20. Sol and Helium were not given them.
 - Helium's 31 stories, claim checks and retries included, took 8% of a week of Antigravity's plan and 23% of its 5 hours.
-- The lists and the scores are a model's; Daniel's own blind reading was not done.
+- The lists and the scores are a model's; no person read the stories blind: Daniel chose to skip that reading.
 
 ## What holds Codex to one folder (#1782)
 
