@@ -1351,8 +1351,8 @@ fn harness_files(id: &str, lines: Vec<String>) -> Vec<(String, Option<String>)> 
     found.into_iter().map(|f| (f.path, f.agent)).collect()
 }
 
-/// A Codex `apply_patch` is the turn's own edit of the file it patches, named from the folder it
-/// ran in, though another session's call names that file too (#426 review).
+/// A Codex `apply_patch` is the turn's own edit of each file it patches, named from the folder it
+/// ran in, though another session's call names one of them too, the second here (#426 review, #1784).
 #[cfg_attr(
     windows,
     ignore = "Windows path spellings (verbatim folders, backslash joins) until #947 reads paths in one form"
@@ -1366,7 +1366,7 @@ fn a_codex_turns_patch_keeps_its_file_from_another_sessions_edit() {
         });
         common::with(base, extra)
     };
-    let patch = "*** Begin Patch\n*** Update File: src/a.rs\n@@\n-a\n+b\n*** End Patch";
+    let patch = "*** Begin Patch\n*** Add File: src/b.rs\n+b\n*** Update File: src/a.rs\n@@\n-a\n+b\n*** End Patch";
     let lines = vec![
         codex(
             "UserPromptSubmit",
@@ -1381,8 +1381,22 @@ fn a_codex_turns_patch_keeps_its_file_from_another_sessions_edit() {
         ),
         codex("Stop", 9_000, json!({ "studio_turn_end": { ROOT: "e1" } })),
     ];
-    let found = harness_files("thr_1", lines);
+    let found = harness_files("thr_1", lines.clone());
     assert_eq!(found, [("src/a.rs".to_string(), Some("codex".to_string()))]);
+
+    // Its subagent's patch is the turn's too, under a turn id of its own, and a file that both patch is one file (#1785).
+    let by_worker = |id: &str| {
+        let of = json!({ "tool_name": "apply_patch", "tool_input": { "command": patch }, "tool_use_id": id,
+            "tool_response": {}, "agent_id": "a-1", "agent_type": "default", "turn_id": "t-a" });
+        codex("PostToolUse", 4_000, of)
+    };
+    let (mut both, mut alone) = (lines.clone(), lines);
+    both.insert(2, by_worker("w1"));
+    alone[1] = by_worker("w1");
+    let found = harness_files("thr_1", both);
+    assert_eq!(found.len(), 1);
+    let found = harness_files("thr_1", alone);
+    assert_eq!(found, [("src/a.rs".to_string(), Some("a-1".to_string()))]);
 }
 
 /// A Cursor `Delete` is the turn's own edit of the file it names, as its `Write` is.

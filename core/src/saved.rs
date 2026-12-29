@@ -18,7 +18,8 @@ use std::{cell::Cell, collections::BTreeMap, fmt};
 /// the whole log: a field the old file lacks makes it unreadable anyway, unless it has a default. #1601 left it at
 /// 19: a full replay would renumber the turns of old Codex sessions, which the kept turn files name by index. #1670 did too,
 /// so a Codex or agy command saved before it as succeeded stays so, a failed one included. #1786 did too, so an agy worker
-/// saved before it as a session of its own stays one. A bump adds a
+/// saved before it as a session of its own stays one. #1785 did too, so a Codex subagent's calls saved before it stay its
+/// session's. A bump adds a
 /// frozen sample and the reader of a session of the format before (`understanding/tests/fixtures/stored/README.md`, #1522).
 const FORMAT: u32 = 19;
 
@@ -71,6 +72,7 @@ impl Studio {
                 state.roots = std::mem::take(&mut self.roots);
                 state.summaries_on_open = self.summaries_on_open;
                 state.check_lists = std::mem::take(&mut self.check_lists);
+                state.codex_sessions = self.codex_sessions.take();
                 state.erased = std::mem::take(&mut self.erased);
                 // A session saved before its project folder (spec #659) belongs to its saved folder's project.
                 for session in state.sessions.values_mut() {
@@ -114,6 +116,7 @@ impl fmt::Debug for Studio {
             tasks,
             released: _,
             slot: _,
+            codex_sessions: _,
             stored_work: _,
             erased: _,
         } = self;

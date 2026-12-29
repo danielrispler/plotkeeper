@@ -268,6 +268,20 @@ fn each_copilot_edit_and_run_tool_records_its_file_or_command() {
             Some("/w/calc/calc.py"),
         ),
         (
+            "cli apply_patch of two files (#1784)",
+            false,
+            "apply_patch",
+            json!("*** Update File: calc.py\n@@\n-x\n+y\n*** Add File: b.py\n+b\n"),
+            Some("/w/calc/calc.py, /w/calc/b.py"),
+        ),
+        (
+            "cli apply_patch of a secret-named file, whose text the hook left out (#1737)",
+            false,
+            "apply_patch",
+            json!({ "path": ".env", "input": "*** Update File: .env\n*** Add File: b.py", "studio_not_kept": 9 }),
+            Some("/w/calc/.env, /w/calc/b.py"),
+        ),
+        (
             "vs code run_in_terminal",
             true,
             "run_in_terminal",
@@ -319,7 +333,10 @@ fn each_copilot_edit_and_run_tool_records_its_file_or_command() {
         ];
         let studio = Studio::replayed(lines.iter().map(String::as_str));
         let rows = studio.session("s").unwrap().ledger.rows();
-        let got = rows[0].file.clone().or(rows[0].command.clone());
+        let files = rows[0].files().collect::<Vec<_>>().join(", ");
+        let got = Some(files)
+            .filter(|f| !f.is_empty())
+            .or(rows[0].command.clone());
         assert_eq!(got.as_deref(), expected, "{case}");
     }
 }

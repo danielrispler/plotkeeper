@@ -32,11 +32,13 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     permission_mode: false,
     durations: false,
     transcript_version: false,
+    program_version: true,
     transcript_model: false,
     context: true,
     turn_trees: true,
     empty_window_starts: false,
     repeats_prompt_ids: true,
+    turn_ends_in_file: false,
     transcript_format: TranscriptFormat::Agy,
 };
 
@@ -627,7 +629,7 @@ pub(crate) fn tool_of(name: &str, args: &Value) -> Tool {
         input: input.into(),
         kind,
         command,
-        path,
+        paths: path.into_iter().collect(),
         read,
     }
 }

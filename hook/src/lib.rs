@@ -1127,26 +1127,28 @@ pub const LATE: &str = "studio_late";
 
 type Line = serde_json::Map<String, serde_json::Value>;
 
-/// The first file a patch in `apply_patch`'s grammar names (`*** Update File: <path>`).
-// The patch reading copies `patched_file` in core/src/codex.rs, as the hook does not depend on core.
-// shortcut: a patch that changes several files is taken as touching its first.
-fn patched_file(patch: &str) -> Option<&str> {
-    patch.lines().find_map(secrets::patched)
+/// The files a patch in `apply_patch`'s grammar names, both paths of a moved one (#1784).
+// The hook does not depend on core, so this is not `patch::paths_of` in core/src/patch.rs, and a line of a patched file that
+// reads as a header counts too: here it only adds the worktree of the path it names.
+fn patched_files(patch: Option<&str>) -> Vec<&str> {
+    let lines = patch.into_iter().flat_map(str::lines);
+    lines.filter_map(secrets::patched).collect()
 }
 
-/// Makes `shaped` an `Edit` of `file`, a path from the folder `cwd` the call ran in.
-fn edit_of(shaped: &mut Line, cwd: &str, file: Option<&str>) {
-    let file = file.map(|f| Path::new(cwd).join(f).to_string_lossy().into_owned());
+/// Makes `shaped` an `Edit` of `files`, paths from the folder `cwd` the call ran in.
+fn edit_of(shaped: &mut Line, cwd: &str, files: &[&str]) {
+    let files = files.iter().map(|f| Path::new(cwd).join(f));
+    let files: Vec<String> = files.map(|f| f.to_string_lossy().into_owned()).collect();
     shaped.insert("tool_name".into(), "Edit".into());
     shaped.insert(
         "tool_input".into(),
-        serde_json::json!({ "file_path": file }),
+        serde_json::json!({ "file_paths": files }),
     );
 }
 
 /// Codex line `event` in the names `claude_trees` reads: its turn's `turn_id` is the prompt id, an
 /// `Interrupt` ends its turn as the studio's `INTERRUPTED` line does, and an `apply_patch` edits the
-/// first file its patch names (as `studio_core`'s Codex adapter reads it).
+/// files its patch names (as `studio_core`'s Codex adapter reads it).
 // shortcut: Codex runs its hooks with `"async": true` (plugin-codex/hooks.json), so the `PreToolUse`
 // of a call that first touches a worktree other than the session's folder may record its start tree
 // after the call changed it, and the turn loses that change.
@@ -1163,7 +1165,7 @@ fn codex_shaped(event: &Line) -> Line {
     if event.get("tool_name").and_then(Value::as_str) == Some("apply_patch") {
         let patch = event.get("tool_input").and_then(|i| i["command"].as_str());
         let cwd = event.get("cwd").and_then(Value::as_str).unwrap_or_default();
-        edit_of(&mut shaped, cwd, patch.and_then(patched_file));
+        edit_of(&mut shaped, cwd, &patched_files(patch));
     }
     shaped
 }
@@ -1193,8 +1195,7 @@ fn qwen_shaped(event: &Line) -> Line {
 /// that is no start), `afterTool` its end; `editor` and `apply_patch` edit the file they name and `run_commands`
 /// runs commands. A subagent's run, one with a `parent_agent_id`, is a worker of the turn, whose end ends it.
 // The tool names copy `kind` in core/src/cline.rs, as the hook does not depend on core.
-// shortcut: `apply_patch` is taken as editing the first file its patch names, and Cline's relative paths as from the
-// run's folder.
+// shortcut: Cline's relative paths are taken as from the run's folder.
 // shortcut: no real run of Cline's subagents was recorded, so their mapping is unchecked.
 fn cline_shaped(event: &Line) -> Line {
     use serde_json::Value;
@@ -1223,10 +1224,13 @@ fn cline_shaped(event: &Line) -> Line {
     let input = event.get("tool_input");
     let cwd = text("cwd").unwrap_or_default();
     match text("tool_name") {
-        Some("editor") => edit_of(&mut shaped, cwd, input.and_then(|i| i["path"].as_str())),
+        Some("editor") => {
+            let file = input.and_then(|i| i["path"].as_str());
+            edit_of(&mut shaped, cwd, file.as_slice());
+        }
         Some("apply_patch") => {
             let patch = input.and_then(|i| i["input"].as_str().or(i.as_str()));
-            edit_of(&mut shaped, cwd, patch.and_then(patched_file));
+            edit_of(&mut shaped, cwd, &patched_files(patch));
         }
         // Its commands are a list, read as one command a line.
         Some("run_commands") => {
@@ -1250,10 +1254,9 @@ fn cline_shaped(event: &Line) -> Line {
 /// `hook_event_name`). Copilot sends no turn id, so a turn runs from its prompt to its stop and its prompt id is
 /// the prompt's `timestamp`: its other lines carry none, and a call is the turn's by arriving in it. `edit`,
 /// `create`, `apply_patch` and VS Code's `insert_edit_into_file` edit the file they name (`path`, `file_path`,
-/// `filePath`, or the patch's first), `bash` and `run_in_terminal` run commands.
+/// `filePath`, or those of the patch), `bash` and `run_in_terminal` run commands.
 // The tool names copy `kind` in core/src/copilot.rs, as the hook does not depend on core.
-// shortcut: `apply_patch` is taken as editing the first file its patch names, and a relative path as from the
-// line's folder.
+// shortcut: a relative path is taken as from the line's folder.
 fn copilot_shaped(event: &Line) -> Line {
     use serde_json::Value;
     let text = |key: &str| event.get(key).and_then(Value::as_str);
@@ -1301,8 +1304,12 @@ fn copilot_shaped(event: &Line) -> Line {
             let named = ["path", "file_path", "filePath"]
                 .iter()
                 .find_map(|k| input[k].as_str());
-            let file = named.or(input.as_str().and_then(patched_file));
-            edit_of(&mut shaped, cwd, file);
+            let patched = patched_files(input.as_str());
+            edit_of(
+                &mut shaped,
+                cwd,
+                named.as_ref().map_or(&patched, std::slice::from_ref),
+            );
         }
         Some("bash" | "run_in_terminal") => {
             shaped.insert("tool_name".into(), "Bash".into());
@@ -1430,7 +1437,8 @@ fn opencode_shaped(event: &Line) -> Line {
     match text("tool_name") {
         Some("write" | "edit" | "patch") => {
             let cwd = text("cwd").unwrap_or_default();
-            edit_of(&mut shaped, cwd, input.and_then(|i| i["path"].as_str()));
+            let file = input.and_then(|i| i["path"].as_str());
+            edit_of(&mut shaped, cwd, file.as_slice());
         }
         Some("shell") => {
             shaped.insert("tool_name".into(), "Bash".into());
@@ -1560,15 +1568,17 @@ fn claude_trees(
     let mut workers = kept["workers"].as_object().cloned().unwrap_or_default();
 
     let tool = text("tool_name");
-    let path = event
-        .get("tool_input")
-        .and_then(|input| input.get("file_path")?.as_str());
+    let input = event.get("tool_input");
+    // Those of `edit_of`, or the one a Claude Code call names.
+    let patched = input.and_then(|input| input.get("file_paths")?.as_array());
+    let one = input.and_then(|input| input.get("file_path"));
     let cwd = text("cwd");
     let windows_line = cwd.is_some_and(paths::drive);
-    let path = path
+    let edited: Vec<_> = (patched.into_iter().flatten().chain(one))
+        .filter_map(Value::as_str)
         .filter(|p| paths::absolute(p) && matches!(tool, Some("Edit" | "Write")))
-        .map(|p| paths::read(p, windows_line));
-    let folder = path.as_deref().and_then(|p| Path::new(p).parent());
+        .map(|p| paths::read(p, windows_line))
+        .collect();
     let command = text("tool_name")
         .filter(|t| *t == "Bash")
         .and_then(|_| event.get("tool_input")?.get("command")?.as_str());
@@ -1584,7 +1594,7 @@ fn claude_trees(
         .filter_map(Value::as_str)
         .collect();
     let mut known = strings(&kept["worktrees"]);
-    // The worktrees the call touches, listed once: the folder's, an `Edit` or `Write` path's, and
+    // The worktrees the call touches, listed once: the folder's, those of an `Edit`'s or `Write`'s paths, and
     // those a Bash command names.
     let touched = |known: &mut Vec<String>| {
         let mut found: Vec<String> = Vec::new();
@@ -1595,8 +1605,9 @@ fn claude_trees(
         let roots = cwd
             .and_then(|f| names.root(Path::new(paths::read(f, false).as_ref())))
             .into_iter();
-        let roots = roots.chain(folder.and_then(|f| names.root(f)));
         let mut roots: Vec<String> = roots.collect();
+        let folders = edited.iter().filter_map(|p| Path::new(p.as_ref()).parent());
+        roots.extend(folders.filter_map(|f| names.root(f)));
         roots.extend(
             named
                 .iter()

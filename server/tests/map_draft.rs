@@ -3191,12 +3191,22 @@ if plotkeeper is not installed, until it passes. Never remove or loosen a law, o
 const GITHUB: &str = "https://github.com/someone/app.git";
 
 impl Bench {
-    /// `plotkeeper install`'s record in the test's data folder, saying Claude Code is wired.
-    fn claude_wired(&self) {
+    /// `plotkeeper install`'s record in the test's data folder, saying only the agents `connected` are wired.
+    fn connected(&self, connected: &[&str]) {
+        let answers = ["claude", "agy", "codex", "cursor"].map(|id| {
+            let wired = connected.contains(&id);
+            let answer = if wired { "wired" } else { "declined" };
+            (id.to_string(), serde_json::json!({ "answer": answer }))
+        });
+        let harnesses: serde_json::Map<_, _> = answers.into_iter().collect();
+        let record = serde_json::json!({
+            "claude": connected.contains(&"claude"), "agy": connected.contains(&"agy"), "agy_backups": [],
+            "harnesses": harnesses, "answers_kept": true,
+        });
         write(
             &self.root().join("install"),
             "state.json",
-            r#"{"claude":true,"agy":false,"agy_backups":[],"harnesses":{"claude":{"answer":"wired"}},"answers_kept":true}"#,
+            &record.to_string(),
         );
     }
 
@@ -3219,60 +3229,79 @@ impl Bench {
     }
 }
 
+/// Texts of an agent file: with no line, with one in its own words, and naming `@AGENTS.md` in code alone.
+const RULES: &str = "# Rules\n";
+const OWN_WORDS: &str = "# Rules\nRun `npx -y plotkeeper map check` before you hand off.\n";
+const CODE: &str = "Not `@AGENTS.md`.\n```\n@AGENTS.md\n```\n";
+/// The file chosen, its line not there.
+const CLAUDE: (&str, bool) = ("CLAUDE.md", false);
+const AGENTS: (&str, bool) = ("AGENTS.md", false);
+/// A case of the agent files: the agents connected, the texts of `CLAUDE.md` and `AGENTS.md`, and the files chosen, each with whether
+/// its line is there.
+type AgentFiles = (
+    &'static [&'static str],
+    (Option<&'static str>, Option<&'static str>),
+    &'static [(&'static str, bool)],
+);
+const AGENT_FILES: &[AgentFiles] = &[
+    (&[], (None, None), &[AGENTS]),
+    (&[], (Some(RULES), None), &[AGENTS]),
+    (&[], (None, Some(RULES)), &[AGENTS]),
+    (&[], (Some(RULES), Some(RULES)), &[AGENTS]),
+    (&["claude"], (None, None), &[CLAUDE]),
+    (&["claude"], (Some(RULES), None), &[CLAUDE]),
+    (&["claude"], (None, Some(RULES)), &[CLAUDE]),
+    (&["claude"], (Some(RULES), Some(RULES)), &[CLAUDE]),
+    (&["codex"], (None, None), &[AGENTS]),
+    (&["codex"], (Some(RULES), None), &[AGENTS]),
+    (&["codex"], (None, Some(RULES)), &[AGENTS]),
+    (&["codex"], (Some(RULES), Some(RULES)), &[AGENTS]),
+    (&["agy"], (Some(RULES), None), &[AGENTS]),
+    (&["cursor"], (Some(RULES), None), &[AGENTS]),
+    (&["codex", "agy"], (Some(RULES), None), &[AGENTS]),
+    (&["claude", "codex"], (None, None), &[CLAUDE, AGENTS]),
+    (&["claude", "codex"], (Some(RULES), None), &[CLAUDE, AGENTS]),
+    (&["claude", "codex"], (None, Some(RULES)), &[CLAUDE, AGENTS]),
+    (
+        &["claude", "agy"],
+        (Some(RULES), Some(RULES)),
+        &[CLAUDE, AGENTS],
+    ),
+    // A `CLAUDE.md` that imports `AGENTS.md` has its line there.
+    (&["claude"], (Some("@AGENTS.md\n"), None), &[AGENTS]),
+    (&["claude"], (Some("@AGENTS.md\n"), Some(RULES)), &[AGENTS]),
+    (
+        &["claude", "codex"],
+        (Some("# Rules\nSee @./AGENTS.md first.\n"), Some(RULES)),
+        &[AGENTS],
+    ),
+    (&["codex"], (Some("@AGENTS.md\n"), Some(RULES)), &[AGENTS]),
+    // Claude Code imports nothing named in code, nor another file.
+    (&["claude"], (Some(CODE), Some(RULES)), &[CLAUDE]),
+    (
+        &["claude"],
+        (Some("@docs/AGENTS.md\n"), Some(RULES)),
+        &[CLAUDE],
+    ),
+    // One that has the line stays as it is.
+    (&["codex"], (None, Some(OWN_WORDS)), &[("AGENTS.md", true)]),
+    (
+        &["claude", "codex"],
+        (Some(OWN_WORDS), None),
+        &[("CLAUDE.md", true), AGENTS],
+    ),
+    (
+        &["claude", "codex"],
+        (Some(OWN_WORDS), Some(OWN_WORDS)),
+        &[("CLAUDE.md", true), ("AGENTS.md", true)],
+    ),
+];
+
 #[test]
-fn setup_adds_the_line_to_claude_md_when_claude_code_is_wired_or_claude_md_exists_else_to_agents_md_reading_only_installs_record()
+fn setup_adds_the_line_once_to_each_file_the_connected_agents_read_as_only_installs_record_names_them()
  {
-    /// A case: its name, the agent files the checkout holds and their texts, whether install's record says Claude Code is wired,
-    /// and the file chosen and whether the line is there.
-    type Case = (
-        &'static str,
-        &'static [(&'static str, &'static str)],
-        bool,
-        (&'static str, bool),
-    );
-    let cases: [Case; 7] = [
-        (
-            "CLAUDE.md only",
-            &[("CLAUDE.md", "# Rules\n")],
-            false,
-            ("CLAUDE.md", false),
-        ),
-        (
-            "AGENTS.md only",
-            &[("AGENTS.md", "# Rules\n")],
-            false,
-            ("AGENTS.md", false),
-        ),
-        (
-            "both",
-            &[("CLAUDE.md", "# Claude\n"), ("AGENTS.md", "# Agents\n")],
-            false,
-            ("CLAUDE.md", false),
-        ),
-        ("neither", &[], false, ("AGENTS.md", false)),
-        (
-            "neither, with Claude Code wired",
-            &[],
-            true,
-            ("CLAUDE.md", false),
-        ),
-        (
-            "Claude Code wired",
-            &[("AGENTS.md", "# Rules\n")],
-            true,
-            ("CLAUDE.md", false),
-        ),
-        (
-            "the line there already",
-            &[(
-                "AGENTS.md",
-                "# Rules\nRun `npx -y plotkeeper map check` before you hand off.\n",
-            )],
-            false,
-            ("AGENTS.md", true),
-        ),
-    ];
-    for (name, files, wired, (file, present)) in cases {
+    for (connected, (in_claude, in_agents), files) in AGENT_FILES {
+        let row = format!("{connected:?} with CLAUDE.md {in_claude:?} and AGENTS.md {in_agents:?}");
         let bench = bench();
         // Claude Code's own settings name plotkeeper's plugin: plotkeeper never reads them, so they change nothing.
         let home = std::env::home_dir().unwrap();
@@ -3281,21 +3310,77 @@ fn setup_adds_the_line_to_claude_md_when_claude_code_is_wired_or_claude_md_exist
             ".claude/settings.json",
             r#"{"enabledPlugins":{"plotkeeper@plotkeeper":true}}"#,
         );
-        for (path, text) in files {
-            write(&bench.work, path, text);
+        let before = [("CLAUDE.md", in_claude), ("AGENTS.md", in_agents)];
+        for (file, text) in before {
+            if let Some(text) = text {
+                write(&bench.work, file, text);
+            }
         }
-        if wired {
-            bench.claude_wired();
+        if !connected.is_empty() {
+            bench.connected(connected);
         }
+        write(&bench.work, "system-map.json", MAPPED);
+        git(&bench.work, &["add", "-A"]);
+        git(&bench.work, &["commit", "-qm", "map"]);
         let setup = bench.drafts.setup(&bench.project()).unwrap();
-        assert_eq!(
-            (setup.agent.file.as_str(), setup.agent.present),
-            (file, present),
-            "{name}"
-        );
-        assert_eq!(setup.agent.preview.trim(), AGENT_LINE, "{name}");
+        let named: Vec<_> = (setup.agents.iter())
+            .map(|agent| (agent.file.as_str(), agent.present))
+            .collect();
+        assert_eq!(named, *files, "{row}");
+        for agent in &setup.agents {
+            assert_eq!(agent.preview.trim(), AGENT_LINE, "{row}");
+        }
         // No origin, so no GitHub and no CI box.
-        assert!(setup.ci.is_none(), "{name}");
+        assert!(setup.ci.is_none(), "{row}");
+
+        // The press writes the line into the files named, and nothing else.
+        let ticked = studio_server::map_setup::Ticked {
+            agent: true,
+            ci: false,
+        };
+        bench.drafts.setup_agents(&bench.project(), ticked).unwrap();
+        for (file, text) in before {
+            let was = text.unwrap_or_default();
+            let gap = if was.is_empty() { "" } else { "\n" };
+            let want = if files.contains(&(file, false)) {
+                format!("{was}{gap}{AGENT_LINE}\n")
+            } else {
+                was.to_string()
+            };
+            assert_eq!(bench.checkout(file), want, "{row}: {file}");
+            let made = text.is_some() || files.contains(&(file, false));
+            assert_eq!(bench.work.join(file).exists(), made, "{row}: {file}");
+        }
+    }
+}
+
+/// Two names of one file get the line once, under the name whose file changes, which Commit map then takes.
+#[test]
+fn an_agent_file_that_is_a_link_to_the_other_gets_the_line_once() {
+    // (the link, the file it leads to)
+    for (link, file) in [("CLAUDE.md", "AGENTS.md"), ("AGENTS.md", "CLAUDE.md")] {
+        for connected in [&["claude", "codex"][..], &["claude"], &["codex"]] {
+            let row = format!("{connected:?}, {link} a link to {file}");
+            let bench = bench();
+            bench.connected(connected);
+            write(&bench.work, "system-map.json", MAPPED);
+            write(&bench.work, file, "# Rules\n");
+            std::os::unix::fs::symlink(file, bench.work.join(link)).unwrap();
+            git(&bench.work, &["add", "-A"]);
+            git(&bench.work, &["commit", "-qm", "map"]);
+            let ticked = studio_server::map_setup::Ticked {
+                agent: true,
+                ci: false,
+            };
+            let named = bench.drafts.setup(&bench.project()).unwrap().agents;
+            let named: Vec<_> = named.iter().map(|agent| agent.file.as_str()).collect();
+            assert_eq!(named, [file], "{row}");
+            bench.drafts.setup_agents(&bench.project(), ticked).unwrap();
+            let want = format!("# Rules\n\n{AGENT_LINE}\n");
+            assert_eq!(bench.checkout(file), want, "{row}");
+            studio_server::map_setup::commit(&bench.project()).unwrap();
+            assert_eq!(git(&bench.work, &["status", "--porcelain"]), "", "{row}");
+        }
     }
 }
 
@@ -3941,21 +4026,19 @@ fn unowned(main: &Path, committed: &str) -> Vec<String> {
     problems
 }
 
-#[test]
-fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_runs_the_repositorys_hooks()
- {
-    use studio_server::map_setup;
+/// A case of Commit map: its name, what is done after Save in my checkout, the files the commit holds and what it leaves out, or the start of
+/// why it is refused.
+type CommitCase = (
+    &'static str,
+    fn(&Path),
+    Result<(&'static str, Vec<&'static str>), &'static str>,
+);
+
+fn commit_cases() -> [CommitCase; 9] {
     let map_line = "CLAUDE.md has changes besides the map line, so Commit map leaves it out: commit it yourself";
     let workflow = ".github/workflows/map-check.yml differs from the workflow plotkeeper wrote, so Commit map leaves it out: commit it yourself";
     let all = ".github/workflows/map-check.yml\nCLAUDE.md\nsystem-map.json";
-    /// A case: its name, what is done after Save in my checkout, the files the commit holds and what it leaves out, or the start of
-    /// why it is refused.
-    type Case = (
-        &'static str,
-        fn(&Path),
-        Result<(&'static str, Vec<&'static str>), &'static str>,
-    );
-    let cases: [Case; 7] = [
+    [
         ("only plotkeeper's changes", |_| {}, Ok((all, vec![]))),
         (
             "AGENTS.md, made where Claude Code is not connected",
@@ -3963,6 +4046,28 @@ fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_r
             Ok((
                 ".github/workflows/map-check.yml\nAGENTS.md\nsystem-map.json",
                 vec![],
+            )),
+        ),
+        (
+            "both agent files, with Claude Code and another agent connected",
+            |main| {
+                fs::copy(main.join("CLAUDE.md"), main.join("AGENTS.md")).unwrap();
+            },
+            Ok((
+                ".github/workflows/map-check.yml\nAGENTS.md\nCLAUDE.md\nsystem-map.json",
+                vec![],
+            )),
+        ),
+        (
+            "both agent files, their own line in one of them too",
+            |main| {
+                let text = fs::read_to_string(main.join("CLAUDE.md")).unwrap();
+                fs::write(main.join("AGENTS.md"), &text).unwrap();
+                fs::write(main.join("CLAUDE.md"), format!("Use tabs.\n{text}")).unwrap();
+            },
+            Ok((
+                ".github/workflows/map-check.yml\nAGENTS.md\nsystem-map.json",
+                vec![map_line],
             )),
         ),
         (
@@ -4014,8 +4119,14 @@ fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_r
             },
             Err("lint: 2 problems"),
         ),
-    ];
-    for (name, then, expected) in cases {
+    ]
+}
+
+#[test]
+fn commit_map_commits_a_setup_file_only_when_its_one_change_is_plotkeepers_and_runs_the_repositorys_hooks()
+ {
+    use studio_server::map_setup;
+    for (name, then, expected) in commit_cases() {
         let (bench, _) = bench_with_origin();
         let project = bench.project();
         let main = PathBuf::from(bench.main());

@@ -34,8 +34,7 @@ fn read_paths(mut event: Event) -> Event {
             | Happened::ToolEnd { tool, .. }
             | Happened::Answered { tool, .. }
             | Happened::PermissionAsked { tool } => {
-                let named = [&mut tool.path, &mut tool.read];
-                named.into_iter().flatten().for_each(read);
+                tool.paths.iter_mut().chain(&mut tool.read).for_each(read);
             }
             _ => {}
         }

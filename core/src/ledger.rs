@@ -47,14 +47,14 @@ pub enum Outcome {
     CodeUnknown,
 }
 
-/// The file a call of `event` names as `path`, from the folder the call ran in: an edit's when its input names it under
-/// no key of its own, as a Codex `apply_patch` does in its patch (#426), and an agent's last touch.
-pub(crate) fn file_of(event: &Event, path: &str) -> String {
-    if paths::absolute(path) || event.cwd.is_empty() {
-        return path.into();
+/// The file a call that ran in folder `cwd` names as `path`: an edit's when its input names it under no key of its own, as a
+/// Codex `apply_patch` does in its patch (#426), and an agent's last touch.
+pub(crate) fn file_in(cwd: &str, path: &str) -> String {
+    if paths::absolute(path) || cwd.is_empty() {
+        return paths::read(path, paths::drive(cwd)).into_owned();
     }
-    let separator = if event.cwd.ends_with('/') { "" } else { "/" };
-    let joined = format!("{}{separator}{path}", event.cwd);
+    let separator = if cwd.ends_with('/') { "" } else { "/" };
+    let joined = format!("{cwd}{separator}{path}");
     paths::read(&joined, false).into_owned()
 }
 
@@ -68,6 +68,9 @@ pub struct Row {
     pub kind: ToolKind,
     /// The file it works on, as its input names it.
     pub file: Option<String>,
+    /// The other files a patch names (#1784). A state saved before the field has none, so `FORMAT` stays.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub more_files: Vec<String>,
     pub command: Option<String>,
     /// Interpret Git Bash drive mounts in the command using this line's own cwd.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
@@ -174,6 +177,11 @@ impl Row {
         }
     }
 
+    /// The files it works on: every one a patch names (#1784).
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.file.iter().chain(&self.more_files).map(String::as_str)
+    }
+
     /// Whether the call changes the file its input names.
     pub(crate) fn edits(&self) -> bool {
         self.kind == ToolKind::Edit
@@ -233,7 +241,7 @@ impl Ledger {
     pub fn file<'a>(&'a self, path: &'a str) -> impl Iterator<Item = &'a Row> {
         self.rows
             .iter()
-            .filter(move |r| r.file.as_deref().is_some_and(|f| paths::same(f, path)))
+            .filter(move |r| r.files().any(|f| paths::same(f, path)))
     }
 
     /// The row of call `call` of `agent`.
@@ -256,15 +264,19 @@ impl Ledger {
             None => {
                 let input = &tool.input;
                 let text = |key: &str| input[key].as_str().map(String::from);
+                let mut edited = tool.paths.iter().map(|path| file_in(&event.cwd, path));
+                // A patch's input can name its first file alone, as the hook leaves it (#1737).
+                let one = tool.paths.len() < 2;
                 self.rows.push(Row {
                     call: call.into(),
                     tool: tool.name.clone(),
                     kind: tool.kind.clone(),
                     file: ["file_path", "notebook_path", "path"]
                         .iter()
-                        .find_map(|k| input[k].as_str())
+                        .find_map(|k| input[k].as_str().filter(|_| one))
                         .map(|p| paths::read(p, paths::drive(&event.cwd)).into_owned())
-                        .or_else(|| Some(file_of(event, tool.path.as_deref()?))),
+                        .or_else(|| edited.next()),
+                    more_files: if one { Vec::new() } else { edited.collect() },
                     command: tool.command.clone(),
                     windows_line: paths::drive(&event.cwd),
                     pattern: text("pattern"),
@@ -311,6 +323,13 @@ impl Ledger {
         row.reported = Some(status.into());
         row.reported_at = Some(at);
         Some(row)
+    }
+
+    /// Every call of subagent `agent` is of turn `turn`.
+    pub(crate) fn move_to(&mut self, agent: &str, turn: Option<usize>) {
+        let rows = self.rows.iter_mut();
+        rows.filter(|r| r.agent.as_deref() == Some(agent))
+            .for_each(|r| r.turn = turn);
     }
 
     /// The call `call` of `agent` was blocked, so it never ran: it has no result to wait for.

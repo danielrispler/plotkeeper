@@ -10,7 +10,7 @@ const workflow = "name: Map check\non: [pull_request]\n";
 const file = (name, preview, present = false) => ({ file: name, present, preview });
 const setup = (extra = {}) => ({
   map: "system-map.json", pr_muted: null,
-  agent: file("CLAUDE.md", line), ci: file(".github/workflows/map-check.yml", workflow), ...extra,
+  agents: [file("CLAUDE.md", line)], ci: file(".github/workflows/map-check.yml", workflow), ...extra,
 });
 const hasMap = "This repository has a map already";
 
@@ -106,12 +106,16 @@ test("the menu names the share by the map on screen, and offers Make it Personal
 test("each form of the dialog shows its files, ticks none, and sends the ticks by the button pressed", async () => {
   // (the form, what map_setup answers, whether the map is Personal, the files shown, the buttons, the button pressed, the ticks, what it sends)
   const both = ["CLAUDE.md", ".github/workflows/map-check.yml"];
+  const codex = setup({ agents: [file("AGENTS.md", line)] });
+  const two = setup({ agents: [file("CLAUDE.md", line), file("AGENTS.md", line)] });
   /** @type {[string, object, boolean, string[], boolean[], string, boolean[], string][]} */
   const rows = [
     ["Personal", setup(), true, ["system-map.json", ...both], [true, true], "share-write", [false, false], "map_share"],
     ["Personal", setup(), true, ["system-map.json", ...both], [true, true], "share-pr", [true, false], "map_share_pr"],
     ["Personal, off GitHub", setup({ ci: null }), true, ["system-map.json", "CLAUDE.md"], [true, true], "share-write", [true], "map_share"],
     ["found at the root", setup({ pr_muted: hasMap }), false, ["system-map.json", ...both], [true, true], "share-write", [false, true], "map_share"],
+    ["Personal, Codex alone", codex, true, ["system-map.json", "AGENTS.md", both[1]], [true, true], "share-write", [true, false], "map_share"],
+    ["Shared, two agents", two, false, ["CLAUDE.md", "AGENTS.md", both[1]], [true, false], "share-write", [true, false], "map_setup_agents"],
     ["Shared", setup(), false, both, [true, false], "share-write", [true, true], "map_setup_agents"],
   ];
   for (const [form, found, personal, files, [write, pr], button, ticks, command] of rows) {
@@ -119,7 +123,7 @@ test("each form of the dialog shows its files, ticks none, and sends the ticks b
     await opened(found, personal);
     assert.equal(dialog().open, true, form);
     assert.deepEqual(all(at("share-files")).filter((node) => node.className === "share-path").map((node) => node.textContent), files, form);
-    assert.equal(at("share-files").textContent.includes(line), true, `${form}: what is written`);
+    assert.equal(at("share-files").textContent.split(line).length, 2, `${form}: what is written, once`);
     assert.deepEqual(boxes().map((box) => box.checked), ticks.map(() => false), `${form}: no box ticked, and none for the map`);
     assert.deepEqual([!at("share-write").hidden, !at("share-pr").hidden], [write, pr], form);
     assert.deepEqual(sent(), [], `${form}: nothing is written before a press`);
@@ -152,13 +156,27 @@ test("the headings and captions say what each press does, and a muted draft PR s
   assert.deepEqual(sent(), []);
 });
 
-test("a file that has what a tick would add gets no box", async () => {
-  await opened(setup({ agent: file("CLAUDE.md", line, true) }));
-  assert.equal(boxes().length, 1);
-  assert.match(at("share-files").textContent, /CLAUDE\.md.*Already there/);
-  dialog().close();
-  await opened(setup({ agent: file("CLAUDE.md", line, true), ci: file("x.yml", workflow, true) }), false);
-  assert.equal(at("share-write").hidden, true, "a Shared map with nothing to add has nothing to write");
+test("one tick names every agent file it changes, and a file that has what a tick would add gets no box", async () => {
+  const labels = () => all(at("share-files")).filter((node) => node.tag === "label").map((node) => node.textContent);
+  const [claude, agents, ci] = ["CLAUDE.md", "AGENTS.md", ".github/workflows/map-check.yml"];
+  // (the agent files and the workflow, each with whether what a tick adds is there, the words beside each box, the files that have it)
+  /** @type {[[string, boolean][], boolean, string[], string[]][]} */
+  const rows = [
+    [[[agents, false]], false, ["AGENTS.md", ci], []],
+    [[[claude, false], [agents, false]], false, ["CLAUDE.md and AGENTS.md", ci], []],
+    [[[claude, true], [agents, false]], true, ["AGENTS.md"], [claude, ci]],
+    [[[claude, true]], false, [ci], [claude]],
+    [[[claude, true], [agents, true]], true, [], [claude, agents, ci]],
+  ];
+  for (const [files, workflowThere, boxed, there] of rows) {
+    await opened(setup({ agents: files.map(([name, present]) => file(name, line, present)), ci: file(ci, workflow, workflowThere) }), false);
+    assert.deepEqual(labels(), boxed);
+    assert.equal(boxes().length, boxed.length);
+    const said = at("share-files").childNodes.map((row) => row.textContent).filter((words) => words.includes("Already there"));
+    assert.deepEqual(said, there.map((name) => `${name}Already there`));
+    assert.equal(at("share-write").hidden, boxed.length === 0, "a Shared map with nothing to add has nothing to write");
+    dialog().close();
+  }
 });
 
 test("a failure stays in the dialog with the server's sentence, and the ticks stay", async () => {
@@ -229,7 +247,7 @@ test("an answer that arrives after Cancel opens nothing, fills nothing and still
   openShare("/w/one", true);
   await settle();
   dialog().close();
-  await opened(setup({ agent: file("AGENTS.md", line) }), true, "/w/two");
+  await opened(setup({ agents: [file("AGENTS.md", line)] }), true, "/w/two");
   first.resolve(setup());
   await settle();
   assert.match(at("share-files").textContent, /AGENTS\.md/);

@@ -78,6 +78,22 @@ pub(crate) enum Happened {
     WorksForSession {
         starts: bool,
     },
+    /// The spawn's response, which names the subagent's task and not the subagent: Codex's (#1785).
+    TaskSpawned {
+        call: String,
+        task: String,
+    },
+    /// The session file says that call `call` started subagent `child`: Codex's (#1785).
+    SubagentFound {
+        child: String,
+        call: String,
+    },
+    /// The subagent that sent the line has a session file of its own, at `file`, and turns of its own, this one `turn`:
+    /// Codex's (#1785).
+    OwnThread {
+        file: String,
+        turn: Option<String>,
+    },
     /// The model the session runs at, as the agent last said.
     Model(String),
     /// How full the session's context is, in tokens, where its agent's hooks say (OpenCode's, #719);
@@ -134,6 +150,8 @@ pub(crate) enum Happened {
     NotFound(Vec<String>),
     /// The shell's line for a turn Daniel interrupted, by its prompt id (`crate::INTERRUPTED`).
     Interrupted,
+    /// The turn's end is the one its agent's session file told, by its prompt id (`crate::TURN_ENDED`).
+    EndedInFile,
     /// Any other notice.
     OtherNotice,
     /// The server wrote the line itself, in Claude's shape whatever the session's agent: an end by
@@ -216,8 +234,8 @@ pub(crate) struct Tool {
     pub kind: ToolKind,
     /// The command it runs, when its input has one.
     pub command: Option<String>,
-    /// The file it edits, when it edits one.
-    pub path: Option<String>,
+    /// The files it edits: more than one for a patch (#1784).
+    pub paths: Vec<String>,
     /// The file it reads, when it is its agent's own read tool; a command's is `shell_reads`'.
     pub read: Option<String>,
 }
@@ -289,6 +307,9 @@ pub struct Capabilities {
     pub durations: bool,
     /// Its transcript carries the agent's version.
     pub transcript_version: bool,
+    /// Its own `--version` is the one place that has its version. The page is not sent it.
+    #[serde(skip_serializing)]
+    pub program_version: bool,
     /// Its transcript names the model, which the header's model line shows; else the model is the one
     /// its hooks name on the session.
     pub transcript_model: bool,
@@ -305,6 +326,10 @@ pub struct Capabilities {
     /// Qwen Code's ends in a count of prompts. The page is not sent it.
     #[serde(skip_serializing)]
     pub repeats_prompt_ids: bool,
+    /// Its session file says that a turn ended, and on what error, which its hooks can leave out (`codex_session.rs`,
+    /// #1783). The page is not sent it.
+    #[serde(skip_serializing)]
+    pub turn_ends_in_file: bool,
     /// How its transcript's lines read.
     pub transcript_format: TranscriptFormat,
 }
@@ -502,6 +527,7 @@ impl Event {
                     | Happened::PermissionNotice
                     | Happened::IdlePrompt
                     | Happened::Interrupted
+                    | Happened::EndedInFile
                     | Happened::OtherNotice
             ) || matches!(h, Happened::CallNotice { .. }) && !self.tool_starts()
         })

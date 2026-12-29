@@ -5,8 +5,9 @@ use crate::{
     Asker, Capabilities, CardRequest, Change, Check, CheckStatus, Facts, Ledger, Listed, LiveFacts,
     Outcome, Output, Row, SeenTurns, SummaryRequest, Transcript, TurnFiles, WaitingOn, Work,
     checks, claude,
-    event::{self, Event, Happened, ToolKind},
+    event::{self, Event, Happened, Tool, ToolKind},
     output::{Call, step_detail},
+    patch,
     studio::Roots,
     transcript,
 };
@@ -103,6 +104,10 @@ pub struct Session {
     /// Its subagents at any depth, in the order they were first seen (danielrispler/Falinks#369, decision 5).
     #[serde(serialize_with = "serialize_agents")]
     pub agents: Vec<Subagent>,
+    /// The calls that started a subagent and named only its task, whose subagent its session's file has not named yet (#1785).
+    /// Empty in a state saved before the field, so `FORMAT` stays.
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) spawns: Vec<TaskSpawn>,
     /// The slash command Daniel typed whose forked child is not yet seen, by its prompt id.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) typed_skill: Option<(String, String)>,
@@ -187,6 +192,9 @@ pub struct Session {
     pub transcript: Transcript,
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     pub(crate) transcript_file: transcript::TranscriptFile,
+    /// How far its session file was read, and what it said (#1783). Not saved: a start reads the file again.
+    #[serde(skip)]
+    pub(crate) session_file: crate::codex_session::SessionFile,
     /// Its first event started it as a resume or a fork, so its transcript is read from its first prompt on
     /// (`Session::reads_since`, #1537). `false` in a state saved before the field, so `FORMAT` stays.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
@@ -707,6 +715,29 @@ pub struct Subagent {
     /// The prompt id of its first event.
     #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
     first_prompt: Option<String>,
+    /// Its own session file, and the turn of its own it is in, as its hook lines last said (#1785). Empty for an agent whose
+    /// subagents have none, and in a state saved before the fields, so `FORMAT` stays.
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) file: String,
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) file_turn: Option<String>,
+    /// When the first line of that turn came, which started this run of it.
+    #[serde(skip_serializing_if = "crate::saved::unsaved", default)]
+    pub(crate) file_turn_at: u64,
+    /// How far that file was read, and what it said. Not saved: a start reads the file again.
+    #[serde(skip)]
+    pub(crate) session_file: crate::codex_session::SessionFile,
+}
+
+/// A call that started a subagent, known by its task alone (#1785).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct TaskSpawn {
+    pub(crate) call: String,
+    /// The subagent that made the call, `None` for the session's own agent.
+    pub(crate) by: Option<String>,
+    pub(crate) task: String,
+    /// The turn the call is in.
+    pub(crate) turn: Option<usize>,
 }
 
 /// The state a session's own agent and each subagent share (danielrispler/Falinks#410, decision 22). Its id is the owner
@@ -812,6 +843,12 @@ impl Subagent {
             self.status = Status::Running;
             self.ended_at = None;
         }
+    }
+
+    /// Whether it began the turn it is in after `at`, so an end from then is an earlier turn's that landed late (#1785).
+    /// Never for one with no turns of its own.
+    fn began_after(&self, at: u64) -> bool {
+        at < self.file_turn_at
     }
 
     /// It ended with a status other than `completed`, such as `killed`.
@@ -1205,6 +1242,35 @@ impl Session {
         self.settle_state();
     }
 
+    /// The spawns known by their task alone that no subagent is matched to.
+    fn free_tasks(&self) -> Vec<&TaskSpawn> {
+        let bound = |call: &str| {
+            let mut spawns = self.agents.iter().filter_map(|a| a.spawn.as_ref());
+            spawns.any(|(id, _)| id == call)
+        };
+        self.spawns.iter().filter(|s| !bound(&s.call)).collect()
+    }
+
+    /// Makes subagent `id` the one that `spawn` started, and takes the spawn from any other it was matched to.
+    pub(crate) fn started_by(&mut self, id: &str, spawn: TaskSpawn, at: u64) {
+        for agent in &mut self.agents {
+            if agent.agent.id != id && agent.spawn.as_ref().is_some_and(|(c, _)| *c == spawn.call) {
+                agent.spawn = None;
+                agent.name = short(&agent.agent.id, 5).into();
+            }
+        }
+        let agent = self.agent(id, at);
+        agent.name = spawn.task;
+        agent.turn = spawn.turn.or(agent.turn);
+        agent.parent = spawn.by.clone().map_or(Parent::Session, Parent::Agent);
+        agent.spawn = Some((spawn.call, spawn.by));
+    }
+
+    /// Ends subagent `id` at `at`, unless it has ended.
+    pub(crate) fn end_subagent(&mut self, id: &str, at: u64) {
+        self.agent(id, at).end(None, at);
+    }
+
     /// The agent that spawned subagent `a`, when that is another subagent: by its spawn's response,
     /// or else by the spawn call it was matched to.
     fn spawner<'a>(&self, a: &'a Subagent) -> Option<&'a str> {
@@ -1236,7 +1302,9 @@ impl Session {
                 }
                 // A wake-up names the task it reports on, and how it ended (danielrispler/Falinks#370 note).
                 Happened::TasksReported(tasks) => {
-                    tasks.iter().for_each(|(id, s)| end(id, Some(s), at));
+                    let late = |id: &str| self.subagent(id).is_some_and(|a| a.began_after(at));
+                    let tasks = tasks.iter().filter(|(id, _)| !late(id));
+                    tasks.for_each(|(id, s)| end(id, Some(s), at));
                 }
                 // A foreground spawn's response comes at its end.
                 Happened::SubagentSpawned(spawned) if spawned.finished => {
@@ -1267,7 +1335,10 @@ impl Session {
                         gone.for_each(|a| end(&a.agent.id, None, a.agent.last_event_at));
                     }
                 }
-                Happened::SessionEnd => self.agents.iter().for_each(|a| end(&a.agent.id, None, at)),
+                // A `/clear` ends the conversation it leaves, whether or not that one's own end came (#1784).
+                Happened::SessionEnd | Happened::StartedFrom(event::Start::Clear) => {
+                    self.agents.iter().for_each(|a| end(&a.agent.id, None, at));
+                }
                 _ => {}
             }
         }
@@ -1282,14 +1353,16 @@ impl Session {
             let children = calls.flat_map(spawned_by);
             children.for_each(|a| end(&a.agent.id, Some("interrupted"), at));
         }
-        // An agent that ends other than completed ends its running descendants too.
+        // An agent that ends other than completed ends its running descendants too, but none that has a session file of its
+        // own, which says how that one ended (#1785).
         let mut index = 0;
         while let Some((id, status, at)) = ends.get(index).cloned() {
             index += 1;
             let Some(status) = status.filter(|s| s != "completed") else {
                 continue;
             };
-            let children = self.agents.iter().filter(|a| self.spawner(a) == Some(&id));
+            let ends_with_it = |a: &&Subagent| a.file.is_empty() && self.spawner(a) == Some(&id);
+            let children = self.agents.iter().filter(ends_with_it);
             let children: Vec<String> = children.map(|a| a.agent.id.clone()).collect();
             for child in children {
                 if !ends.iter().any(|(ended, ..)| *ended == child) {
@@ -1322,22 +1395,30 @@ impl Session {
     }
 
     /// Updates the subagent tree with one event. A spawn's response names its child (`agentId`),
-    /// and every child event names its agent (`agent_id`).
+    /// and every child event names its agent (`agent_id`). `left` when the line is of a conversation that a `/clear` left.
     #[allow(
         clippy::too_many_lines,
         reason = "left whole when the lint came in (#555); spec #548 names no split of it"
     )]
-    pub(crate) fn track_agents(&mut self, event: &Event, worktree_changed: bool, roots: &Roots) {
+    pub(crate) fn track_agents(
+        &mut self,
+        event: &Event,
+        left: bool,
+        worktree_changed: bool,
+        roots: &Roots,
+    ) {
         let at = event.studio_received_ms;
         for (id, status, at) in self.ends(event) {
             self.agent(&id, at).end(status.as_deref(), at);
         }
         // Such a worker is no fork, and its session's own even when another worker started it.
         let of_session = event.has(|h| matches!(h, Happened::WorksForSession { .. }));
+        // Nor is one with a session file of its own (#1785).
+        let own_thread = event.has(|h| matches!(h, Happened::OwnThread { .. }));
         if let Some(id) = event
             .agent_id
             .as_ref()
-            .filter(|id| of_session || !self.is_fork(id, event, roots))
+            .filter(|id| of_session || own_thread || !self.is_fork(id, event, roots))
         {
             // A child's first event matches it to the oldest open spawn call with no child yet.
             // shortcut: no event names both a child and its spawn's call until the spawn's response,
@@ -1352,9 +1433,18 @@ impl Session {
                     .filter(|c| c.agent.as_ref() != Some(id))
                     .find(|c| !bound(&c.id));
                 let spawn = call.and_then(|c| Some((c.id.clone()?, c.agent.clone())));
+                // Of several spawns known by their task alone it can be any, until its session's file says which.
+                let (spawn, task) = match (spawn, &self.free_tasks()[..]) {
+                    (None, [only]) => (None, Some((*only).clone())),
+                    (spawn, []) => (spawn, None),
+                    _ => (None, None),
+                };
                 let agent = self.agent(id, at);
                 agent.spawn = spawn;
                 agent.first_prompt.clone_from(&event.prompt_id);
+                if let Some(task) = task {
+                    self.started_by(id, task, at);
+                }
             }
             // Its owner, at its first folder: itself in a worktree other than its parent's, else its
             // parent's owner.
@@ -1397,16 +1487,29 @@ impl Session {
             let changed = kind == Some(&ToolKind::Edit) && event.tool_succeeds()
                 || kind == Some(&ToolKind::Command) && worktree_changed && event.ran();
             // Sent before its end and landed after, a line runs it no more.
-            let late = agent.ended_at.is_some_and(|end| at < end);
+            let over = left && own_thread;
+            // So does one stamped after the end of its own turn, which its session file told (#1785).
+            let of_its_turn = event.happened.iter().any(|happened| {
+                matches!(happened, Happened::OwnThread { turn, .. } if turn.is_some() && *turn == agent.file_turn)
+            });
+            let late = over || agent.ended_at.is_some_and(|end| at < end || of_its_turn);
             for happened in &event.happened {
                 match happened {
                     // A step after its end means its parent continued it (`SendMessage`).
                     Happened::ToolStart { tool, id } => {
-                        let step = Step::new(&tool.name, &tool.input, &event.cwd);
+                        let step = Step::new(tool, &event.cwd);
                         agent.agent.step(step, id, at);
                         agent.runs(!late);
                     }
                     Happened::WorksForSession { starts } => agent.runs(*starts && !late),
+                    Happened::OwnThread { file, turn } => {
+                        agent.file.clone_from(file);
+                        // A line of the turn before can land after this one's first.
+                        if agent.file_turn != *turn && !agent.began_after(at) {
+                            agent.file_turn.clone_from(turn);
+                            agent.file_turn_at = at;
+                        }
+                    }
                     Happened::ToolEnd { id, .. } => {
                         agent.agent.step_done(id, at);
                         if changed {
@@ -1421,6 +1524,9 @@ impl Session {
                     }
                     _ => {}
                 }
+            }
+            if over {
+                agent.end(None, at);
             }
         }
         if let Some(task) = event.background_task() {
@@ -1461,10 +1567,27 @@ impl Session {
                         agent.end(None, at);
                     }
                 }
+                Happened::TaskSpawned { call, task } => {
+                    let spawn = TaskSpawn {
+                        call: call.clone(),
+                        by: event.agent_id.clone(),
+                        task: task.clone(),
+                        turn: self.call_turn(event),
+                    };
+                    // One whose first line landed while the call ran was matched to it.
+                    let mut agents = self.agents.iter();
+                    let child = agents.find(|a| a.spawn.as_ref().is_some_and(|(id, _)| id == call));
+                    if let Some(id) = child.map(|a| a.agent.id.clone()) {
+                        self.started_by(&id, spawn.clone(), at);
+                    }
+                    self.spawns.push(spawn);
+                }
                 // A wake-up's status overrides how another signal ended its task.
                 Happened::TasksReported(tasks) => {
                     for (id, status) in tasks {
-                        if let Some(agent) = self.agents.iter_mut().find(|a| a.agent.id == *id) {
+                        let mut agents = self.agents.iter_mut();
+                        let agent = agents.find(|a| a.agent.id == *id && !a.began_after(at));
+                        if let Some(agent) = agent {
                             agent.end(Some(status), at);
                         }
                     }
@@ -1744,6 +1867,16 @@ impl Session {
         }
     }
 
+    /// Whether it works in the terminal that `event` comes from, by Herdr's id of it, which alone tells two of one app apart;
+    /// where either has none, in its process. One that ended does only by its process, as another may run in its terminal now.
+    pub(crate) fn works_at(&self, event: &Event) -> bool {
+        let id = |t: &Option<crate::Terminal>| t.as_ref().and_then(|t| t.herdr.clone());
+        let terminals = id(&self.terminal).zip(id(&event.studio_terminal));
+        let terminal = terminals.map(|(own, its)| own == its);
+        let process = self.pid.is_some() && self.pid == event.studio_pid;
+        terminal != Some(false) && (process || terminal == Some(true) && !self.ended)
+    }
+
     /// Whether it is in a turn: prompted, and neither stopped nor ended since.
     pub(crate) fn in_turn(&self) -> bool {
         !self.turn_ended && !self.ended
@@ -1946,6 +2079,14 @@ impl Session {
             }
         }
         turn.ask_again_if_last(!ends.is_empty());
+    }
+
+    /// [`Session::keep_end_trees`] for a latest turn that has no end tree yet.
+    pub(crate) fn fill_end_trees(&mut self, ends: &BTreeMap<String, String>) {
+        let ended = |t: &Turn| t.trees.values().any(|(_, end)| end.is_some());
+        if !self.turns.last().is_some_and(ended) {
+            self.keep_end_trees(ends);
+        }
     }
 
     /// Keeps the trees the hook recorded on worker `event` in the turn that spawned the worker, as
@@ -2388,7 +2529,7 @@ pub(crate) const STALE_AFTER_MS: u64 = 24 * 60 * 60 * 1000;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Step {
     pub tool: String,
-    /// What it works on (`step_detail`): a command's `description`, else its first line.
+    /// What it works on (`step_detail`): a command's `description`, else its first line; for a patch its files (`patch::named`).
     pub detail: Option<String>,
     /// A command's full text, one click away in the session view (danielrispler/Falinks#461, decision 12).
     #[serde(default)]
@@ -2396,11 +2537,11 @@ pub struct Step {
 }
 
 impl Step {
-    pub(crate) fn new(tool: &str, input: &Value, cwd: &str) -> Step {
+    pub(crate) fn new(tool: &Tool, cwd: &str) -> Step {
         Step {
-            tool: tool.into(),
-            detail: step_detail(input, cwd),
-            command: input["command"].as_str().map(Into::into),
+            tool: tool.name.clone(),
+            detail: patch::named(tool, cwd).or_else(|| step_detail(&tool.input, cwd)),
+            command: tool.input["command"].as_str().map(Into::into),
         }
     }
 }

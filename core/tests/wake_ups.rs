@@ -150,7 +150,8 @@ fn a_sessions_first_stop_asks_for_claude_codes_version_from_its_transcript_only(
     assert_eq!(
         versions(first),
         [Output::Version {
-            transcript_path: transcript
+            agent: "claude",
+            transcript: Some(transcript)
         }]
     );
     assert_eq!((versions(second), versions(replayed)), (vec![], vec![]));

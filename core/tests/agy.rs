@@ -362,10 +362,11 @@ fn an_agy_sessions_first_stop_asks_for_agys_version_once() {
         )
     };
     let asked = |outputs: Vec<studio_core::Output>| {
-        outputs
-            .iter()
-            .filter(|o| matches!(o, studio_core::Output::AgyVersion))
-            .count()
+        let version = studio_core::Output::Version {
+            agent: "agy",
+            transcript: None,
+        };
+        outputs.iter().filter(|o| **o == version).count()
     };
     studio.apply(&line("s", "SessionStart", 1, json!({})));
     studio.apply(&at(2));

@@ -37,11 +37,13 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     permission_mode: false,
     durations: false,
     transcript_version: false,
+    program_version: false,
     transcript_model: false,
     context: false,
     turn_trees: true,
     empty_window_starts: false,
     repeats_prompt_ids: false,
+    turn_ends_in_file: false,
     transcript_format: TranscriptFormat::Unread,
 };
 
@@ -130,15 +132,20 @@ fn tool(raw: &Raw) -> Tool {
     };
     let kind = kind(&name);
     // VS Code's agent names the file in `filePath`; Copilot CLI's `apply_patch` takes the patch
-    // itself, which names its file.
+    // itself, which names its files.
     let file = || {
         ["path", "file_path", "filePath"]
             .iter()
-            .find_map(|k| input[k].as_str().map(Into::into))
-            .or_else(|| input.as_str().and_then(crate::codex::patched_file))
+            .find_map(|k| input[k].as_str().map(String::from))
+    };
+    let paths = match kind {
+        ToolKind::Edit => Some(crate::patch::paths_of(&input))
+            .filter(|paths| !paths.is_empty())
+            .unwrap_or_else(|| file().into_iter().collect()),
+        _ => Vec::new(),
     };
     Tool {
-        path: (kind == ToolKind::Edit).then(file).flatten(),
+        paths,
         read: READS.contains(&name.as_str()).then(file).flatten(),
         command: (kind == ToolKind::Command)
             .then(|| input["command"].as_str().map(Into::into))

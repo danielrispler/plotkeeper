@@ -6,11 +6,13 @@ use super::{Roots, Studio};
 use crate::{
     Agent, Answer, BlockedCommand, BlockedStatus, Change, CheckLists, Decision, Fingerprint, Kind,
     NameRequest, Output, PlanMode, Prompt, Purpose, Question, RoundRequest, Sender, Session,
-    Source, Span, State, Step, Stopped, Transcript, Turn, WaitingOn, agy,
+    Source, Span, State, Step, Stopped, Transcript, Turn, WaitingOn,
     checks::{self, matched},
-    claude, copilot,
+    claude,
+    codex_session::SessionFile,
+    copilot,
     event::{Event, Happened, Origin, Start, Tool, ToolKind, TranscriptFormat},
-    ledger::file_of,
+    ledger::file_in,
     output::{Call, is_bare_command},
     session::{Block, Cause, STALE_AFTER_MS, card_id, claimed},
     shell_reads, transcript, wants_summary,
@@ -19,12 +21,30 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// How old a line that plotkeeper wrote can be and still tell the user something.
+const FOUND_LATE_MS: u64 = 60_000;
+
 impl Studio {
     /// Whether `event`, whose line names `own_id`, is of the row a worker had until it joined its session (#1786): a name, a
     /// hide or its process's end written of that row is not its session's.
     fn names_joined_worker(&self, own_id: &str, event: &Event) -> bool {
         let session = self.sessions.get(&event.session_id);
         event.session_id != own_id && session.is_some_and(|s| s.subagent(own_id).is_some())
+    }
+
+    /// Whether `event` is an end that its session has outlived: the agent's own of conversation `own_id`, which a `/clear` left
+    /// before it (Codex sends it about a minute after the `/clear`, #1784), or a stale one the sweep wrote before the session's
+    /// last event reached it, as the session spoke less than a day before the line (#854).
+    fn ends_no_more(&self, own_id: &str, event: &Event) -> bool {
+        let Some(session) = self.sessions.get(&event.session_id) else {
+            return false;
+        };
+        let quiet = (event.studio_received_ms).saturating_sub(session.agent.last_event_at);
+        event.happened.iter().any(|h| match h {
+            Happened::SessionEnd => !event.written_by_studio() && session.resume_id != own_id,
+            Happened::EndedStale => quiet < STALE_AFTER_MS,
+            _ => false,
+        })
     }
 
     /// Keeps the session that `event` is of as the row of `own_id`, the id its line names, and of the worker that sent it when
@@ -74,22 +94,19 @@ impl Studio {
                 session_id: event.session_id,
             }];
         }
-        // A stale end the sweep wrote before the session's last event reached it: the session spoke
-        // less than a day before the line, so it is not stale (#854).
-        if event.has(|h| matches!(h, Happened::EndedStale))
-            && self.sessions.get(&event.session_id).is_some_and(|s| {
-                event
-                    .studio_received_ms
-                    .saturating_sub(s.agent.last_event_at)
-                    < STALE_AFTER_MS
-            })
-        {
+        if self.ends_no_more(&own_id, &event) {
             return Vec::new();
         }
         let known = self.sessions.get(&event.session_id);
         // An end of a session the core does not have, such as one begun before plotkeeper was installed or one deleted
-        // for good, makes none (spec #1521, decision 9). A stored session is brought back before its line gets here.
-        if known.is_none() && event.has(|h| matches!(h, Happened::SessionEnd)) {
+        // for good, makes none (spec #1521, decision 9), nor does what a session file says of its subagents (#1785). A stored
+        // session is brought back before its line gets here.
+        let of_known = |h: &Happened| match h {
+            Happened::SessionEnd | Happened::EndedInFile | Happened::SubagentFound { .. } => true,
+            Happened::TasksReported(_) => event.written_by_studio(),
+            _ => false,
+        };
+        if known.is_none() && event.has(of_known) {
             return Vec::new();
         }
         let past = known.and_then(|s| s.past_turn(&event));
@@ -143,11 +160,21 @@ impl Studio {
         for happened in &event.happened {
             take.happened(happened);
         }
-        let (outputs, phase_started) = take.settle(touches, &before);
+        let (mut outputs, phase_started) = take.settle(touches, &before);
+        self.drop_old_news(&event, &mut outputs);
         if phase_started {
             self.estimate(&event.session_id);
         }
         outputs
+    }
+
+    /// Takes the your-turn and the failed subagent out of `outputs` when `event` is an end that a session file told long after it
+    /// happened, as one from while plotkeeper was not running is no news (#1783).
+    fn drop_old_news(&self, event: &Event, outputs: &mut Vec<Output>) {
+        let old = self.now.saturating_sub(event.studio_received_ms) > FOUND_LATE_MS;
+        if old && event.written_by_studio() {
+            outputs.retain(|o| !matches!(o, Output::YourTurn { .. } | Output::Failed { .. }));
+        }
     }
 
     /// Takes a round's line at `at` (spec #967, "Needs you for an extracted round"): it opens its block on session
@@ -351,7 +378,8 @@ impl Take<'_> {
             .collect();
         let its_own = |id: &String| self.changes.contains_key(id);
         let changed = event.agent_id.as_ref().is_some_and(its_own);
-        session.track_agents(event, changed, self.roots);
+        let left = session.resume_id != own_id;
+        session.track_agents(event, left, changed, self.roots);
         self.follow_folder(own_id, command);
         let session = &*self.session;
         let failed = session.failed_workers().into_iter();
@@ -408,6 +436,7 @@ impl Take<'_> {
                 .clone_from(&event.transcript_path);
             session.transcript_file.format = event.capabilities.transcript_format;
             session.transcript = Transcript::default();
+            session.session_file = SessionFile::default();
         }
     }
 
@@ -435,6 +464,10 @@ impl Take<'_> {
         // and the hook has forgotten the worktrees it touched so far, so a later end may not name them again.
         if self.past.is_some() && self.in_turn && event.capabilities.turn_trees {
             session.keep_end_trees(&event.studio_turn_end);
+        }
+        // The hook saw no end of a turn that its session file ended, so it gives the turn's end trees now (#1783).
+        if opens && !ends_early && event.capabilities.turn_ends_in_file {
+            session.fill_end_trees(&event.studio_turn_end);
         }
         if self.starts {
             session.turn.clone_from(&event.prompt_id);
@@ -490,18 +523,19 @@ impl Take<'_> {
         let (session, event) = (&mut *self.session, self.event);
         if let Some(agent) = &event.agent_id
             && event.tool_succeeds()
-            && let Some(path) = event.tool().and_then(|t| t.path.as_deref())
+            && let Some(tool) = event.tool()
         {
             let (owner, root) = session
                 .subagent(agent)
                 .map_or_default(|a| (a.owner.clone(), a.root.clone()));
+            if owner == *agent || root.is_empty() {
+                return;
+            }
             // Only a path inside the owner's worktree (danielrispler/Falinks#434, decision 15).
-            let inside = self.roots.inside(&root, path);
-            if owner != *agent
-                && let Some(inside) = inside.filter(|_| !root.is_empty())
-            {
+            let inside = (tool.paths.iter()).filter_map(|path| self.roots.inside(&root, path));
+            for path in inside {
                 let by = &mut session.record_mut(&owner).since.by;
-                by.entry(agent.clone()).or_default().insert(inside.into());
+                by.entry(agent.clone()).or_default().insert(path.into());
             }
         }
     }
@@ -712,13 +746,12 @@ impl Take<'_> {
                 (self.session).notice_on(id.as_deref(), on.clone(), agent, self.at);
             }
             Happened::ElicitationAsked => {
-                let agent = event.agent_id.clone();
                 (self.session).block(
                     Cause::Elicitation,
                     WaitingOn::Other,
                     String::new(),
                     Value::Null,
-                    agent,
+                    event.agent_id.clone(),
                     self.at,
                 );
             }
@@ -760,6 +793,7 @@ impl Take<'_> {
             // Claude Code sends none while it waits for the usage limit to reset.
             Happened::IdlePrompt => self.session.transcript.end_limit_wait(self.at),
             Happened::Failed(reason) => self.late_failure(reason),
+            Happened::SubagentFound { child, call } => self.subagent_found(child, call),
             Happened::Interrupted if event.agent_id.is_none() => {
                 self.session.blocks.retain(|b| b.cause != Cause::Question);
             }
@@ -771,6 +805,28 @@ impl Take<'_> {
     fn late_failure(&mut self, reason: &str) {
         if let Some(turn) = self.past {
             self.session.turns[turn].error = Some(reason.to_owned());
+        }
+    }
+
+    /// Call `call` started subagent `child`, whose own lines may have come first: its calls are of the turn of that call then.
+    fn subagent_found(&mut self, child: &str, call: &str) {
+        let session = &mut *self.session;
+        let Some(index) = session.spawns.iter().position(|s| s.call == call) else {
+            return;
+        };
+        let spawn = session.spawns.remove(index);
+        let taken = session.subagent(child).and_then(|a| a.turn);
+        session.started_by(child, spawn, self.at);
+        if session.ended {
+            session.end_subagent(child, self.at);
+        }
+        let turn = session.subagent(child).and_then(|a| a.turn);
+        if taken.is_some() && taken != turn {
+            session.ledger.move_to(child, turn);
+            let list = self.check_lists.of(&session.cwd);
+            for turn in [taken, turn].into_iter().flatten() {
+                session.recheck(turn, list, self.roots, self.durations);
+            }
         }
     }
 
@@ -1116,8 +1172,44 @@ impl Take<'_> {
         }
     }
 
+    /// Whether the event ends the latest turn a second time (#1783): its agent's session file tells an end the hooks told, or
+    /// the hook's own line lands after the end the file told, which has no reply.
+    fn ends_again(&self) -> bool {
+        let (session, event) = (&*self.session, self.event);
+        let ended = session.turns.last().filter(|_| !self.in_turn);
+        event.has(|h| matches!(h, Happened::EndedInFile)) && !self.in_turn
+            || event.capabilities.turn_ends_in_file
+                && ended.is_some_and(|t| {
+                    t.prompt_id.is_some()
+                        && t.prompt_id == event.prompt_id
+                        && t.id.is_some()
+                        && t.reply.is_empty()
+                })
+    }
+
+    /// A turn's second end adds what the first did not know, and ends nothing: the file's its error, the hook's its reply and
+    /// its end trees.
+    fn second_end(&mut self) {
+        let (session, event) = (&mut *self.session, self.event);
+        if event.has(|h| matches!(h, Happened::EndedInFile)) {
+            let turn = (session.turns.last_mut()).filter(|t| t.prompt_id == event.prompt_id);
+            if let Some(turn) = turn {
+                turn.error = event.failed().map(Into::into);
+            }
+            return;
+        }
+        if event.capabilities.turn_trees {
+            session.keep_end_trees(&event.studio_turn_end);
+        }
+        self.reply(event.reply());
+    }
+
     /// The turn's end: its card, its summary, its name, and the version of the agent.
     fn turn_end(&mut self) {
+        if self.ends_again() {
+            self.second_end();
+            return;
+        }
         let (session, event, at) = (&mut *self.session, self.event, self.at);
         // A reply that asks in text blocks nothing, so the turn ends on your turn unless a
         // subagent's block outlasts it (danielrispler/Falinks#540).
@@ -1225,24 +1317,21 @@ impl Take<'_> {
         session.stopped = Some(stopped);
     }
 
-    /// The agent's version, asked once: from the transcript where it has one, from `agy
-    /// --version` for agy; another agent with no transcript version has none to ask for.
+    /// The agent's version, asked once: from the transcript where that has it, else from the agent's own `--version` where
+    /// only that says it. An agent with neither has none to ask for.
     fn ask_version(&mut self) {
         let (session, event) = (&mut *self.session, self.event);
-        if !session.versioned
-            && event.capabilities.transcript_version
-            && !event.transcript_path.is_empty()
-        {
-            session.versioned = true;
-            self.outputs.push(Output::Version {
-                transcript_path: event.transcript_path.clone(),
-            });
+        let from_transcript =
+            event.capabilities.transcript_version && !event.transcript_path.is_empty();
+        let from_program = event.capabilities.program_version && !self.replay;
+        if session.versioned || !(from_transcript || from_program) {
+            return;
         }
-        if !self.replay && !session.versioned && event.capabilities.agent == agy::CAPABILITIES.agent
-        {
-            session.versioned = true;
-            self.outputs.push(Output::AgyVersion);
-        }
+        session.versioned = true;
+        self.outputs.push(Output::Version {
+            agent: event.capabilities.agent,
+            transcript: from_transcript.then(|| event.transcript_path.clone()),
+        });
     }
 
     /// The session ended, and its subagents with it.
@@ -1271,7 +1360,14 @@ impl Take<'_> {
 
     /// A resumed session keeps its id; a compaction keeps the turn it happens in.
     fn session_start(&mut self) {
+        // The conversation a `/clear` left is over, whether or not its end came (#1784).
+        if self.event.started_from() == Some(Start::Clear) && !self.session.ended {
+            self.session_end();
+        }
         let session = &mut *self.session;
+        if self.event.started_from() == Some(Start::Clear) {
+            session.spawns.clear();
+        }
         session.ended = false;
         session.ended_stale = false;
         session.clearing = false;
@@ -1297,7 +1393,7 @@ impl Take<'_> {
         }
         if self.own && self.past.is_none() {
             session.returned = None;
-            let step = Step::new(&tool.name, &tool.input, &event.cwd);
+            let step = Step::new(tool, &event.cwd);
             session.agent.step(step, event.call_id(), at);
             session
                 .work
@@ -1473,7 +1569,7 @@ impl Take<'_> {
     /// A call of turn `turn` that succeeded puts its agent on the file it changed or read (spec #1556, "What the server
     /// says"); a command reads the last file it names to a program that prints one, and one that `failed` still did when that
     /// read surely ran (#1670). A file outside the session's
-    /// repository moves nobody on the page, so it touches nothing.
+    /// repository moves nobody on the page, so it touches nothing. Of a patch's files its agent is on the first inside.
     fn touch(&mut self, tool: &Tool, turn: Option<usize>, failed: bool) {
         let (session, event) = (&mut *self.session, self.event);
         let inside = |path: &str| session.places(path, &event.cwd, self.roots);
@@ -1486,12 +1582,12 @@ impl Take<'_> {
                 inside,
             )
         };
-        let path = tool.path.clone().or_else(|| tool.read.clone());
-        let Some(path) = path.or_else(shell_read).map(|path| file_of(event, &path)) else {
-            return;
-        };
-        if inside(&path) {
-            let file = (path, tool.path.is_some());
+        let edited = (tool.paths.iter().map(|path| file_in(&event.cwd, path))).find(|p| inside(p));
+        let changes = !tool.paths.is_empty();
+        let read = || Some(file_in(&event.cwd, &tool.read.clone().or_else(shell_read)?));
+        let path = if changes { edited } else { read() };
+        if let Some(path) = path.filter(|path| inside(path)) {
+            let file = (path, changes);
             session.touch(event.agent_id.as_deref(), turn, file, self.at);
         }
     }

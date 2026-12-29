@@ -5,12 +5,18 @@
 //! every payload has `session_id`, `transcript_path`, `cwd`, `hook_event_name` and `model`, and a
 //! turn's events its `turn_id`, which is read as the prompt id. Its own events are `Interrupt`, which
 //! ends a turn as the server's `StudioInterrupted` does for Claude Code, and the model-request and
-//! compaction events, which install does not wire. The events of a subagent's start and end carry the parent's session id
-//! and are not wired either: the adapter maps no subagents yet. A subagent's own calls come all the same, as its parent's:
-//! they name no turn, since their `turn_id` is the subagent's (#1601).
+//! compaction events, which install does not wire. The events of a subagent's start and end are not wired either, as each
+//! new hook is one more for the user to trust.
+//!
+//! A subagent's calls come under its session's id with its own `agent_id`, `turn_id`, `model` and session file (#1785). The
+//! call that starts one gives its task and not its id, so the task is matched to it by what the session's file says
+//! (`codex_session.rs`), and until then by there being only one. The parent's `wait_agent` names nobody either: it returns
+//! "Wait completed." for a message as for an end (openai/codex `rust-v0.180.0`, `multi_agents_v2/wait.rs`), so an end is what
+//! the files say.
 
 use crate::event::{Capabilities, Event, Happened, Start, Tool, ToolKind, TranscriptFormat};
 use crate::ledger::Bytes;
+use crate::{SUBAGENT_ENDED, SUBAGENT_STARTED, patch};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -25,10 +31,12 @@ const ANSWER: &str = "<send_user_message_question_reply>";
 const ANSWER_END: &str = "</send_user_message_question_reply>";
 /// Codex's other question call, which waits for the answer and returns it (#1463, Codex 0.179.0). Codex picks either.
 const BLOCKING_QUESTION_TOOL: &str = "request_user_input";
+/// Its call that starts a subagent, as its hooks name it: the tool's namespace, then its name, with nothing between.
+const SPAWN_TOOL: &str = "collaborationspawn_agent";
 
 /// What Codex reports. Its `PermissionRequest` waits on Daniel, and every turn's event names the
-/// permission mode and the model. Its transcript (a rollout file) has no reader here, so no version or
-/// model comes from it; its context size comes on a `Stop` line, which the hook adds from the
+/// permission mode and the model. Of its session file (a rollout) only the ends of its turns, which subagents started and how they
+/// ended, Codex's version and a count of unknown lines are read (`codex_session.rs`, #1783, #1785), so its transcript is `Unread`; its context size comes on a `Stop` line, which the hook adds from the
 /// rollout (#856). No call durations and no background task ids. The hook maps
 /// its turns, so they have trees (#426; spec #320, "Turn trees and pruning per harness").
 pub const CAPABILITIES: Capabilities = Capabilities {
@@ -39,11 +47,13 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     permission_mode: true,
     durations: false,
     transcript_version: false,
+    program_version: false,
     transcript_model: false,
     context: true,
     turn_trees: true,
     empty_window_starts: false,
     repeats_prompt_ids: false,
+    turn_ends_in_file: true,
     transcript_format: TranscriptFormat::Unread,
 };
 
@@ -62,6 +72,7 @@ struct Raw {
     turn_id: Option<String>,
     /// The subagent that sent the line, whose `turn_id` is its own and not one of its session's.
     agent_id: Option<String>,
+    agent_type: Option<String>,
     #[serde(default)]
     prompt: String,
     /// The start of a session: `startup`, `resume`, `clear`, `compact` or `fork`.
@@ -81,6 +92,11 @@ struct Raw {
     context_tokens: Option<u64>,
     /// The exit code of a `PostToolUse`'s command, which the hook reads from the rollout (#1670).
     exit_code: Option<i32>,
+    /// The subagent that one of the server's own lines is about, and how it ended.
+    #[serde(default)]
+    studio_subagent: String,
+    #[serde(default)]
+    studio_status: String,
     #[serde(default)]
     studio_received_ms: u64,
     studio_pid: Option<u32>,
@@ -96,19 +112,7 @@ struct Raw {
 
 /// The event of Codex hook line `line`; an error when it has no Codex payload's shape.
 pub(crate) fn parse(line: &str) -> Result<Event, serde_json::Error> {
-    serde_json::from_str::<Raw>(line).map(adapt)
-}
-
-/// The first file a patch names (`*** Update File: …`, `*** Add File: …`, `*** Delete File: …`), in
-/// a Codex or Copilot CLI `apply_patch`.
-// shortcut: a patch that changes several files is taken as touching its first.
-// hook/src/lib.rs's `codex_shaped` keeps a copy, as the hook does not depend on core.
-pub(crate) fn patched_file(patch: &str) -> Option<String> {
-    patch.lines().find_map(|line| {
-        let line = line.trim_start().strip_prefix("*** ")?;
-        let (_, path) = line.split_once(" File: ")?;
-        Some(path.trim().into())
-    })
+    Ok(adapt(serde_json::from_str::<Raw>(line)?))
 }
 
 /// What a call of tool `name` is.
@@ -116,7 +120,7 @@ pub(crate) fn kind(name: &str) -> ToolKind {
     match name {
         "apply_patch" => ToolKind::Edit,
         "Bash" => ToolKind::Command,
-        "spawn_agent" => ToolKind::Spawn,
+        SPAWN_TOOL => ToolKind::Spawn,
         _ if name.starts_with("mcp__") => ToolKind::External,
         _ => ToolKind::Other,
     }
@@ -129,9 +133,11 @@ fn tool(raw: &Raw) -> Tool {
     let command = input["command"].as_str();
     let kind = kind(&name);
     Tool {
-        path: (kind == ToolKind::Edit)
-            .then(|| command.and_then(patched_file))
-            .flatten(),
+        paths: if kind == ToolKind::Edit {
+            patch::paths_of(input)
+        } else {
+            Vec::new()
+        },
         // Codex has no read tool: it reads through the shell (`shell_reads`).
         read: None,
         command: (kind == ToolKind::Command)
@@ -207,6 +213,68 @@ pub(crate) fn command_output(line: &Value) -> Option<&str> {
     line["tool_response"].as_str()
 }
 
+/// The task that a finished call started a subagent on; `None` for another tool's, or for a spawn that was refused.
+fn spawned(raw: &Raw) -> Option<Happened> {
+    if raw.tool_name.as_deref() != Some(SPAWN_TOOL) {
+        return None;
+    }
+    let response: Value = serde_json::from_str(raw.tool_response.as_str()?).ok()?;
+    response["task_name"].as_str()?;
+    Some(Happened::TaskSpawned {
+        call: raw.tool_use_id.clone(),
+        task: raw.tool_input["task_name"].as_str()?.into(),
+    })
+}
+
+/// Leaves in `happened` what a subagent's line can say: not its session's turns, model or context.
+fn of_subagent(happened: &mut Vec<Happened>) {
+    happened.retain(|h| {
+        !matches!(
+            h,
+            Happened::SessionStart
+                | Happened::StartedFrom(_)
+                | Happened::SessionEnd
+                | Happened::TurnStart { .. }
+                | Happened::Interrupted
+                | Happened::Context(_)
+                | Happened::Model(_)
+                | Happened::PermissionMode(_)
+        )
+    });
+    for h in happened {
+        if matches!(h, Happened::TurnEnd) {
+            *h = Happened::SubagentEnd;
+        }
+    }
+}
+
+/// Adds to `happened` the question that a call of either question tool asks, and its answers.
+fn ask(raw: &Raw, happened: &mut Vec<Happened>) {
+    // Either of the question's two events may land first, as the hooks are async.
+    if matches!(raw.hook_event_name.as_str(), "PreToolUse" | "PostToolUse")
+        && raw.tool_name.as_deref() == Some(QUESTION_TOOL)
+    {
+        let questions = &raw.tool_input["questions"];
+        happened.push(Happened::QuestionAsked(crate::WaitingOn::questions(
+            questions, "title",
+        )));
+    }
+    if raw.tool_name.as_deref() == Some(BLOCKING_QUESTION_TOOL) {
+        let questions = &raw.tool_input["questions"];
+        match raw.hook_event_name.as_str() {
+            "PreToolUse" => happened.push(Happened::CallNotice {
+                id: Some(raw.tool_use_id.clone()),
+                on: crate::WaitingOn::questions(questions, "question"),
+            }),
+            "PostToolUse" => happened.push(Happened::QuestionReplied {
+                call: raw.tool_use_id.clone(),
+                replies: returned(questions, &raw.tool_response),
+            }),
+            _ => {}
+        }
+    }
+}
+
 fn adapt(raw: Raw) -> Event {
     let id = raw.tool_use_id.clone();
     let mut happened = Vec::new();
@@ -256,47 +324,48 @@ fn adapt(raw: Raw) -> Event {
                     id: id.clone(),
                     failed: false,
                 });
+                happened.extend(spawned(&raw));
             }
         }
         "PermissionRequest" => happened.push(Happened::PermissionAsked { tool: tool(&raw) }),
+        SUBAGENT_STARTED => happened.extend([
+            Happened::SubagentFound {
+                child: raw.studio_subagent.clone(),
+                call: id.clone(),
+            },
+            Happened::WrittenByStudio,
+        ]),
+        SUBAGENT_ENDED => happened.extend([
+            Happened::TasksReported(vec![(
+                raw.studio_subagent.clone(),
+                raw.studio_status.clone(),
+            )]),
+            Happened::WrittenByStudio,
+        ]),
         _ => {}
     }
-    // Either of the question's two events may land first, as the hooks are async.
-    if matches!(raw.hook_event_name.as_str(), "PreToolUse" | "PostToolUse")
-        && raw.tool_name.as_deref() == Some(QUESTION_TOOL)
-    {
-        let questions = &raw.tool_input["questions"];
-        happened.push(Happened::QuestionAsked(crate::WaitingOn::questions(
-            questions, "title",
-        )));
-    }
-    if raw.tool_name.as_deref() == Some(BLOCKING_QUESTION_TOOL) {
-        let questions = &raw.tool_input["questions"];
-        match raw.hook_event_name.as_str() {
-            "PreToolUse" => happened.push(Happened::CallNotice {
-                id: Some(id.clone()),
-                on: crate::WaitingOn::questions(questions, "question"),
-            }),
-            "PostToolUse" => happened.push(Happened::QuestionReplied {
-                call: id.clone(),
-                replies: returned(questions, &raw.tool_response),
-            }),
-            _ => {}
-        }
-    }
+    ask(&raw, &mut happened);
     if let Some(model) = raw.model.clone() {
         happened.push(Happened::Model(model));
     }
     if let Some(mode) = raw.permission_mode.clone() {
         happened.push(Happened::PermissionMode(mode));
     }
+    if raw.agent_id.is_some() {
+        of_subagent(&mut happened);
+        happened.push(Happened::OwnThread {
+            file: raw.transcript_path.clone(),
+            turn: raw.turn_id.clone(),
+        });
+    }
     Event {
         session_id: raw.session_id,
-        agent_id: None,
-        agent_type: None,
+        prompt_id: raw.turn_id.filter(|_| raw.agent_id.is_none()),
+        agent_id: raw.agent_id,
+        // The type of one that was given none.
+        agent_type: raw.agent_type.filter(|name| name != "default"),
         cwd: raw.cwd,
         transcript_path: raw.transcript_path,
-        prompt_id: raw.turn_id.filter(|_| raw.agent_id.is_none()),
         studio_received_ms: raw.studio_received_ms,
         studio_pid: raw.studio_pid,
         studio_terminal: raw.studio_terminal,

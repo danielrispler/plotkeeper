@@ -1,15 +1,17 @@
 //! Set up your agents and Commit map, on the server (spec #1092, "Finish" and "After writing"; ticket #1098).
 //!
 //! - **Setup targets.** Share with the team writes, on the person's opt-in, the agent line and the CI workflow, which its
-//!   dialog shows from the same preview (`ui/map-keep.ts`). The agent file is `CLAUDE.md` when Claude Code is wired, as `plotkeeper install`'s own record
-//!   in the data folder says, never Claude Code's settings (AGENTS.md, Hard rules), or when `CLAUDE.md` exists; else
-//!   `AGENTS.md`, created when it is not there. The line is appended only when the file has none. The workflow
+//!   dialog shows from the same preview (`ui/map-keep.ts`). The line goes into each file that a connected agent reads: `CLAUDE.md` for
+//!   Claude Code, unless it imports `AGENTS.md`, and `AGENTS.md` for the others or with none connected. `plotkeeper install`'s own record
+//!   in the data folder says which are connected, never an agent's settings (AGENTS.md, Hard rules). A file is created when it is not
+//!   there, and the line is appended only when the file has none. The workflow
 //!   goes to [`CI_FILE`], offered only when `origin` is on GitHub, and never over a file there.
 //! - **Map git state.** Whether `HEAD` holds the checkout's map, whether the working tree's differs from it, the branch, and whether
 //!   its upstream holds the map's commit, so the head says "not pushed yet" only when it is not.
 //! - **Commit map.** A local commit of the map and of the setup files whose one change is plotkeeper's, with the person's git
 //!   identity and the repository's hooks: never a push, and never another file, staged or not.
 
+use crate::install::{AGENTS, CLAUDE};
 use serde::Serialize;
 use std::{
     fs, io,
@@ -35,7 +37,7 @@ Never remove or loosen a law, or add a link, only to make it pass: say so in the
 pub const CI_FILE: &str = ".github/workflows/map-check.yml";
 
 /// Every file a box can write.
-pub(crate) const FILES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", CI_FILE];
+pub(crate) const FILES: [&str; 3] = [CLAUDE, AGENTS, CI_FILE];
 
 /// The CI workflow, one job that runs the check: what the CI box writes, and what the share dialog shows.
 pub const CI_WORKFLOW: &str = "name: Map check
@@ -71,8 +73,8 @@ pub struct Setup {
     pub map: String,
     /// Why a map not shared yet cannot be shared by a draft PR; none when it can, or when the map is shared.
     pub pr_muted: Option<String>,
-    /// The agent file and its line.
-    pub agent: SetupFile,
+    /// The files the agent line goes into, each of the ones the connected agents read.
+    pub agents: Vec<SetupFile>,
     /// The CI workflow; none when `origin` is not on GitHub.
     pub ci: Option<SetupFile>,
 }
@@ -84,16 +86,17 @@ pub struct Ticked {
     pub ci: bool,
 }
 
-/// The setup preview for the checkout at `root`, the agent file chosen with install's record in `install`
+/// The setup preview for the checkout at `root`, the agent files chosen with install's record in `install`
 /// ([`crate::install::record_folder`]).
 pub fn setup(root: &Path, install: &Path) -> Result<Setup, String> {
-    let file = agent_file(root, install);
-    let text = read(root, file)?;
-    let agent = SetupFile {
-        file: file.into(),
-        present: text.as_deref().is_some_and(has_line),
-        preview: format!("{AGENT_LINE}\n"),
-    };
+    let mut agents = Vec::new();
+    for file in agent_files(root, install)? {
+        agents.push(SetupFile {
+            file: file.into(),
+            present: read(root, file)?.as_deref().is_some_and(has_line),
+            preview: format!("{AGENT_LINE}\n"),
+        });
+    }
     let ci = on_github(root).then(|| SetupFile {
         file: CI_FILE.into(),
         present: fs::symlink_metadata(root.join(CI_FILE)).is_ok(),
@@ -102,7 +105,7 @@ pub fn setup(root: &Path, install: &Path) -> Result<Setup, String> {
     Ok(Setup {
         map: system_map::MAP_FILE.into(),
         pr_muted: None,
-        agent,
+        agents,
         ci,
     })
 }
@@ -123,15 +126,42 @@ pub(crate) fn setup_agents(root: &Path, install: &Path, ticked: Ticked) -> Resul
     setup(root, install)
 }
 
-/// The agent file of the checkout at `root`: `CLAUDE.md` when install's record in `install` says Claude Code is wired or it
-/// exists, else `AGENTS.md`, which Codex, Antigravity and other agents read.
-fn agent_file(root: &Path, install: &Path) -> &'static str {
-    let exists = |name: &str| fs::symlink_metadata(root.join(name)).is_ok();
-    if crate::install::claude_wired(install) || exists("CLAUDE.md") {
-        "CLAUDE.md"
-    } else {
-        "AGENTS.md"
+/// The files the agent line goes into in the checkout at `root`: each one that an agent connected by install's record in `install`
+/// reads ([`crate::install::agent_files`]), and `AGENTS.md` with none connected. `AGENTS.md` stands for a `CLAUDE.md` that imports it,
+/// and two names of one file, a link to the other, are the one that is no link, so Claude Code never reads the line twice.
+fn agent_files(root: &Path, install: &Path) -> Result<Vec<&'static str>, String> {
+    let mut files = crate::install::agent_files(install);
+    if files.is_empty() {
+        files.push(AGENTS);
     }
+    let target = |file: &str| fs::canonicalize(root.join(file)).ok();
+    let linked = |file: &str| fs::symlink_metadata(root.join(file)).is_ok_and(|f| f.is_symlink());
+    let one = target(CLAUDE).is_some_and(|claude| target(AGENTS) == Some(claude));
+    if one {
+        return Ok(vec![if linked(CLAUDE) { AGENTS } else { CLAUDE }]);
+    }
+    if files.contains(&CLAUDE) && read(root, CLAUDE)?.is_some_and(|text| imports_agents(&text)) {
+        return Ok(vec![AGENTS]);
+    }
+    Ok(files)
+}
+
+/// Whether a `CLAUDE.md` of `text` imports the `AGENTS.md` beside it, as Claude Code reads imports: `@` and the path as a word of its
+/// own, outside code spans and fenced blocks.
+fn imports_agents(text: &str) -> bool {
+    let mut fenced = false;
+    text.lines().any(|line| {
+        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
+            fenced = !fenced;
+            return false;
+        }
+        // Every second piece between backticks is a code span.
+        let mut plain = line.split('`').step_by(2);
+        !fenced
+            && plain.any(|piece| {
+                (piece.split_whitespace()).any(|word| matches!(word, "@AGENTS.md" | "@./AGENTS.md"))
+            })
+    })
 }
 
 /// Whether a setup file's `text` already runs the map check: an agent file telling the agent to, in the card's words or its own, or
@@ -164,7 +194,7 @@ pub(crate) struct Planned {
     text: String,
 }
 
-/// What the boxes `ticked` write in the checkout (or the PR's worktree) at `root`: the agent line when its file has none, and
+/// What the boxes `ticked` write in the checkout (or the PR's worktree) at `root`: the agent line in each of its files that has none, and
 /// the workflow when `origin` is on GitHub and no file is there. A box whose file has what it adds writes nothing.
 pub(crate) fn planned(root: &Path, install: &Path, ticked: Ticked) -> Result<Vec<Planned>, String> {
     plan(root, ticked, setup(root, install)?)
@@ -172,10 +202,11 @@ pub(crate) fn planned(root: &Path, install: &Path, ticked: Ticked) -> Result<Vec
 
 fn plan(root: &Path, ticked: Ticked, found: Setup) -> Result<Vec<Planned>, String> {
     let mut planned = Vec::new();
-    if ticked.agent && !found.agent.present {
-        let before = read(root, &found.agent.file)?.unwrap_or_default();
+    let missing = found.agents.into_iter().filter(|agent| !agent.present);
+    for agent in missing.filter(|_| ticked.agent) {
+        let before = read(root, &agent.file)?.unwrap_or_default();
         planned.push(Planned {
-            file: found.agent.file,
+            file: agent.file,
             text: appended(&before, AGENT_LINE),
         });
     }
@@ -325,7 +356,7 @@ fn state_of(root: &Path) -> Result<MapGit, String> {
 
 /// The setup files in the checkout at `root`: an agent file or the CI workflow that runs the map check.
 fn setup_files(root: &Path) -> Vec<&'static str> {
-    ["CLAUDE.md", "AGENTS.md", CI_FILE]
+    FILES
         .into_iter()
         .filter(|file| {
             read(root, file)

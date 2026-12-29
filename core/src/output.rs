@@ -56,12 +56,13 @@ pub enum Output {
     /// A prompt arrived live, Daniel's or a wake-up: the session's open round, if any, is read against it or closed
     /// (spec #967, "Rounds and replies"). A replay raises none.
     Prompted { session_id: String },
-    /// A session's first `Stop`: read Claude Code's version from its transcript, and nothing else
-    /// (danielrispler/Falinks#369, decision 9).
-    Version { transcript_path: String },
-    /// An agy session's first `Stop`: the shell runs `agy --version` (agy's payloads and transcript
-    /// carry no version) and compares it with the fixture's (#43, decision 14).
-    AgyVersion,
+    /// A session's first `Stop`: find `agent`'s version (its `Capabilities::agent`), and tell when it changed. It is in the
+    /// `transcript`, of which nothing else is read (danielrispler/Falinks#369, decision 9); with none, the shell runs the
+    /// agent's `--version`, as its payloads and transcript have none (#43, decision 14).
+    Version {
+        agent: &'static str,
+        transcript: Option<String>,
+    },
 }
 
 /// What the live app learned that the event log does not hold, which the card store keeps as it
@@ -377,6 +378,19 @@ pub const ROUND: &str = "StudioRound";
 /// interrupt fires no `Stop` and no `idle_prompt`, so this line ends the turn, at once and after a
 /// restart; it ends no later turn.
 pub const INTERRUPTED: &str = "StudioInterrupted";
+
+/// The line the server appends when a session's own file says that its turn ended and no hook did (#1783,
+/// `Studio::follow_session_files`): the turn's `prompt_id`, the file's time as `studio_received_ms`, and as `error` why it
+/// failed, on one line, when it did. The log is what a restart replays, so the end outlives the agent's file.
+pub const TURN_ENDED: &str = "StudioTurnEnded";
+
+/// The line the server appends when a session's own file says which subagent a call started (#1785,
+/// `Studio::follow_session_files`): the subagent's id as `studio_subagent` and the call's as `tool_use_id`.
+pub const SUBAGENT_STARTED: &str = "StudioSubagentStarted";
+
+/// The line the server appends when a session file says that a subagent ended (#1785): its id as `studio_subagent`, how it ended
+/// as `studio_status` (`completed`, `failed` or `interrupted`), and the file's time as `studio_received_ms`.
+pub const SUBAGENT_ENDED: &str = "StudioSubagentEnded";
 
 /// The event the shell appends to the log when Daniel deletes a session: its row leaves the list,
 /// at once and after a restart, until a `SessionStart` of it or an unhide (`UNHIDE`) brings it back. Its cards stay.

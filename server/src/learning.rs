@@ -329,25 +329,32 @@ pub struct SessionCall {
     pub failed: bool,
 }
 
-/// Every call of session `id`'s step ledger that has a time (`Row::at`), in the ledger's order; none for a session not known.
+/// Every call of session `id`'s step ledger that has a time (`Row::at`), in the ledger's order, a patch once for each of its
+/// files (#1784); none for a session not known.
 pub fn session_calls(app: &App, id: String) -> Vec<SessionCall> {
-    let call = |row: &studio_core::Row| {
-        Some(SessionCall {
-            at: row.at()?,
-            call: row.call.clone(),
-            tool: row.tool.clone(),
-            kind: row.kind.clone(),
-            file: row.file.clone(),
-            command: row.command.clone(),
-            turn: row.turn,
-            agent: row.agent.clone(),
-            duration_ms: row.duration_ms,
-            failed: row.failed(),
-        })
+    let call = |row: &studio_core::Row, at: u64, file: Option<&str>| SessionCall {
+        at,
+        call: row.call.clone(),
+        tool: row.tool.clone(),
+        kind: row.kind.clone(),
+        file: file.map(String::from),
+        command: row.command.clone(),
+        turn: row.turn,
+        agent: row.agent.clone(),
+        duration_ms: row.duration_ms,
+        failed: row.failed(),
+    };
+    let calls_of = |row: &studio_core::Row| -> Vec<SessionCall> {
+        let Some(at) = row.at() else {
+            return Vec::new();
+        };
+        let none = row.file.is_none().then_some(None);
+        let files = row.files().map(Some).chain(none);
+        files.map(|file| call(row, at, file)).collect()
     };
     let studio = app.core();
     let calls = studio.session(&id).map(|s| s.ledger.rows());
-    let calls = calls.into_iter().flatten().filter_map(call).collect();
+    let calls = calls.into_iter().flatten().flat_map(calls_of).collect();
     drop(studio);
     calls
 }

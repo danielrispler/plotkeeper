@@ -30,11 +30,13 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     permission_mode: false,
     durations: false,
     transcript_version: false,
+    program_version: false,
     transcript_model: false,
     context: false,
     turn_trees: true,
     empty_window_starts: true,
     repeats_prompt_ids: false,
+    turn_ends_in_file: false,
     transcript_format: TranscriptFormat::Unread,
 };
 
@@ -103,7 +105,11 @@ fn tool(raw: &Raw) -> Tool {
     let text = |key: &str| input[key].as_str().map(String::from);
     let file = || text("file_path").or_else(|| text("path"));
     Tool {
-        path: (kind == ToolKind::Edit).then(file).flatten(),
+        paths: (kind == ToolKind::Edit)
+            .then(file)
+            .flatten()
+            .into_iter()
+            .collect(),
         read: (name == "Read").then(file).flatten(),
         command: (kind == ToolKind::Command)
             .then(|| text("command"))

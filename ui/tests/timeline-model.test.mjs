@@ -3,7 +3,7 @@
 // Run: `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { callsOf, cleanReply, commandLabel, entryTurn, ledgerAsk, stepMarks, stepsCount, stepsOf, gapLabel, pushed, relPath, stripOf, turnMarks, turnTitle } from "../../dist/timeline-model.js";
+import { callCount, callsOf, cleanReply, commandLabel, entryTurn, ledgerAsk, stepMarks, stepsCount, stepsOf, gapLabel, pushed, relPath, stripOf, turnMarks, turnTitle } from "../../dist/timeline-model.js";
 
 /** @param {any[][]} table */
 const rows = (table) => table;
@@ -248,6 +248,9 @@ test("\"What it did\" counts its steps and calls in plain words; a step per call
     [3, 7, "3 steps · 7 calls"],
     [0, 0, "0 calls"],
   ])) assert.equal(stepsCount(steps, calls), want, `${steps} ${calls}`);
+  // A patch of two files comes once for each (#1784); Agy numbers calls per agent, so two agents' ids can be the same.
+  const calls = [edit(0, "core/lib.rs"), edit(0, "ui/map.ts"), edit(0, "ui/map.ts", { agent: "a1" }), run(1, "ls")];
+  assert.equal(callCount(calls), 3);
 });
 
 // A step's marks on the map: its part solid ("now", ✗ when the step failed), the parts of the turn's earlier steps dashed where they were
@@ -269,6 +272,7 @@ test("a step's marks: its part solid, earlier edits dashed, earlier reads faint,
     ["a part edited before and again after the step began: dashed", [edit(0, "core/lib.rs"), read(1, "ui/map.ts"), edit(2, "core/x.rs")], 1, {}, ["ui now", "core edited"]],
     ["after a failed command, which marks nothing", turn, 2, {}, ["ui now", "core edited"]],
     ["the last step, off the map: no solid part", turn, 3, {}, ["core edited", "ui read"]],
+    ["the second part of one patch (#1784): the first dashed", [edit(0, "core/lib.rs"), edit(0, "ui/map.ts")], 1, {}, ["ui now", "core edited"]],
     ["a failed edit's step: solid with ✗", [edit(0, "core/lib.rs", { failed: true })], 0, {}, ["core now ✗"]],
     [
       "a subagent running at the step's start: named on its latest placed file's part; one ended before, or with no placed file yet, is not",

@@ -66,7 +66,7 @@ What the understanding layer writes when a turn ends or a worker returns: the tu
 A command of a project's check list, as run in one worktree. Its runs in a turn are one check, and its last run's result is the check's. The same command in two worktrees is two checks. [Checks](behaviour/checks.md) has the rules.
 
 **Step ledger**:
-The index of an agent session's tool calls, workers' included, kept as one row per call: its tool, file, command or pattern, turn, subagent, duration and result or exit code, and where in the event log its start and result lines are. It holds no output; a call's details are read from the log by those offsets.
+The index of an agent session's tool calls, workers' included, kept as one row per call: its tool, files (a patch has several), command or pattern, turn, subagent, duration and result or exit code, and where in the event log its start and result lines are. It holds no output; a call's details are read from the log by those offsets.
 
 **Evidence line**:
 The line under a turn's Headline that states what the hooks and git recorded for the turn: the files it changed and each ended check's last result, such as `3 files · 2 checks passed`, with "+N merged" when a merge brought files in. It opens in place to each file with its line counts, the merged files, and each check with its status, naming its worktree when it is not the session's own; a failed check opens its exit code and the tail of its output. It has no model in it, and an agent that reports no trees has none.
@@ -357,7 +357,7 @@ The state of an agent session left at your turn with no events for 2 hours or mo
 The state of an agent session from its own end event until it starts again under its id. The control room never guesses that a session is gone, except one that has no pid to watch: after 24 hours with no events it ends with the reason `stale`, and its next event brings it back.
 
 **Agent session**:
-One worker runtime session running one agent on a task, such as a Claude Code session in a terminal. The unit the control room watches. Claude Code and agy sessions are followed fully, from their hooks and transcripts; Codex, Qwen Code, Cursor, Copilot, OpenCode and Cline sessions from their hooks (OpenCode's and Cline's, their plugins), with Copilot's transcript read only for a turn's reply (sessions, turns, prompts and calls; every agent's turns have trees); each as far as its **agent adapter**'s **capabilities** reach.
+One worker runtime session running one agent on a task, such as a Claude Code session in a terminal. The unit the control room watches. Claude Code and agy sessions are followed fully, from their hooks and transcripts; Codex, Qwen Code, Cursor, Copilot, OpenCode and Cline sessions from their hooks (OpenCode's and Cline's, their plugins), with Copilot's transcript read only for a turn's reply and Codex's only for how a turn ended and for which subagents started and how they ended (sessions, turns, prompts and calls; every agent's turns have trees); each as far as its **agent adapter**'s **capabilities** reach.
 _Avoid_: Run (alone)
 
 **Agent adapter**:

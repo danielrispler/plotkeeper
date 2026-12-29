@@ -169,6 +169,20 @@ stayed 19: a file's row written before (in `full/`'s summary) reads with false. 
 was not seen yet, a session of its own. `FORMAT` stayed 19: the older samples' agy sessions, with no `root`, work for none.
 `understanding/tests/stored_fixtures.rs` loads it.
 
+`state-v19-7/` holds `studio-state.json`, the saved state at format 19 as written once a call's row keeps every file a patch names (the
+first in `file`, the others in `more_files`, left out when there are none, #1784): one Codex session whose turn read a file by a command
+and patched three, one of them moved. `FORMAT` stayed 19: the older samples' rows, with no `more_files`, are on their one file.
+`understanding/tests/stored_fixtures.rs` loads it.
+
+`state-v19-8/` holds `studio-state.json`, the saved state at format 19 as written once a Codex session keeps its subagents (#1785): the calls
+that started one and name only its task (`spawns`), and on a subagent its own session file and turn (`file`, `file_turn`). One Codex session
+that started two, of which one is known. `FORMAT` stayed 19: the older samples read with none, and an older build passes over the fields.
+`understanding/tests/stored_fixtures.rs` loads it.
+
+`state-v19-9/` holds `studio-state.json`, the saved state at format 19 as written once a subagent keeps when the turn of its own that it is
+in began (`file_turn_at`, #1785): `state-v19-8/`'s session, whose known subagent is in its second turn. `FORMAT` stayed 19: in the older
+samples, with no such time, no end counts as one of an earlier turn. `understanding/tests/stored_fixtures.rs` loads it.
+
 `pr-brief-v14/` holds a stored PR brief and a stored part catch-up as written once each keeps what the secret check removed from its
 requests (`removed`, left out when empty). `understanding/tests/pr_brief.rs` loads both; the older samples read with none.
 
@@ -204,3 +218,8 @@ an older build's, with no `map`.
 `map-shown-v1/` holds `shown.json`, what is kept about a project's two maps (`first-map/<project>.shown.json`, spec #1713), every field set:
 the one that shows, that it moved, the answers, a sharing under way, what the agent's copy is compared with, and the hidden map Start over left at the root.
 `server/tests/personal_map.rs` loads it.
+
+`versions-v1/` holds `claude-versions.txt` and `agy-versions.txt`, the versions of the two agents as every build up to 0.14.0 keeps them
+beside the event log: a line `<Unix ms> <version>` for each when first seen. `versions-v2/` holds the same two, in the same shape, with
+`codex-versions.txt` and `codex-unknown-lines.txt` (`<Unix ms> <version> <count>`, `-` for a version not known) as written once Codex's
+session file is counted (#1787); a build from before them never opens them. `understanding/tests/stored_fixtures.rs` loads both.

@@ -4,7 +4,7 @@
 //! line without `message.content`, makes the transcript unavailable: the session view falls back to
 //! step text only. The Claude Code version notice (danielrispler/Falinks#373) is the early warning of a format change.
 //!
-//! It is the one place the core reads a file, and it opens only a `.jsonl` path, so a payload that
+//! With `codex_session.rs`, it is the one place the core reads a file, and it opens only a `.jsonl` path, so a payload that
 //! names a credential file is never read (`AGENTS.md`, "Hard rules").
 
 use crate::event::TranscriptFormat;

@@ -1460,7 +1460,7 @@ fn a_restart_leaves_an_agent_on_the_file_it_last_changed() {
     ]);
 }
 
-/// A Codex patch of two files is recorded as its first's, and Codex reads its files by command, which names the second.
+/// A Codex patch of two files leaves its agent on the first, and Codex reads its files by command, which names the second.
 #[test]
 fn the_second_file_of_a_codex_patch_does_not_stand_over_a_later_patch() {
     let line = |name: &str, at: u64, extra: Value| {

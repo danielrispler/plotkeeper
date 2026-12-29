@@ -12,6 +12,7 @@ use studio_core::CheckStatus as Status;
 use studio_core::{Outcome, PlanMode, Source, State, Studio};
 use studio_understanding::{AnswerSource, CardStore, Level, Pick, PromptFrom, Reason, RoundStatus};
 use studio_understanding::{CheckResult, RiskLevel, RiskNotes, RiskView, Surface, Tag, Tap, You};
+use studio_understanding::{Versions, drift};
 
 const FILES: [&str; 7] = [
     "cards-v2.json",
@@ -1111,4 +1112,130 @@ fn the_saved_state_of_format_19_with_an_agy_worker_loads() {
         "cwd":"/w/app","studio_agent":"agy","studio_received_ms":1798279320000}"#;
     studio.replay(line);
     assert_eq!(studio.session("worker-11").unwrap().agent.id, "sess-11");
+}
+
+// @law: old-stored-files-load
+#[test]
+fn the_saved_state_of_format_19_with_a_patch_of_several_files_loads() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stored/state-v19-7/studio-state.json");
+    let mut studio = Studio::default();
+
+    let at = studio.resume(&fs::read(sample).unwrap(), |file| {
+        (file == "2026-12-29.jsonl").then_some(u64::MAX)
+    });
+
+    assert!(at.is_some(), "the sample is taken");
+    let ledger = &studio.session("thr_7").unwrap().ledger;
+    let files = |call: &str| -> Vec<String> {
+        let row = ledger.row(None, call).unwrap();
+        row.files().map(String::from).collect()
+    };
+    assert_eq!(
+        files("p-1"),
+        [
+            "/w/app/src/a.ts",
+            "/w/app/src/b.ts",
+            "/w/app/old.ts",
+            "/w/app/new.ts"
+        ]
+    );
+    // A row written before the field, or with none.
+    assert!(files("b-1").is_empty());
+}
+
+// @law: old-stored-files-load
+#[test]
+fn the_saved_state_of_format_19_with_a_codex_subagent_loads() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stored/state-v19-8/studio-state.json");
+    let mut studio = Studio::default();
+
+    let at = studio.resume(&fs::read(sample).unwrap(), |file| {
+        (file == "2026-12-29.jsonl").then_some(u64::MAX)
+    });
+
+    assert!(at.is_some(), "the sample is taken");
+    // The second spawn waits for its subagent, whose first line comes after the start.
+    let line = r#"{"session_id":"thr_8","hook_event_name":"PreToolUse","cwd":"/w/app","turn_id":"t-8b",
+        "agent_id":"worker-9","agent_type":"default","tool_name":"Bash","tool_use_id":"w-2",
+        "tool_input":{"command":"ls"},"studio_agent":"codex","studio_received_ms":1798542009000}"#;
+    studio.replay(line);
+    let session = studio.session("thr_8").unwrap();
+    let agents: Vec<_> = (session.agents.iter())
+        .map(|a| (a.agent.id.as_str(), a.name.as_str(), a.turn))
+        .collect();
+    assert_eq!(
+        agents,
+        [
+            ("worker-8", "read_docs", Some(0)),
+            ("worker-9", "fix_tests", Some(0))
+        ]
+    );
+    assert!(session.ledger.row(Some("worker-8"), "w-1").is_some());
+}
+
+/// An end from before the turn that a subagent is in, in the log's lines since: the state says when that turn began.
+// @law: old-stored-files-load
+#[test]
+fn the_saved_state_of_format_19_with_the_start_of_a_subagents_turn_loads() {
+    let stored = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stored");
+    for (sample, id, worker, ended) in [
+        ("state-v19-8", "thr_8", "worker-8", true),
+        ("state-v19-9", "thr_9", "worker-9", false),
+    ] {
+        let state = fs::read(stored.join(sample).join("studio-state.json")).unwrap();
+        let mut studio = Studio::default();
+        let at = studio.resume(&state, |file| {
+            (file == "2026-12-29.jsonl").then_some(u64::MAX)
+        });
+        assert!(at.is_some(), "{sample} is taken");
+        let line = serde_json::json!({ "studio_agent": "codex", "session_id": id, "hook_event_name": "StudioSubagentEnded",
+            "studio_subagent": worker, "studio_status": "completed", "studio_received_ms": 1_798_542_002_500_u64 });
+        studio.replay(&line.to_string());
+        let agent = &studio.session(id).unwrap().agents[0];
+        assert_eq!(agent.ended_at.is_some(), ended, "{sample}");
+    }
+}
+
+/// The agents' versions beside the event log, before Codex's were kept and since: a start on either tells nothing again.
+// @law: old-stored-files-load
+#[test]
+fn the_samples_of_the_agents_versions_load_and_what_they_hold_is_not_told_again() {
+    let claude = "Claude Code changed from 2.1.309 to 2.1.310 on 2025-10-27\n";
+    let agy = "Antigravity CLI changed from 1.5.9 to 1.6.0 on 2025-10-27\n";
+    let codex = "Codex changed from 0.180.0 to 0.181.0 on 2025-10-27\n\
+        unknown Codex session file lines, first seen on 2025-10-27 with 0.181.0: 3\n\
+        unknown Codex session file lines, first seen on 2025-10-27 with a version not known: 1\n";
+    for (sample, codex_kept) in [("versions-v1", ""), ("versions-v2", codex)] {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/stored")
+            .join(sample);
+        let data = tempfile::tempdir().unwrap();
+        for file in fs::read_dir(from).unwrap() {
+            let file = file.unwrap();
+            fs::copy(file.path(), data.path().join(file.file_name())).unwrap();
+        }
+        let versions = Versions::beside(&data.path().join("events"));
+        let now = 1_761_600_000_000;
+        assert_eq!(
+            drift(&Studio::default(), &versions, now).to_string(),
+            format!("unrecognised wake-ups: 0\n{claude}{agy}{codex_kept}"),
+            "{sample}"
+        );
+        for (agent, version) in [
+            ("claude", "2.1.309"),
+            ("claude", "2.1.310"),
+            ("agy", "1.6.0"),
+        ] {
+            assert_eq!(
+                versions.check(agent, version, now).unwrap(),
+                None,
+                "{sample}"
+            );
+        }
+        let told = |version| versions.unknown_lines("codex", version, 5, now).unwrap();
+        let again = [told(Some("0.181.0")), told(None)].map(|told| told.is_some());
+        assert_eq!(again, [codex_kept.is_empty(); 2], "{sample}");
+    }
 }

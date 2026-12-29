@@ -182,17 +182,16 @@ impl TurnFilesSnapshot {
                 snapshot.workers.insert(root.to_string(), name);
             }
         }
-        // The path an edit names inside each root, found once per edit row.
-        let inside = |row: &Row, root: &str| {
-            let file = row.file.as_deref()?;
-            roots_of
-                .inside(root, file)
+        // The paths an edit names inside each root, found once per edit row.
+        let inside = |row: &Row, root: &str| -> Vec<String> {
+            (row.files().filter_map(|file| roots_of.inside(root, file)))
                 .map(|path| paths::key(root, path).into_owned())
+                .collect()
         };
         for row in others.iter().filter(|r| r.command.is_some() || r.edits()) {
             if row.edits() {
                 for root in &diff_roots {
-                    if let Some(path) = inside(row, root) {
+                    for path in inside(row, root) {
                         (snapshot.others_edits.entry(root.to_string()).or_default()).insert(path);
                     }
                 }
@@ -211,7 +210,7 @@ impl TurnFilesSnapshot {
             snapshot.ours_agents.push(agent(row));
             if row.edits() {
                 for root in &diff_roots {
-                    if let Some(path) = inside(row, root) {
+                    for path in inside(row, root) {
                         let paths = snapshot.ours_edits.entry(root.to_string()).or_default();
                         paths.entry(path).or_insert(seq);
                     }

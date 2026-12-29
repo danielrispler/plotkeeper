@@ -21,6 +21,7 @@
 
 use crate::event::{Capabilities, Event, Happened, Tool, ToolKind, TranscriptFormat};
 use crate::ledger::Bytes;
+use crate::patch;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -40,11 +41,13 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     permission_mode: false,
     durations: false,
     transcript_version: false,
+    program_version: false,
     transcript_model: false,
     context: true,
     turn_trees: true,
     empty_window_starts: false,
     repeats_prompt_ids: false,
+    turn_ends_in_file: false,
     transcript_format: TranscriptFormat::Unread,
 };
 
@@ -140,25 +143,12 @@ fn kind(name: &str) -> ToolKind {
     }
 }
 
-/// The first file a patch in apply_patch's grammar names (`*** Update File: <path>`).
-// shortcut: a patch that changes several files is taken as touching its first, as Codex's is.
-fn patched_file(patch: &str) -> Option<String> {
-    patch.lines().find_map(|line| {
-        let line = line.trim_start().strip_prefix("*** ")?;
-        let (_, path) = line.split_once(" File: ")?;
-        Some(path.trim().into())
-    })
-}
-
 fn tool(name: &str, input: &Value) -> Tool {
     let kind = kind(name);
-    let path = match name {
-        "editor" => input["path"].as_str().map(Into::into),
-        // Its schema takes the patch as `input`, or as the whole input.
-        "apply_patch" => (input["input"].as_str())
-            .or(input.as_str())
-            .and_then(patched_file),
-        _ => None,
+    let paths = match name {
+        "editor" => (input["path"].as_str().map(Into::into).into_iter()).collect(),
+        "apply_patch" => patch::paths_of(input),
+        _ => Vec::new(),
     };
     // The last of the files `read_files` reads.
     let read = (name == "read_files")
@@ -171,7 +161,7 @@ fn tool(name: &str, input: &Value) -> Tool {
         commands.join("\n")
     });
     Tool {
-        path,
+        paths,
         read: read.map(Into::into),
         command,
         input: input.clone(),

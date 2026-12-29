@@ -113,6 +113,9 @@ pub struct Studio {
     /// The viewing slot: the one session out of memory that Daniel has open (`Studio::view_stored`, #1530).
     #[serde(skip)]
     pub(crate) slot: Option<StoredSession>,
+    /// Codex's sessions folder, from the shell: a session file outside it is not opened, and with none no file is (#1783).
+    #[serde(skip)]
+    pub(crate) codex_sessions: Option<std::path::PathBuf>,
     /// The work of the sessions out of memory (`Studio::keep_stored_work`).
     #[serde(skip)]
     pub(crate) stored_work: Vec<StoredWork>,

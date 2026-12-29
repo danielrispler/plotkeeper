@@ -44,7 +44,7 @@ pub use brief::{
     DesignLine, OpenItem, OpenKind, design_lines, design_sources, open_items, write_design,
 };
 pub use codex_locks::{CodexLocks, Confirmed};
-pub use drift::{AGY_FIXTURE_VERSION, AgyVersions, Drift, Versions, drift, dropped_events};
+pub use drift::{AGY_FIXTURE_VERSION, Drift, Versions, drift, dropped_events, transcript_version};
 pub use fingerprint::{Fingerprints, fingerprint_changes, live_roots, worktree_root};
 pub use outgoing::{CheckFailed, Cleared, Clearing, Fault, Removed, add_up, fail_check_on};
 pub use part_lines::{
