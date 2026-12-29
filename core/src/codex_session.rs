@@ -278,7 +278,7 @@ impl Studio {
             };
             // A file that cannot be read says nothing: the hooks' word stands.
             let path = Path::new(&session.transcript_file.path);
-            let _ = session.session_file.follow(path, sessions, since);
+            session.session_file.follow(path, sessions, since).ok();
             for end in session.take_ends(now) {
                 let mut line = json!({
                     "session_id": session.resume_id,

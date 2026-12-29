@@ -151,15 +151,20 @@ impl Studio {
             take.happened(happened);
         }
         let (mut outputs, phase_started) = take.settle(touches, &before);
-        // The file's word of an end from while plotkeeper was not running is no news (#1783).
-        let late = self.now.saturating_sub(event.studio_received_ms) > FOUND_LATE_MS;
-        if late && event.written_by_studio() {
-            outputs.retain(|o| !matches!(o, Output::YourTurn { .. }));
-        }
+        self.drop_old_news(&event, &mut outputs);
         if phase_started {
             self.estimate(&event.session_id);
         }
         outputs
+    }
+
+    /// Takes the your-turn out of `outputs` when `event` is an end that a session file told long after it happened, as one from
+    /// while plotkeeper was not running is no news (#1783).
+    fn drop_old_news(&self, event: &Event, outputs: &mut Vec<Output>) {
+        let old = self.now.saturating_sub(event.studio_received_ms) > FOUND_LATE_MS;
+        if old && event.written_by_studio() {
+            outputs.retain(|o| !matches!(o, Output::YourTurn { .. }));
+        }
     }
 
     /// Takes a round's line at `at` (spec #967, "Needs you for an extracted round"): it opens its block on session
@@ -694,7 +699,6 @@ impl Take<'_> {
             {
                 self.reply(reply);
             }
-            Happened::TurnEnd if self.ends_again() => self.second_end(),
             Happened::TurnEnd => self.turn_end(),
             Happened::SessionEnd => self.session_end(),
             Happened::SessionStart => self.session_start(),
@@ -1168,6 +1172,10 @@ impl Take<'_> {
 
     /// The turn's end: its card, its summary, its name, and the version of the agent.
     fn turn_end(&mut self) {
+        if self.ends_again() {
+            self.second_end();
+            return;
+        }
         let (session, event, at) = (&mut *self.session, self.event, self.at);
         // A reply that asks in text blocks nothing, so the turn ends on your turn unless a
         // subagent's block outlasts it (danielrispler/Falinks#540).

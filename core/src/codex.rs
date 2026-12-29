@@ -97,7 +97,12 @@ struct Raw {
 
 /// The event of Codex hook line `line`; an error when it has no Codex payload's shape.
 pub(crate) fn parse(line: &str) -> Result<Event, serde_json::Error> {
-    serde_json::from_str::<Raw>(line).map(adapt)
+    let mut raw = serde_json::from_str::<Raw>(line)?;
+    // A subagent's line names the subagent's own file, not its session's (#1783).
+    if raw.agent_id.is_some() {
+        raw.transcript_path.clear();
+    }
+    Ok(adapt(raw))
 }
 
 /// The first file a patch names (`*** Update File: …`, `*** Add File: …`, `*** Delete File: …`), in
@@ -296,9 +301,7 @@ fn adapt(raw: Raw) -> Event {
         agent_id: None,
         agent_type: None,
         cwd: raw.cwd,
-        // A subagent's line names the subagent's own file (#1783).
-        transcript_path: (raw.agent_id.is_none().then_some(raw.transcript_path))
-            .unwrap_or_default(),
+        transcript_path: raw.transcript_path,
         prompt_id: raw.turn_id.filter(|_| raw.agent_id.is_none()),
         studio_received_ms: raw.studio_received_ms,
         studio_pid: raw.studio_pid,

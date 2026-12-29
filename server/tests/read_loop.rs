@@ -1651,23 +1651,36 @@ fn codex_time(ms: u64) -> String {
     format!("{date}T{}.{:03}Z", clock.join(":"), ms % 1000)
 }
 
+/// The text of every file in `folder` and the folders in it.
+fn text_in(folder: &Path) -> String {
+    let entries = std::fs::read_dir(folder).unwrap();
+    let texts = entries.map(|entry| {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            text_in(&path)
+        } else {
+            String::from_utf8_lossy(&std::fs::read(path).unwrap()).into_owned()
+        }
+    });
+    texts.collect()
+}
+
 /// Codex's session file, made by hand with a marker in every field that holds text, tells a turn's error (#1783): only that
 /// error, on one line and with its secret out, gets into the data folder, the log and the page, and a start finds it there
 /// once Codex's file is gone.
 #[test]
 fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
-    struct Everything(Mutex<String>);
+    struct Everything(Mutex<Vec<String>>);
     impl log::Log for Everything {
         fn enabled(&self, _: &log::Metadata) -> bool {
             true
         }
         fn log(&self, record: &log::Record) {
-            let mut lines = self.0.lock().unwrap();
-            lines.push_str(&format!("{}\n", record.args()));
+            self.0.lock().unwrap().push(record.args().to_string());
         }
         fn flush(&self) {}
     }
-    static LOGGED: Everything = Everything(Mutex::new(String::new()));
+    static LOGGED: Everything = Everything(Mutex::new(Vec::new()));
     const MARKER: &str = "xyzzy";
     isolated_home::set();
     log::set_logger(&LOGGED).unwrap();
@@ -1727,7 +1740,7 @@ fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
 
     let mut shown = String::new();
     for start in ["the first start", "a restart with Codex's file gone"] {
-        let _ = std::fs::remove_file(studio_hook::state_file(&log));
+        std::fs::remove_file(studio_hook::state_file(&log)).ok();
         let (app, sink) = app(&log);
         let mut follower = Follower::start_at(&app, &log, now);
         for _ in 0..3 {
@@ -1742,21 +1755,11 @@ fn of_codexs_session_file_only_the_error_is_kept_and_a_restart_still_has_it() {
         wait_for("the state is saved", || {
             studio_hook::state_file(&log).exists()
         });
-        let _ = std::fs::remove_file(&rollout);
+        std::fs::remove_file(&rollout).ok();
     }
 
-    let mut kept = LOGGED.0.lock().unwrap().clone() + &shown;
-    let mut folders = vec![dir.path().to_owned()];
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                folders.push(path);
-            } else {
-                kept += &String::from_utf8_lossy(&std::fs::read(path).unwrap());
-            }
-        }
-    }
+    let logged = LOGGED.0.lock().unwrap().join("\n");
+    let kept = [logged, shown, text_in(dir.path())].concat();
     assert_eq!(kept.matches("StudioTurnEnded").count(), 1, "logged once");
     for (what, text) in [("a marker", MARKER), ("the secret", &secret)] {
         let at = kept.find(text).map(|at| &kept[at.saturating_sub(200)..at]);

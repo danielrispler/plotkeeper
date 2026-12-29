@@ -127,107 +127,64 @@ fn told(outputs: &[Output]) -> usize {
     outputs.iter().filter(told).count()
 }
 
-/// A row: the case, what the session's file holds after the prompt, the state long after with no `Stop`, the turn's error and
-/// when the turn ended, in seconds after the prompt.
+/// A row: the case, what the session's file holds after the prompt, and what it is long after with no `Stop`: when its turn
+/// ended, in seconds after the prompt, and the turn's error. A turn with no end is running.
 #[test]
 fn a_turn_with_no_stop_ends_as_its_session_file_says() {
+    type Row = (&'static str, String, Option<(u64, Option<&'static str>)>);
+    let go = started(1, "t-1");
     let half = |line: String| line[..line.len() / 2].to_owned();
     let unended = |line: String| line.trim_end().to_owned();
     let unknown = record(3, "telepathy", json!({ "type": "task_complete" }));
-    let rows: [(&str, Vec<String>, State, Option<&str>, Option<u64>); 11] = [
+    let (split, joined) = ("status 503\n  Unavailable", "status 503 Unavailable");
+    let failure = failed(5, "t-1", REFUSED);
+    let rows: [Row; 11] = [
         (
             "a normal end",
-            vec![started(1, "t-1"), done(5, "t-1")],
-            State::YourTurn,
-            None,
-            Some(5),
+            go.clone() + &done(5, "t-1"),
+            Some((5, None)),
         ),
-        (
-            "an error",
-            vec![started(1, "t-1"), failed(5, "t-1", REFUSED)],
-            State::YourTurn,
-            Some(REFUSED),
-            Some(5),
-        ),
+        ("an error", go.clone() + &failure, Some((5, Some(REFUSED)))),
         (
             "an error over two lines",
-            vec![failed(
-                5,
-                "t-1",
-                "unexpected status 503\n  Service Unavailable",
-            )],
-            State::YourTurn,
-            Some("unexpected status 503 Service Unavailable"),
-            Some(5),
+            failed(5, "t-1", split),
+            Some((5, Some(joined))),
         ),
         (
             "an error with no words",
-            vec![failed(5, "t-1", " ")],
-            State::YourTurn,
-            Some("no details"),
-            Some(5),
+            failed(5, "t-1", " "),
+            Some((5, Some("no details"))),
         ),
         (
             "an interrupt",
-            vec![started(1, "t-1"), aborted(5, "t-1")],
-            State::YourTurn,
-            None,
-            Some(5),
+            go.clone() + &aborted(5, "t-1"),
+            Some((5, None)),
         ),
-        (
-            "no end yet",
-            vec![started(1, "t-1")],
-            State::Running,
-            None,
-            None,
-        ),
-        (
-            "an unknown record",
-            vec![unknown.clone()],
-            State::Running,
-            None,
-            None,
-        ),
+        ("no end yet", go.clone(), None),
+        ("an unknown record", unknown.clone(), None),
         (
             "an end after an unknown record",
-            vec![unknown, done(5, "t-1")],
-            State::YourTurn,
-            None,
-            Some(5),
+            unknown + &done(5, "t-1"),
+            Some((5, None)),
         ),
-        (
-            "half a last line",
-            vec![started(1, "t-1"), half(done(5, "t-1"))],
-            State::Running,
-            None,
-            None,
-        ),
-        (
-            "a last line with no newline yet",
-            vec![unended(failed(5, "t-1", REFUSED))],
-            State::Running,
-            None,
-            None,
-        ),
-        (
-            "another turn's end",
-            vec![failed(5, "t-0", REFUSED)],
-            State::Running,
-            None,
-            None,
-        ),
+        ("half a last line", go + &half(done(5, "t-1")), None),
+        ("a last line with no newline yet", unended(failure), None),
+        ("another turn's end", failed(5, "t-0", REFUSED), None),
     ];
-    for (case, lines, state, error, ended) in rows {
+    for (case, text, end) in rows {
         let mut trial = Trial::prompted();
-        trial.write(&lines.concat());
+        trial.write(&text);
         trial.pass(6);
-        let (_, outputs) = trial.pass(1800);
-        let session = trial.session();
-        assert_eq!(session.state, state, "{case}");
-        assert_eq!(trial.errors(), [error], "{case}");
-        let at = ended.map(|seconds| T0 + seconds * 1000);
-        assert_eq!(session.turns[0].ended_at, at, "{case}");
-        drop(outputs);
+        trial.pass(1800);
+        let state = if end.is_some() {
+            State::YourTurn
+        } else {
+            State::Running
+        };
+        assert_eq!(trial.session().state, state, "{case}");
+        assert_eq!(trial.errors(), [end.and_then(|(_, error)| error)], "{case}");
+        let at = end.map(|(seconds, _)| T0 + seconds * 1000);
+        assert_eq!(trial.session().turns[0].ended_at, at, "{case}");
         assert!(trial.pass(1801).0.is_empty(), "{case}: said once");
     }
 }
@@ -443,7 +400,7 @@ fn an_older_turns_error_is_not_taken_by_a_session_plotkeeper_first_meets_later()
 fn only_a_regular_file_in_codexs_sessions_folder_is_read() {
     type Make = fn(&mut Trial);
     let text = || started(1, "t-1") + &failed(5, "t-1", REFUSED);
-    let mut rows: Vec<(&str, bool, Make)> = vec![
+    let rows: Vec<(&str, bool, Make)> = vec![
         ("in the folder", true, |_| {}),
         ("outside the folder", false, |t| {
             t.file = t.dir.path().join("elsewhere.jsonl");
@@ -468,7 +425,7 @@ fn only_a_regular_file_in_codexs_sessions_folder_is_read() {
     ];
     // Unix only: a link needs a right on Windows that a test run may not have.
     #[cfg(unix)]
-    rows.extend([
+    let linked: Vec<(&str, bool, Make)> = vec![
         (
             "a sessions folder that is itself a link",
             true,
@@ -495,8 +452,10 @@ fn only_a_regular_file_in_codexs_sessions_folder_is_read() {
             std::os::unix::fs::symlink(&real, &link).unwrap();
             t.file = link.join("rollout.jsonl");
         }),
-    ]);
-    for (case, read, make) in rows {
+    ];
+    #[cfg(not(unix))]
+    let linked: Vec<(&str, bool, Make)> = Vec::new();
+    for (case, read, make) in rows.into_iter().chain(linked) {
         let mut trial = Trial::new();
         make(&mut trial);
         trial.write(&text());
