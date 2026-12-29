@@ -5,6 +5,7 @@
 mod isolated_home;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -806,7 +807,7 @@ fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_keeps_the_edit
     );
     // The default branch's map wins the read order, so the edits stay drawn over it, written and not committed: the bar offers
     // Commit map for the written file.
-    let bar = |written: bool, committed: bool| json!({ "count": 1, "notes": [], "pr": null, "written": written, "committed": committed });
+    let bar = |written: bool, committed: bool| json!({ "count": 1, "notes": [], "pr": null, "written": written, "committed": committed, "kept": [] });
     let state = bench.state();
     assert_eq!(state["edits"], bar(true, false));
     assert_eq!(state["source"], edited["map"]);
@@ -881,6 +882,171 @@ fn write_to_checkout_writes_the_edited_map_as_a_one_line_diff_and_keeps_the_edit
     assert_eq!(bench.state()["edits"], bar(false, false));
 }
 
+/// The files plotkeeper keeps for the project in `first-map`, by their names after the project's, with their bytes.
+fn kept_files(bench: &Bench) -> BTreeMap<String, Vec<u8>> {
+    let main = studio_workbench::main_checkout(&bench.main).unwrap();
+    let edits = studio_server::map_edits::edits_file(&main).unwrap();
+    let project = edits.file_name().unwrap().to_str().unwrap();
+    let project = project.strip_suffix("edits.json").unwrap();
+    fs::read_dir(edits.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter_map(|path| {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let name = name.strip_prefix(project)?.to_owned();
+            Some((name, fs::read(path).unwrap()))
+        })
+        .collect()
+}
+
+/// The older maps the bar says are kept, each with its bytes, escaped.
+fn older_maps(bench: &Bench) -> Vec<String> {
+    let state = bench.state();
+    let kept = state["edits"]["kept"].as_array().unwrap();
+    kept.iter()
+        .map(|path| fs::read(path.as_str().unwrap()).unwrap())
+        .map(|bytes| bytes.escape_ascii().to_string())
+        .collect()
+}
+
+#[test]
+fn write_to_checkout_keeps_the_map_it_replaces_when_its_text_is_in_no_other_place() {
+    let rename = |bench: &Bench, name: &str| {
+        let edit = json!({ "kind": "rename", "part": "a", "name": name });
+        let edited = bench.edit(edit).unwrap();
+        edited["map"].as_str().unwrap().as_bytes().to_vec()
+    };
+    let other = MAP.replace("Does c", "Does c by hand").into_bytes();
+    // (the case, whether Git tracks the file, what is there before the write, whether a copy is kept)
+    let rows: [(&str, bool, Option<Vec<u8>>, bool); 10] = [
+        ("untracked", false, Some(other.clone()), true),
+        ("uncommitted changes", true, Some(other), true),
+        (
+            "not a readable map",
+            true,
+            Some(b"{ \xff\r\n".to_vec()),
+            true,
+        ),
+        (
+            "only its spacing differs from HEAD",
+            true,
+            Some(format!("{MAP}\n").into()),
+            true,
+        ),
+        ("equal to HEAD", true, Some(MAP.into()), false),
+        (
+            "HEAD as Git for Windows checks it out",
+            true,
+            Some(MAP.replace('\n', "\r\n").into()),
+            false,
+        ),
+        ("what plotkeeper last wrote", true, None, false),
+        ("what Commit map made of it", true, None, false),
+        ("equal to the new text", false, None, false),
+        ("no file", false, None, false),
+    ];
+    for (case, tracked, there, keeps) in rows {
+        let bench = default_bench();
+        let path = bench.main.join("system-map.json");
+        if !tracked {
+            // The default branch holds the map; the branch checked out does not.
+            git(&bench.main, &["checkout", "-qb", "feature"]);
+            git(&bench.main, &["rm", "-q", "system-map.json"]);
+            git(&bench.main, &["commit", "-qm", "no map here"]);
+        }
+        let mut new = rename(&bench, "Front end");
+        match case {
+            "what plotkeeper last wrote" | "what Commit map made of it" => {
+                bench.call("map_edits_write", json!({})).unwrap();
+                assert_eq!(fs::read(&path).unwrap(), new, "{case}");
+                if case == "what Commit map made of it" {
+                    // It leaves the setup file off the written map; Git then refuses a commit with no name.
+                    let line = studio_server::map_setup::AGENT_LINE;
+                    write(&bench.main, "AGENTS.md", &format!("{line}\n"));
+                    git(&bench.main, &["config", "user.name", ""]);
+                    git(&bench.main, &["config", "user.useConfigOnly", "true"]);
+                    assert!(bench.call("map_git_commit", json!({})).is_err());
+                    assert_ne!(fs::read(&path).unwrap(), new, "{case}");
+                }
+                // The next edit leaves the file as plotkeeper wrote it.
+                new = rename(&bench, "Front");
+            }
+            "equal to the new text" => fs::write(&path, &new).unwrap(),
+            _ => {
+                if let Some(there) = &there {
+                    fs::write(&path, there).unwrap();
+                }
+            }
+        }
+        bench.call("map_edits_write", json!({})).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), new, "{case}");
+        let kept: Vec<String> = (there.iter().filter(|_| keeps))
+            .map(|there| there.escape_ascii().to_string())
+            .collect();
+        assert_eq!(older_maps(&bench), kept, "{case}");
+        let copies = kept_files(&bench);
+        let copies = copies.keys().filter(|name| name.starts_with("replaced-"));
+        assert_eq!(copies.count(), kept.len(), "{case}");
+    }
+}
+
+#[test]
+fn a_second_write_to_checkout_leaves_the_first_copy_and_the_personal_maps_copies_as_they_are() {
+    let bench = default_bench();
+    let path = bench.main.join("system-map.json");
+    let main = studio_workbench::main_checkout(&bench.main).unwrap();
+    let edits = studio_server::map_edits::edits_file(&main).unwrap();
+    let personal = ["backup.json", "set-aside.json"];
+    let write = |name: &str, there: &str| {
+        bench
+            .edit(json!({ "kind": "rename", "part": "a", "name": name }))
+            .unwrap();
+        fs::write(&path, there).unwrap();
+        bench.call("map_edits_write", json!({})).unwrap();
+    };
+    fs::create_dir_all(edits.parent().unwrap()).unwrap();
+    for name in personal {
+        fs::write(edits.with_extension("").with_extension(name), name).unwrap();
+    }
+    write("One", "first");
+    write("Two", "second");
+    assert_eq!(older_maps(&bench), ["first", "second"]);
+    // A text kept already needs no other copy, and the bar names it once.
+    write("Three", "first");
+    assert_eq!(older_maps(&bench), ["first", "second"]);
+    let files = kept_files(&bench);
+    for name in personal {
+        assert_eq!(files[name], name.as_bytes());
+    }
+}
+
+/// Unix only: Windows has no folder mode that keeps a file from being written.
+#[cfg(unix)]
+#[test]
+fn write_to_checkout_is_refused_while_the_older_map_cannot_be_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let bench = default_bench();
+    bench
+        .edit(json!({ "kind": "rename", "part": "a", "name": "Front end" }))
+        .unwrap();
+    write(&bench.main, "system-map.json", "by hand");
+    let main = studio_workbench::main_checkout(&bench.main).unwrap();
+    let edits = studio_server::map_edits::edits_file(&main).unwrap();
+    let (before, bar) = (kept_files(&bench), bench.state()["edits"].clone());
+    let mode = |mode| {
+        fs::set_permissions(edits.parent().unwrap(), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o500);
+    let written = bench.call("map_edits_write", json!({}));
+    mode(0o700);
+    let why = written.unwrap_err();
+    assert!(why.contains("could not keep a copy"), "{why}");
+    assert_eq!(bench.checkout(), "by hand");
+    assert_eq!(kept_files(&bench), before);
+    assert_eq!(bench.state()["edits"], bar);
+    assert_eq!(bar["count"], 1);
+}
+
 #[test]
 fn a_moved_default_branch_replays_the_pending_edits_and_drops_one_that_no_longer_applies_with_its_note()
  {
@@ -902,7 +1068,7 @@ fn a_moved_default_branch_replays_the_pending_edits_and_drops_one_that_no_longer
     let state = bench.state();
     assert_eq!(
         state["edits"],
-        json!({ "count": 2, "notes": [], "pr": null, "written": false, "committed": false })
+        json!({ "count": 2, "notes": [], "pr": null, "written": false, "committed": false, "kept": [] })
     );
     assert_eq!(bench.shown_parts(), both);
 
@@ -964,7 +1130,7 @@ fn a_moved_default_branch_replays_the_pending_edits_and_drops_one_that_no_longer
     git(&bench.main, &["commit", "-qam", "merge c into b"]);
     assert_eq!(
         bench.state()["edits"],
-        json!({ "count": 0, "notes": ["The text of c no longer applies: no part c"], "pr": null, "written": false, "committed": false })
+        json!({ "count": 0, "notes": ["The text of c no longer applies: no part c"], "pr": null, "written": false, "committed": false, "kept": [] })
     );
 
     // A default branch whose map came to hold the pending edits another way, beside a change of its own: the edits go.
@@ -1181,7 +1347,7 @@ fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merg
     let state = bench.state();
     assert_eq!(
         state["edits"],
-        json!({ "count": 1, "notes": [], "pr": 9, "written": false, "committed": false })
+        json!({ "count": 1, "notes": [], "pr": 9, "written": false, "committed": false, "kept": [] })
     );
     assert_eq!(state["source"], edited["map"]);
     assert!(open_pr().is_err(), "a second PR while one is open");
@@ -1199,11 +1365,11 @@ fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merg
     );
     assert_eq!(
         follow(open, true),
-        json!({ "count": 1, "notes": [], "pr": 9, "written": false, "committed": false })
+        json!({ "count": 1, "notes": [], "pr": 9, "written": false, "committed": false, "kept": [] })
     );
     assert_eq!(
         follow(closed, true),
-        json!({ "count": 1, "notes": [], "pr": null, "written": false, "committed": false })
+        json!({ "count": 1, "notes": [], "pr": null, "written": false, "committed": false, "kept": [] })
     );
     // A placement of a file not committed applies over the checkout but not in the PR's worktree, so PR 10 leaves it out.
     bench
@@ -1217,13 +1383,13 @@ fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merg
         .unwrap();
     assert_eq!(
         bench.state()["edits"],
-        json!({ "count": 3, "notes": [], "pr": 10, "written": false, "committed": false })
+        json!({ "count": 3, "notes": [], "pr": 10, "written": false, "committed": false, "kept": [] })
     );
     // Merged: once the default branch is fetched, its map holds the rename, which goes; the placement it left out and the edit made
     // after it stay pending over that map, with a note.
     assert_eq!(
         follow(merged, false),
-        json!({ "count": 3, "notes": [], "pr": 10, "written": false, "committed": false })
+        json!({ "count": 3, "notes": [], "pr": 10, "written": false, "committed": false, "kept": [] })
     );
     let branch = git(
         &origin,
@@ -1238,7 +1404,7 @@ fn open_a_pr_proposes_the_edited_map_on_a_draft_pr_that_is_followed_and_its_merg
     git(&bench.main, &["fetch", "-q", "origin"]);
     assert_eq!(
         follow(merged, true),
-        json!({ "count": 2, "notes": ["Placing d/w.ts was not on PR #10, so it stays pending"], "pr": null, "written": false, "committed": false })
+        json!({ "count": 2, "notes": ["Placing d/w.ts was not on PR #10, so it stays pending"], "pr": null, "written": false, "committed": false, "kept": [] })
     );
     let parts: Vec<(String, String, String)> = (bench.shown_parts().into_iter())
         .map(|(id, name, caption, _)| (id, name, caption))

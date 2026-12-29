@@ -796,3 +796,32 @@ fn save_backup(file: &Path, map: &str, set_aside: bool) -> Result<(), String> {
         "plotkeeper could not save its backup copy of the map. Check that its data folder is writable and the disk has free space, then try again.".into()
     })
 }
+
+/// Keeps `text`, the bytes of the root's `system-map.json` that Write to checkout is about to replace in the main checkout `main`, in the
+/// `first-map` folder: a file for each text, so none replaces another. Its path, once it is on the disk whole.
+pub(crate) fn keep_replaced(main: &str, text: &[u8]) -> Result<PathBuf, String> {
+    let beside = crate::pr_briefs::project_path("first-map", main).ok_or("no home folder")?;
+    let id = text_id(text);
+    let mut n = 1;
+    let (file, saved) = loop {
+        let file = beside.with_extension(format!("replaced-{id}-{n}.json"));
+        let saved = match fs::read(&file) {
+            Ok(there) if there == text => Ok(()),
+            // Two texts can share an id: the later one takes the next number.
+            Ok(_) => {
+                n += 1;
+                continue;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (file.parent())
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| studio_workbench::write_checked(&file, text, |back| back == text)),
+            Err(e) => Err(e),
+        };
+        break (file, saved);
+    };
+    saved.and_then(|()| sync_names(&file, 2)).map_err(|e| {
+        log::warn!("keeping the replaced map in {}: {e}", file.display());
+        "plotkeeper could not keep a copy of the system-map.json in your checkout, so nothing was written there. Check that its data folder is writable and the disk has free space, then try again."
+    })?;
+    Ok(file)
+}
